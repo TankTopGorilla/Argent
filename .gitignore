@@ -1,0 +1,56 @@
+# === TPNA_V2 — generated outputs, logs, and machine-specific state ===
+# Tracked on purpose: source (.cs/.csproj/.sln), tests, requirements and design
+# documents (docs/), and the approved CAD test fixtures (TestFiles/**/naming/
+# STEP+IGES and the PartTable cutting lists).
+
+# Build outputs
+[Bb]in/
+[Oo]bj/
+out/
+publish/
+
+# IDE / editor state (machine-specific)
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Test results and coverage
+TestResults/
+*.trx
+coverage*.json
+coverage*.xml
+coverage*.info
+
+# Caches and machine-specific configuration
+project.lock.json
+appsettings.*.Local.json
+*.pfx
+*.p12
+Thumbs.db
+desktop.ini
+
+# Logs and run outputs
+*.log
+logs/
+spike_log*.txt
+
+# Generated evidence packages and temporary CAD outputs
+artifacts/
+artifacts_out/
+
+# CAD deliberately kept OUT of the baseline (re-review to add later):
+# - SolidWorks authoring sources/assemblies: owner originals, not part of the
+#   approved fixture set (validation runs only on the STEP/IGES fixtures).
+*.SLDPRT
+*.SLDASM
+*.sldprt
+*.sldasm
+# - spike/fixtures CAD copies: spike/fixtures/PROVENANCE.md records that user
+#   confirmation of these four files is still pending.
+/spike/fixtures/*.step
+/spike/fixtures/*.igs

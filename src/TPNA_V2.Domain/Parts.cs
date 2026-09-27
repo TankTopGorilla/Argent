@@ -1,0 +1,111 @@
+using System.Collections.Immutable;
+
+namespace TPNA_V2.Domain;
+
+/// <summary>
+/// One imported part definition: what one source file represents (PRD §2: one file
+/// = one profile part). Carries descriptive data only — no CAD geometry, no OCCT,
+/// no file dialogs. Quantities and instances are separate concepts.
+/// </summary>
+public sealed record ImportedPartDefinition
+{
+    public PartDefinitionId Id { get; }
+    public string Name { get; }
+
+    /// <summary>Source label for provenance (e.g. "P3-40x40x4 x 4.step"). Data only.</summary>
+    public string? SourceFileName { get; }
+
+    public ProfileData Profile { get; }
+    public EndCut LeftEnd { get; }
+    public EndCut RightEnd { get; }
+
+    /// <summary>
+    /// VERIFIED contour-equivalence identity from the future geometry adapter;
+    /// null = unknown, in which case the part is never silently grouped.
+    /// </summary>
+    public ContourIdentity? Contour { get; }
+
+    public ImportedPartDefinition(
+        PartDefinitionId id,
+        string name,
+        string? sourceFileName,
+        ProfileData profile,
+        EndCut leftEnd,
+        EndCut rightEnd,
+        ContourIdentity? contour)
+    {
+        Id = id ?? throw new ArgumentException("Definition id is required.", nameof(id));
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Definition name must be non-empty.", nameof(name));
+        Profile = profile ?? throw new ArgumentException("Profile data is required.", nameof(profile));
+        LeftEnd = leftEnd ?? throw new ArgumentException("Left end is required.", nameof(leftEnd));
+        RightEnd = rightEnd ?? throw new ArgumentException("Right end is required.", nameof(rightEnd));
+
+        Name = name;
+        SourceFileName = sourceFileName;
+        Contour = contour;
+    }
+
+    /// <summary>
+    /// Yields the verified cross-section identity only when BOTH proofs exist:
+    /// verified descriptive data and a verified contour-equivalence identity.
+    /// </summary>
+    public bool TryGetVerifiedCrossSection(out CrossSectionIdentity identity)
+    {
+        identity = null!;
+        if (Contour is null || !Profile.TryGetVerified(out MeasuredProfile verified))
+            return false;
+
+        identity = new CrossSectionIdentity(verified.Shape, verified.Dimensions, Contour);
+        return true;
+    }
+}
+
+/// <summary>
+/// The requested quantity of one definition (architecture §3: "PartRequests
+/// (part definition + quantity)"). A quantity of 12 expands to 12 uniquely
+/// identified instances without importing geometry 12 times.
+/// </summary>
+public sealed record PartRequest
+{
+    public ImportedPartDefinition Definition { get; }
+    public int Quantity { get; }
+
+    public PartRequest(ImportedPartDefinition definition, int quantity)
+    {
+        Definition = definition ?? throw new ArgumentException("Definition is required.", nameof(definition));
+        if (quantity < 1)
+            throw new ArgumentException("Quantity must be at least 1.", nameof(quantity));
+        Quantity = quantity;
+    }
+}
+
+/// <summary>One requested part instance with a stable, deterministic id.</summary>
+public sealed record PartInstance
+{
+    public PartInstanceId Id { get; }
+    public PartDefinitionId DefinitionId { get; }
+
+    public PartInstance(PartInstanceId id, PartDefinitionId definitionId)
+    {
+        Id = id ?? throw new ArgumentException("Instance id is required.", nameof(id));
+        DefinitionId = definitionId ?? throw new ArgumentException("Definition id is required.", nameof(definitionId));
+    }
+
+    /// <summary>
+    /// Expands a request into its instances with stable ids "{definitionId}#1..#n".
+    /// </summary>
+    public static ImmutableArray<PartInstance> Expand(PartRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var builder = ImmutableArray.CreateBuilder<PartInstance>(request.Quantity);
+        for (int i = 1; i <= request.Quantity; i++)
+        {
+            builder.Add(new PartInstance(
+                new PartInstanceId($"{request.Definition.Id.Value}#{i}"),
+                request.Definition.Id));
+        }
+
+        return builder.MoveToImmutable();
+    }
+}

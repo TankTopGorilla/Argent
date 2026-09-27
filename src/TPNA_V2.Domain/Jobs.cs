@@ -1,0 +1,145 @@
+using System.Collections.Immutable;
+
+namespace TPNA_V2.Domain;
+
+/// <summary>
+/// Per-job settings (PRD §2 step 4). Every job has independent settings.
+/// Canonical units are millimeters; stock left is X = 0 and placement grows along
+/// +X, so the right clamp deadzone occupies [L − D, L] (PRD §4). Stock length is a
+/// setting; part LENGTH and its tolerance stay undecided until the placement
+/// contract is specified.
+/// </summary>
+public sealed record JobSettings
+{
+    /// <summary>Stock length L. Must be positive.</summary>
+    public double StockLengthMm { get; }
+
+    /// <summary>Starting clearance from the left stock end to the first part's leftmost geometry.</summary>
+    public double StartGapMm { get; }
+
+    /// <summary>Requested global minimum gap between neighboring part solids.</summary>
+    public double InterPartGapMm { get; }
+
+    /// <summary>Right clamp deadzone D; no part geometry may enter [L − D, L].</summary>
+    public double RightClampDeadzoneMm { get; }
+
+    /// <summary>Job-wide opt-in: valid mating cuts may touch at 0 mm (PRD §4).</summary>
+    public bool AllowCommonCuts { get; }
+
+    public JobSettings(
+        double stockLengthMm,
+        double startGapMm,
+        double interPartGapMm,
+        double rightClampDeadzoneMm,
+        bool allowCommonCuts = false)
+    {
+        if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
+            throw new ArgumentException("Stock length must be finite and positive.", nameof(stockLengthMm));
+        ValidateNonNegative(startGapMm, nameof(startGapMm));
+        ValidateNonNegative(interPartGapMm, nameof(interPartGapMm));
+        ValidateNonNegative(rightClampDeadzoneMm, nameof(rightClampDeadzoneMm));
+        if (startGapMm + rightClampDeadzoneMm >= stockLengthMm)
+        {
+            throw new ArgumentException(
+                "Start gap + right clamp deadzone must leave a positive usable span " +
+                $"(got {startGapMm} + {rightClampDeadzoneMm} >= {stockLengthMm}).");
+        }
+
+        StockLengthMm = stockLengthMm;
+        StartGapMm = startGapMm;
+        InterPartGapMm = interPartGapMm;
+        RightClampDeadzoneMm = rightClampDeadzoneMm;
+        AllowCommonCuts = allowCommonCuts;
+    }
+
+    /// <summary>X where the right clamp exclusion starts: [RightClampStartMm, StockLengthMm].</summary>
+    public double RightClampStartMm => StockLengthMm - RightClampDeadzoneMm;
+
+    /// <summary>Usable span for part geometry: [StartGapMm, RightClampStartMm].</summary>
+    public double UsableLengthMm => StockLengthMm - StartGapMm - RightClampDeadzoneMm;
+
+    private static void ValidateNonNegative(double value, string paramName)
+    {
+        if (!double.IsFinite(value) || value < 0)
+            throw new ArgumentException("Gaps and deadzones must be finite and non-negative.", paramName);
+    }
+}
+
+/// <summary>
+/// One job: the verified cross-section identity its parts share, its independent
+/// settings, and its part requests. Nest results attach to jobs later.
+/// </summary>
+public sealed record Job
+{
+    public JobId Id { get; }
+    public CrossSectionIdentity CrossSection { get; }
+    public JobSettings Settings { get; }
+    public ImmutableArray<PartRequest> Requests { get; }
+
+    /// <summary>Instance expansion of the requests, with stable unique ids.</summary>
+    public ImmutableArray<PartInstance> Instances { get; }
+
+    private Job(
+        JobId id,
+        CrossSectionIdentity crossSection,
+        JobSettings settings,
+        ImmutableArray<PartRequest> requests,
+        ImmutableArray<PartInstance> instances)
+    {
+        Id = id;
+        CrossSection = crossSection;
+        Settings = settings;
+        Requests = requests;
+        Instances = instances;
+    }
+
+    public static Job Create(
+        JobId id,
+        CrossSectionIdentity crossSection,
+        JobSettings settings,
+        IEnumerable<PartRequest> requests)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(crossSection);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(requests);
+
+        ImmutableArray<PartRequest> collected = requests.ToImmutableArray();
+        if (collected.IsDefaultOrEmpty)
+            throw new ArgumentException("A job needs at least one part request.", nameof(requests));
+
+        var seenDefinitions = new HashSet<PartDefinitionId>();
+        foreach (PartRequest request in collected)
+        {
+            if (!request.Definition.TryGetVerifiedCrossSection(out CrossSectionIdentity requestIdentity))
+            {
+                throw new ArgumentException(
+                    $"Definition '{request.Definition.Id}' has no verified cross-section identity " +
+                    $"(profile status: {request.Definition.Profile.Status}, " +
+                    $"contour: {request.Definition.Contour?.Value ?? "unknown"}); " +
+                    "it is excluded from nesting (PRD §3).");
+            }
+
+            if (!CrossSectionMatcher.AreCompatible(crossSection, requestIdentity))
+            {
+                throw new ArgumentException(
+                    $"Definition '{request.Definition.Id}' does not share the job's cross-section identity.");
+            }
+
+            if (!seenDefinitions.Add(request.Definition.Id))
+            {
+                throw new ArgumentException(
+                    $"Definition '{request.Definition.Id}' is requested twice in one job; aggregate quantities instead.");
+            }
+        }
+
+        ImmutableArray<PartInstance> instances = collected
+            .SelectMany(r => PartInstance.Expand(r))
+            .ToImmutableArray();
+
+        return new Job(id, crossSection, settings, collected, instances);
+    }
+
+    /// <summary>Replaces the job settings (kept independent per job).</summary>
+    public Job WithSettings(JobSettings settings) => Create(Id, CrossSection, settings, Requests);
+}
