@@ -60,7 +60,7 @@ public class JobGroupingTests
     {
         // Isolates the shape-family rule: even an identical contour identity and
         // identical dimensions never merge unlike shapes.
-        ContourIdentity shared = new("contour-shared");
+        ContourIdentity shared = TestSupport.ContourShared;
         var rectangular = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), shared);
         var sigma = new CrossSectionIdentity(SectionShape.SigmaProfile, new TubeProfileDimensions(60, 40, 3), shared);
 

@@ -1,0 +1,191 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using TPNA_V2.Domain;
+using TPNA_V2.Geometry;
+using TPNA_V2.Geometry.Mapping;
+using TPNA_V2.Recognition.Isolation.Protocol;
+
+namespace TPNA_V2.Recognition.Worker;
+
+/// <summary>
+/// Child-process entry point for process-isolated CAD recognition. ALL OCCT/native work
+/// happens inside this process — a native fault kills only this worker; the parent
+/// (IsolatedPartRecognizer) survives and classifies the abnormal exit as WorkerCrashed,
+/// never as a geometry verdict.
+///
+/// <para>Launch contract (the parent starts this executable WITHOUT a shell, arguments as
+/// a list):</para>
+/// <list type="bullet">
+/// <item><c>--request &lt;file&gt; --response &lt;file&gt;</c> — both absolute paths.</item>
+/// <item>Exit 0: a valid response file was written (within size limits).</item>
+/// <item>Exit 2: the request was missing/unreadable/unparseable/out-of-contract, or the
+/// response would exceed a size limit — NO response file written; the parent classifies
+/// this as ProtocolFailed.</item>
+/// <item>Any other exit code: abnormal fault (unhandled exception, native AV) — NO
+/// response file; the parent classifies this as WorkerCrashed with the exit code and the
+/// drained stderr tail.</item>
+/// </list>
+///
+/// <para>Protocol data is written ONLY to the response file (never stdout), and the
+/// response is published by writing a sibling temp file then renaming it into place, so
+/// the parent never sees a half-written file under the final name. stdout/stderr are left
+/// to the native runtime; the parent drains both continuously so native output can never
+/// corrupt a response or deadlock anyone.</para>
+/// </summary>
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        try
+        {
+            return Run(args);
+        }
+        catch (Exception ex)
+        {
+            // Unexpected worker fault: no response file; the parent reports the non-zero
+            // exit together with this stderr text as WorkerCrashed diagnostics.
+            Console.Error.WriteLine($"worker fatal: {ex}");
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
+        string? requestPath = GetOption(args, "--request");
+        string? responsePath = GetOption(args, "--response");
+        if (string.IsNullOrEmpty(requestPath) || string.IsNullOrEmpty(responsePath))
+        {
+            Console.Error.WriteLine("usage: --request <file> --response <file>");
+            return 2;
+        }
+
+        // ---- Read + parse the request (bounded; contract failures exit 2, no response).
+        RecognitionRequest? request;
+        try
+        {
+            var info = new FileInfo(requestPath);
+            if (!info.Exists || info.Length == 0 || info.Length > RecognitionProtocol.MaxRequestBytes)
+            {
+                Console.Error.WriteLine("request file missing, empty, or over MaxRequestBytes");
+                return 2;
+            }
+
+            request = JsonSerializer.Deserialize<RecognitionRequest>(
+                File.ReadAllBytes(requestPath), RecognitionProtocol.SharedOptions);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Console.Error.WriteLine($"request unreadable: {ex.GetType().Name}: {ex.Message}");
+            return 2;
+        }
+
+        if (request is null
+            || !string.Equals(request.ProtocolVersion, RecognitionProtocol.ProtocolVersion, StringComparison.Ordinal)
+            || string.IsNullOrEmpty(request.CorrelationId)
+            || request.Inputs is null
+            || request.Inputs.Length == 0)
+        {
+            Console.Error.WriteLine("request failed contract check (version/correlation/inputs)");
+            return 2;
+        }
+
+        var parts = new List<(PartDefinitionId Id, string Name, string Path)>(request.Inputs.Length);
+        foreach (PartRequestInput input in request.Inputs)
+        {
+            if (input is null || string.IsNullOrEmpty(input.PartDefinitionId) || string.IsNullOrEmpty(input.SourcePath))
+                return 2;
+
+            try
+            {
+                parts.Add((new PartDefinitionId(input.PartDefinitionId),
+                    string.IsNullOrEmpty(input.Name) ? input.PartDefinitionId : input.Name,
+                    input.SourcePath));
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine($"invalid part-definition id: {ex.Message}");
+                return 2;
+            }
+        }
+
+        // ---- Measure: every OCCT touchpoint runs here, inside this child process.
+        IReadOnlyList<PartObservation> observations;
+        try
+        {
+            observations = PartRecognizer.ObserveBatch(parts);
+        }
+        catch (NativeEnvironmentException ex)
+        {
+            // The native runtime cannot load: report an ENVIRONMENT failure for every input.
+            // An environment failure is never a geometry verdict and yields no definitions.
+            string reason = $"native CAD runtime unavailable: {ex.Message}";
+            observations = parts.ConvertAll(p => Failed(p.Path, RecognitionStatus.EnvironmentFailed, reason));
+        }
+
+        // ---- Build the response: one result per input, request order.
+        var results = new PartRecognitionResult[parts.Count];
+        for (int i = 0; i < parts.Count; i++)
+            results[i] = ToWireResult(request.Inputs[i], observations[i]);
+
+        var response = new RecognitionResponse(
+            RecognitionProtocol.ProtocolVersion, request.CorrelationId, results);
+
+        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(response, RecognitionProtocol.SharedOptions);
+        if (payload.Length > RecognitionProtocol.MaxResponseBytes)
+        {
+            Console.Error.WriteLine(
+                $"response of {payload.Length} bytes exceeds MaxResponseBytes {RecognitionProtocol.MaxResponseBytes}");
+            return 2;
+        }
+
+        // ---- Publish atomically: temp file + rename, so a torn write never lands under
+        // the final name (a kill mid-write leaves only the .part sibling, and the parent's
+        // validation rejects anything missing/invalid regardless).
+        string tempPath = responsePath + ".part";
+        File.WriteAllBytes(tempPath, payload);
+        File.Move(tempPath, responsePath, overwrite: true);
+        return 0;
+    }
+
+    private static string? GetOption(string[] args, string option)
+    {
+        for (int i = 0; i + 1 < args.Length; i++)
+            if (string.Equals(args[i], option, StringComparison.Ordinal))
+                return args[i + 1];
+        return null;
+    }
+
+    private static PartObservation Failed(string path, RecognitionStatus status, string reason) =>
+        new(path, FormatOf(path), status, reason, null, null, null, false, null, null,
+            ImmutableArray<string>.Empty);
+
+    private static string FormatOf(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".igs" or ".iges" ? "IGES" : "STEP";
+
+    private static PartRecognitionResult ToWireResult(PartRequestInput input, PartObservation o) =>
+        new(
+            input.PartDefinitionId,
+            input.Name,
+            input.SourcePath,
+            o.Status.ToString(),
+            o.FailureReason,
+            o.Format,
+            o.LengthMm,
+            o.Section is null ? null : ToWireSection(o.Section),
+            o.EndA is null ? null : ToWireEnd(o.EndA),
+            o.EndB is null ? null : ToWireEnd(o.EndB),
+            o.ContourSampleValid,
+            o.Evidence.IsDefault ? Array.Empty<string>() : o.Evidence.ToArray());
+
+    private static SectionWireDto ToWireSection(SectionObservation s) =>
+        new(s.Family, s.D1Mm, s.D2Mm, s.Wall1Mm, s.Wall2Mm, s.ProfileAngleDeg,
+            s.OuterWidths, s.InnerWidths, s.StationMm);
+
+    private static EndWireDto ToWireEnd(EndObservation e)
+    {
+        CutFaceRegionWireDto[] regions = e.Regions.IsDefault
+            ? Array.Empty<CutFaceRegionWireDto>()
+            : e.Regions.Select(r => new CutFaceRegionWireDto(r.NormalAngleDeg, r.AreaMm2)).ToArray();
+        return new EndWireDto(e.Kind, e.NormalAngleDeg, regions, e.Note);
+    }
+}

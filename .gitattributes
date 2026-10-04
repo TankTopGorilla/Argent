@@ -1,0 +1,4 @@
+# Approved CAD fixtures and cutting lists: store the exact bytes (no end-of-line conversion).
+/TestFiles/**/naming/**/*.step  binary
+/TestFiles/**/naming/**/*.igs   binary
+/TestFiles/**/naming/**/*.csv   -text

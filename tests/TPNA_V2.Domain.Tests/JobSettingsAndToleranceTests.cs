@@ -11,7 +11,7 @@ public class JobSettingsAndToleranceTests
         new(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3.2m), TestSupport.RectContour);
 
     private static CrossSectionIdentity Rect(decimal widthMm, decimal heightMm, decimal wallMm) =>
-        new(SectionShape.RectangularTube, new TubeProfileDimensions(widthMm, heightMm, wallMm), new ContourIdentity("contour-t"));
+        new(SectionShape.RectangularTube, new TubeProfileDimensions(widthMm, heightMm, wallMm), TestSupport.ContourTSettings);
 
     [Fact]
     public void Job_settings_are_independent_per_job()
@@ -112,13 +112,13 @@ public class JobSettingsAndToleranceTests
     public void Tolerance_applies_to_the_specified_section_dimensions_only()
     {
         // Same dimensions, different shape: incompatible (PRD §3).
-        var rectangular = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), new ContourIdentity("contour-c"));
-        var sigma = new CrossSectionIdentity(SectionShape.SigmaProfile, new TubeProfileDimensions(60, 40, 3), new ContourIdentity("contour-c"));
+        var rectangular = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), TestSupport.ContourC);
+        var sigma = new CrossSectionIdentity(SectionShape.SigmaProfile, new TubeProfileDimensions(60, 40, 3), TestSupport.ContourC);
         Assert.False(CrossSectionMatcher.AreCompatible(rectangular, sigma));
 
         // Same shape and dimensions, different verified contour: incompatible (PRD §7 slot).
-        var contourA = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), new ContourIdentity("contour-A"));
-        var contourB = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), new ContourIdentity("contour-B"));
+        var contourA = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), TestSupport.ContourA);
+        var contourB = new CrossSectionIdentity(SectionShape.RectangularTube, new TubeProfileDimensions(60, 40, 3), TestSupport.ContourB);
         Assert.False(CrossSectionMatcher.AreCompatible(contourA, contourB));
 
         // Full proof present: compatible.

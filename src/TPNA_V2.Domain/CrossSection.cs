@@ -33,9 +33,11 @@ public sealed record CrossSectionIdentity
 }
 
 /// <summary>
-/// Cross-section compatibility screening. Requires the same shape family AND the
-/// same verified contour identity AND every specified section dimension within the
-/// fixed PRD §3 tolerance (0.05 mm, exact).
+/// Cross-section compatibility screening. Requires the same shape family AND the two
+/// measured contours proven equivalent by <see cref="ContourEquivalence"/> AND every
+/// specified section dimension within the fixed PRD §3 tolerance (0.05 mm, exact).
+/// The dimension screen and the contour rule are separate evidence: neither substitutes
+/// for the other.
 /// </summary>
 public static class CrossSectionMatcher
 {
@@ -44,12 +46,16 @@ public static class CrossSectionMatcher
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
 
+        // Equivalence of two measured contours is a pairwise geometric decision made by
+        // ContourEquivalence — NOT value equality on ContourIdentity, which would make
+        // grouping depend on which batch a part happened to be recognized in.
         return a.Shape == b.Shape
-            && a.Contour == b.Contour
+            && ContourEquivalence.Compare(a.Contour, b.Contour) == ContourRelation.Equivalent
             && DimensionsWithinTolerance(a.Dimensions, b.Dimensions);
     }
 
-    private static bool DimensionsWithinTolerance(ProfileDimensions a, ProfileDimensions b) =>
+    /// <summary>The product's fixed PRD §3 dimension screen (0.05 mm, decimal-exact).</summary>
+    public static bool DimensionsWithinTolerance(ProfileDimensions a, ProfileDimensions b) =>
         (a, b) switch
         {
             // Tube families: sides compared orientation-agnostically — as-measured axes
@@ -177,38 +183,68 @@ public static class CrossSectionGrouper
         }
 
         int n = eligible.Count;
+        var groups = new List<CrossSectionGroup>();
         var edges = new HashSet<(int, int)>();
+        var mirrorPairs = new List<(int I, int J)>();
+
+        // Pairwise contour relation plus the dimension screen. Mirrored-only matches are
+        // tracked separately because they are an OPEN product decision (architecture §8):
+        // they must reach review, never a silent merge and never a silent split.
         for (int i = 0; i < n; i++)
         {
             for (int j = i + 1; j < n; j++)
             {
-                if (CrossSectionMatcher.AreCompatible(eligible[i].Identity, eligible[j].Identity))
-                    edges.Add((i, j));
+                CrossSectionIdentity a = eligible[i].Identity;
+                CrossSectionIdentity b = eligible[j].Identity;
+                if (a.Shape != b.Shape) continue;
+                if (!CrossSectionMatcher.DimensionsWithinTolerance(a.Dimensions, b.Dimensions)) continue;
+
+                ContourRelation relation = ContourEquivalence.Compare(a.Contour, b.Contour);
+                if (relation == ContourRelation.Equivalent) edges.Add((i, j));
+                else if (relation == ContourRelation.MirrorOnly) mirrorPairs.Add((i, j));
             }
         }
 
         bool Adjacent(int i, int j) => edges.Contains(i < j ? (i, j) : (j, i));
 
-        var visited = new bool[n];
-        var groups = new List<CrossSectionGroup>();
+        // Connected components over the equivalence edges, each with a stable id so the
+        // mirror-only check below can address them.
+        var componentOf = Enumerable.Repeat(-1, n).ToArray();
+        var components = new List<List<int>>();
         for (int start = 0; start < n; start++)
         {
-            if (visited[start]) continue;
+            if (componentOf[start] >= 0) continue;
 
-            // Connected component via BFS.
+            int id = components.Count;
             var component = new List<int> { start };
-            visited[start] = true;
+            componentOf[start] = id;
             for (int cursor = 0; cursor < component.Count; cursor++)
             {
                 for (int other = 0; other < n; other++)
                 {
-                    if (!visited[other] && Adjacent(component[cursor], other))
+                    if (componentOf[other] < 0 && Adjacent(component[cursor], other))
                     {
-                        visited[other] = true;
+                        componentOf[other] = id;
                         component.Add(other);
                     }
                 }
             }
+
+            components.Add(component);
+        }
+
+        // A mirror-only match BETWEEN two components sends both to review.
+        var mirrorTouched = new bool[components.Count];
+        foreach ((int i, int j) in mirrorPairs)
+        {
+            if (componentOf[i] == componentOf[j]) continue;
+            mirrorTouched[componentOf[i]] = true;
+            mirrorTouched[componentOf[j]] = true;
+        }
+
+        for (int id = 0; id < components.Count; id++)
+        {
+            List<int> component = components[id];
 
             // Pairwise-proven? (a component that is not a clique means the tolerance
             // chain is non-transitive somewhere inside → membership is ambiguous.)
@@ -225,13 +261,15 @@ public static class CrossSectionGrouper
                 }
             }
 
-            if (pairwiseProven)
+            if (pairwiseProven && !mirrorTouched[id])
             {
                 groups.Add(new CrossSectionGroup(
                     eligible[component[0]].Identity,
                     component.Select(c => eligible[c].Def).ToImmutableArray()));
+                continue;
             }
-            else
+
+            if (!pairwiseProven)
             {
                 string detail = "non-transitive tolerance chain: "
                     + string.Join(", ", component.Select(c => eligible[c].Def.Id.Value))
@@ -242,6 +280,16 @@ public static class CrossSectionGrouper
                         eligible[member].Def,
                         GroupingReviewReason.AmbiguousToleranceChain,
                         detail));
+                }
+            }
+            else
+            {
+                foreach (int member in component)
+                {
+                    reviews.Add(new GroupingReview(
+                        eligible[member].Def,
+                        GroupingReviewReason.ContourEquivalenceUnknown,
+                        "verified contours match another part only under a mirrored section orientation — mirror equivalence is an open product decision; review required"));
                 }
             }
         }

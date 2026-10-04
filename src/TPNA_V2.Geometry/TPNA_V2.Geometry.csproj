@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CAD-bound slice of the architecture (§2/§7): STEP/IGES import, cross-section
+       recognition and mapping into TPNA_V2.Domain types. One working vertical slice
+       first (architecture §2). TFM stays on the verified net8.0-windows7.0 Occt.NET
+       target (the .NET 8 vs 10 decision is not changed in this task). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <NoWarn>$(NoWarn);SYSLIB0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Occt.NET" Version="7.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TPNA_V2.Domain\TPNA_V2.Domain.csproj" />
+    <!-- Occt-free observation/mapping records + ContourEvidence + DomainMapper live in
+         the parent-facing isolation layer so BOTH sides of the process boundary share one
+         implementation; this project (child-side measurement) consumes it. -->
+    <ProjectReference Include="..\TPNA_V2.Recognition.Isolation\TPNA_V2.Recognition.Isolation.csproj" />
+  </ItemGroup>
+
+</Project>

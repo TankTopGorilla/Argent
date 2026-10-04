@@ -1,0 +1,270 @@
+using System.Collections.Immutable;
+using Occt;
+using TPNA_V2.Domain;
+using TPNA_V2.Geometry.Cad;
+using TPNA_V2.Geometry.Mapping;
+using TPNA_V2.Geometry.Recognition;
+
+namespace TPNA_V2.Geometry;
+
+/// <summary>
+/// The narrow application/infrastructure boundary: real STEP/IGES file → geometric
+/// observation → Phase 1 domain types. Import and measurement run behind one gate
+/// (native AVs are uncatchable, so Occt work is serialized); contour equivalence is
+/// assigned across the batch by geometric proof only (ContourEvidence), fail-closed.
+/// </summary>
+public static class PartRecognizer
+{
+    private static readonly object OcctGate = new();
+
+    public static RecognitionOutcome Recognize(PartDefinitionId id, string name, string path) =>
+        RecognizeBatch(new[] { (id, name, path) })[0];
+
+    /// <summary>
+    /// Recognizes a set of files together so contour equivalence can be proven across
+    /// them. The caller owns part-definition identity; import order never decides
+    /// anything (ContourEvidence is order-independent).
+    /// </summary>
+    public static IReadOnlyList<RecognitionOutcome> RecognizeBatch(
+        IReadOnlyList<(PartDefinitionId Id, string Name, string Path)> parts)
+    {
+        // MUST run before Observe — the first method whose body touches Occt types — is
+        // JITted: loading the mixed-mode Occt.NET.dll resolves its native dependencies
+        // against the process DLL search path, which this registers (verified pitfall,
+        // same reason the spike keeps Occt usage out of Main's JIT path).
+        NativeLoader.Configure();
+
+        var observations = new List<PartObservation>();
+        foreach (var (id, name, path) in parts)
+        {
+            _ = id;
+            _ = name;
+            observations.Add(Observe(path));
+        }
+
+        ImmutableArray<PartObservation> assigned = ContourEvidence.Assign(observations);
+        var outcomes = new List<RecognitionOutcome>(parts.Count);
+        for (int i = 0; i < parts.Count; i++)
+            outcomes.Add(DomainMapper.ToOutcome(assigned[i], parts[i].Id, parts[i].Name));
+        return outcomes;
+    }
+
+    /// <summary>
+    /// Child-process path: measures each file and returns the raw observations WITHOUT
+    /// attaching contour evidence or mapping to domain definitions. This is what the
+    /// isolated worker calls — the parent reconstructs the observations from the validated
+    /// response and runs <see cref="Recognition.ContourEvidence.Assign"/> +
+    /// <see cref="Mapping.DomainMapper"/> itself, so authorized ContourIdentity
+    /// construction happens in exactly one place: the parent, after response validation.
+    /// </summary>
+    public static IReadOnlyList<PartObservation> ObserveBatch(
+        IReadOnlyList<(PartDefinitionId Id, string Name, string Path)> parts)
+    {
+        // MUST run before Observe — the first method whose body touches Occt types — is
+        // JITted (mixed-mode assembly resolves its native deps at load time).
+        NativeLoader.Configure();
+
+        var observations = new List<PartObservation>(parts.Count);
+        foreach (var (id, name, path) in parts)
+        {
+            _ = id;
+            _ = name;
+            observations.Add(Observe(path));
+        }
+
+        return observations;
+    }
+
+    private static PartObservation Observe(string path)
+    {
+        string format = Path.GetExtension(path).ToLowerInvariant() is ".igs" or ".iges" ? "IGES" : "STEP";
+        var evidence = ImmutableArray.CreateBuilder<string>();
+        var phase = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            lock (OcctGate)
+            {
+                ImportedSolid? solid = CadImporter.TryImport(path, out string failure, out bool parsedButNoSolid);
+                Console.Error.WriteLine($"[phase] import done {phase.ElapsedMilliseconds}ms");
+                if (solid is null)
+                {
+                    return new PartObservation(path, format,
+                        parsedButNoSolid ? RecognitionStatus.NotSingleSolid : RecognitionStatus.LoadFailed,
+                        failure, null, null, null, false, null, null, evidence.ToImmutable());
+                }
+
+                evidence.Add($"recovery={solid.Recovery}");
+                var shape = solid.Shape;
+
+                var axis = SolidMeasurement.DetectAxis(shape, out double axisWeight);
+                Console.Error.WriteLine($"[phase] axis done {phase.ElapsedMilliseconds}ms");
+                evidence.Add($"axis=({axis.X:F5},{axis.Y:F5},{axis.Z:F5}) voteWeight={axisWeight:E2}");
+
+                var (tMin, tMax) = SolidMeasurement.Stations(shape, axis);
+                var (vMin, vMax) = SolidMeasurement.VertexStations(shape, axis);
+                Console.Error.WriteLine($"[phase] stations done {phase.ElapsedMilliseconds}ms");
+                double span = tMax - tMin;
+
+                var props = new GProp_GProps();
+                BRepGProp.VolumeProperties(shape, out props, true);
+                var com = props.CentreOfMass;
+                double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
+                Console.Error.WriteLine($"[phase] com done {phase.ElapsedMilliseconds}ms");
+
+                // Sections are sampled AWAY FROM CUT ENDS: the end regions are the outer
+                // 25% of the span each (AnalyzeEnds), so 40%/60% stations are clear of
+                // every cut. Two stations must agree (prismatic check) before any contour
+                // evidence can be established.
+                // Ray origin = the SECTION's own centre, not the COM line: the COM of a
+                // mitered part sits ~1 mm off the section centre, and measuring from there
+                // moved the corner-zone widths by 0.35–1.15 mm on the SAME part (the whole
+                // apparent P1↔P2 "corner difference"); from the section centre both parts
+                // agree to 0.036 mm. Cheap 36-ray estimate, applied to both stations (the
+                // lateral offset is constant along the axis).
+                var comLineMid = StationPoint(axis, com, tCom, tMin + 0.5 * span);
+                var comLineCheck = StationPoint(axis, com, tCom, tMin + 0.4 * span);
+                // Per-station estimate: the offset is constant along a perfectly straight
+                // part, but the axis detection carries a small tilt (~0.002 rad), so the
+                // constant-offset shortcut left the two stations' origins ~0.4 mm apart
+                // lateral to their true centres and pushed the prismatic check over its
+                // 0.1 mm gate on mitered parts (P7 measured 0.128 mm deviation).
+                var centreOffMid = SolidMeasurement.CentreOffset(shape, comLineMid, axis);
+                var centreOffCheck = SolidMeasurement.CentreOffset(shape, comLineCheck, axis);
+                double offMidLen = Math.Sqrt(centreOffMid.X * centreOffMid.X + centreOffMid.Y * centreOffMid.Y + centreOffMid.Z * centreOffMid.Z);
+                double offCheckLen = Math.Sqrt(centreOffCheck.X * centreOffCheck.X + centreOffCheck.Y * centreOffCheck.Y + centreOffCheck.Z * centreOffCheck.Z);
+                Console.Error.WriteLine($"[phase] centre-offset done {phase.ElapsedMilliseconds}ms (mid={offMidLen:F4} check={offCheckLen:F4})");
+                evidence.Add($"scanOrigin=sectionCentre comLineOffsetMm={offMidLen:F4}/{offCheckLen:F4}");
+
+                var scanMid = SolidMeasurement.ScanSection(shape, Shift(comLineMid, centreOffMid), axis, tMin + 0.5 * span);
+                Console.Error.WriteLine($"[phase] scan-mid done {phase.ElapsedMilliseconds}ms fine={scanMid.FineRescans}");
+                var scanCheck = SolidMeasurement.ScanSection(shape, Shift(comLineCheck, centreOffCheck), axis, tMin + 0.4 * span);
+                Console.Error.WriteLine($"[phase] scan-check done {phase.ElapsedMilliseconds}ms fine={scanCheck.FineRescans}");
+                bool prismatic = Prismatic(scanMid, scanCheck, out double maxDev);
+                Console.Error.WriteLine($"[phase] scans done {phase.ElapsedMilliseconds}ms");
+                evidence.Add($"prismaticBetweenStations={prismatic} maxRayDeviation={maxDev:E2} mm");
+
+                var section = SolidMeasurement.ClassifySection(scanMid);
+                Console.Error.WriteLine($"[phase] classify done {phase.ElapsedMilliseconds}ms");
+                evidence.Add($"section: {section.Family} {section.D1Mm:F4}x{section.D2Mm:F4} " +
+                             $"wall {section.Wall1Mm:F4}/{section.Wall2Mm:F4} rawDoubles=({section.D1Mm:R},{section.D2Mm:R},{section.Wall1Mm:R},{section.Wall2Mm:R})");
+                evidence.Add(TransitionEvidence("mid", scanMid));
+                evidence.Add(TransitionEvidence("check", scanCheck));
+
+                var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+                Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
+                evidence.Add($"ends: A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
+                evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
+                    $"edgeSampled={span:F3}; part length is evidence only — not a domain concept yet)");
+
+                GC.KeepAlive(shape);
+
+                // ---- Evidence-based profile support gate (gap exposed by the 45x45 sigma
+                // and 32x2 pipe fixtures): the width model assumes ONE material interval
+                // per ray (closed tube/pipe). Multi-interval (T-slot/sigma), open, or
+                // degenerate scans must NOT become a fabricated verified profile.
+                string? profileFailure = UnsupportedProfileReason(scanMid, scanCheck, section);
+                if (profileFailure is not null)
+                {
+                    evidence.Add($"ends(summary): A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
+                    evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
+                        $"edgeSampled={span:F3})");
+                    return new PartObservation(path, format, RecognitionStatus.MeasurementFailed, profileFailure,
+                        null, null, null, false, null, null, evidence.ToImmutable());
+                }
+
+                return new PartObservation(path, format, RecognitionStatus.Observed, null,
+                    section, endA, endB, prismatic, null, span, evidence.ToImmutable());
+            }
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw; // environment failure — never folded into a geometry verdict
+        }
+        catch (Exception ex)
+        {
+            return new PartObservation(path, format, RecognitionStatus.MeasurementFailed,
+                $"measurement threw {ex.GetType().Name}: {ex.Message}",
+                null, null, null, false, null, null, evidence.ToImmutable());
+        }
+    }
+
+    /// <summary>Per-ray material-transition histogram, e.g. "transitions[2]=358 [3]=2" —
+    /// the topological evidence the single-interval width model cannot express.</summary>
+    private static string TransitionEvidence(string label, SectionScan scan)
+    {
+        if (scan.TransitionCounts.Length == 0)
+            return $"scan[{label}]: transitions not collected";
+        var hist = new Dictionary<int, int>();
+        foreach (int c in scan.TransitionCounts)
+            hist[c] = hist.GetValueOrDefault(c) + 1;
+        string body = string.Join(' ', hist.OrderBy(kv => kv.Key)
+            .Select(kv => $"[{kv.Key}{(kv.Key >= SectionScan.CountCap ? "+" : "")}]={kv.Value}"));
+        return $"scan[{label}]: transitions {body} fineRescans={scan.FineRescans}";
+    }
+
+    /// <summary>
+    /// Profile-support gate. The support-width model measures ONE material interval per
+    /// ray (closed tube/pipe); a scan whose rays cross other patterns describes a section
+    /// the model cannot represent (T-slot/sigma, open/multi-cavity, or a degenerate scan).
+    /// Fabricating tube dimensions from such a scan would be a false verification, so the
+    /// caller returns an explicit measurement failure with this precise reason instead.
+    /// </summary>
+    private static string? UnsupportedProfileReason(SectionScan scanMid, SectionScan scanCheck, SectionObservation section)
+    {
+        // Degenerate measurement: any non-finite or non-positive dimension/wall.
+        if (!double.IsFinite(section.D1Mm) || !double.IsFinite(section.D2Mm) ||
+            !double.IsFinite(section.Wall1Mm) || !double.IsFinite(section.Wall2Mm) ||
+            section.D1Mm <= 0 || section.D2Mm <= 0 || section.Wall1Mm <= 0 || section.Wall2Mm <= 0)
+        {
+            return "section recovery degenerate (non-finite or non-positive dimension/wall): " +
+                   $"D1={section.D1Mm:R} D2={section.D2Mm:R} wall={section.Wall1Mm:R}/{section.Wall2Mm:R}; " +
+                   TransitionEvidence("mid", scanMid) + "; " + TransitionEvidence("check", scanCheck) +
+                   " — axis/section recovery insufficient; not a geometry verdict";
+        }
+
+        // Single-interval model check: every ray must cross exactly two boundaries (void
+        // centre, one wall interval), with no ray-limit sentinels. Calibrated on the
+        // approved fixtures (all closed tubes/pipes measure 360/360; sigma measures far
+        // fewer — see the fixture report).
+        int consistent = 0, total = scanMid.TransitionCounts.Length;
+        for (int i = 0; i < total; i++)
+        {
+            bool ok = scanMid.TransitionCounts[i] == 2
+                      && scanMid.OuterWidths[i] < 59.0 && scanMid.InnerWidths[i] > 0.0 && scanMid.InnerWidths[i] < 59.0;
+            if (ok) consistent++;
+        }
+
+        if (total > 0 && consistent < total)
+        {
+            return $"section is not a closed single-interval tube/pipe: " +
+                   $"{consistent}/{total} rays fit the support-width model " +
+                   $"({TransitionEvidence("mid", scanMid)}); multi-material-interval, open or " +
+                   "slot/cavity sections (e.g. sigma/T-slot profiles) are not supported — " +
+                   "review required, no verified profile is issued";
+        }
+
+        return null;
+    }
+
+    private static gp_Pnt Shift(gp_Pnt p, (double X, double Y, double Z) d)
+        => new(p.X + d.X, p.Y + d.Y, p.Z + d.Z);
+
+    private static string AngleText(EndObservation end) =>
+        end.NormalAngleDeg is { } a ? $"({a:F3}°)" :
+        end.Regions.Length > 0 ? $"({string.Join("+", end.Regions.Select(r => r.NormalAngleDeg.ToString("F3")))}°)" : string.Empty;
+
+    private static gp_Pnt StationPoint((double X, double Y, double Z) axis, gp_Pnt com, double tCom, double t)
+        => new(com.X + axis.X * (t - tCom), com.Y + axis.Y * (t - tCom), com.Z + axis.Z * (t - tCom));
+
+    private static bool Prismatic(SectionScan a, SectionScan b, out double maxDeviation)
+    {
+        maxDeviation = 0;
+        for (int i = 0; i < a.OuterWidths.Length; i++)
+        {
+            maxDeviation = Math.Max(maxDeviation, Math.Abs(a.OuterWidths[i] - b.OuterWidths[i]));
+            maxDeviation = Math.Max(maxDeviation, Math.Abs(a.InnerWidths[i] - b.InnerWidths[i]));
+        }
+
+        return maxDeviation <= ContourEquivalence.CoincidenceToleranceMm;
+    }
+}

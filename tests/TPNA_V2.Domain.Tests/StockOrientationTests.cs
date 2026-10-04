@@ -68,14 +68,14 @@ public class StockOrientationTests
 
         // Pipe recognition (CAD) is intentionally NOT implemented — representation only.
         var identity = new CrossSectionIdentity(
-            SectionShape.RoundPipe, dims, new ContourIdentity("contour-pipe-26.9"));
+            SectionShape.RoundPipe, dims, TestSupport.ContourPipe269);
         Assert.Equal(SectionShape.RoundPipe, identity.Shape);
     }
 
     [Fact]
     public void Pipe_section_screening_uses_od_and_wall_with_0_05()
     {
-        ContourIdentity contour = new("contour-pipe-26.9");
+        ContourIdentity contour = TestSupport.ContourPipe269;
         CrossSectionIdentity Pipe(decimal od, decimal wall) =>
             new(SectionShape.RoundPipe, new PipeProfileDimensions(od, wall), contour);
 
@@ -91,7 +91,7 @@ public class StockOrientationTests
     [Fact]
     public void Dimension_kind_must_match_the_shape_family()
     {
-        ContourIdentity contour = new("contour-x");
+        ContourIdentity contour = TestSupport.ContourX;
         var tubeDims = new TubeProfileDimensions(60, 40, 3m);
         var pipeDims = new PipeProfileDimensions(26.9m, 3.2m);
 
@@ -107,9 +107,9 @@ public class StockOrientationTests
     public void Round_pipe_stays_separate_from_tube_families()
     {
         var pipe = new CrossSectionIdentity(
-            SectionShape.RoundPipe, new PipeProfileDimensions(40m, 4m), new ContourIdentity("contour-c"));
+            SectionShape.RoundPipe, new PipeProfileDimensions(40m, 4m), TestSupport.ContourC);
         var rectangular = new CrossSectionIdentity(
-            SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), new ContourIdentity("contour-c"));
+            SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), TestSupport.ContourC);
 
         Assert.False(CrossSectionMatcher.AreCompatible(pipe, rectangular));
     }

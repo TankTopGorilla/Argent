@@ -10,10 +10,42 @@ namespace TPNA_V2.Domain.Tests;
 /// </summary>
 internal static class TestSupport
 {
-    public static readonly ContourIdentity SqContour = new("contour:40x40x4");
-    public static readonly ContourIdentity RectContour = new("contour:60x40x3.2");
-    public static readonly ContourIdentity SigmaContour = new("contour:sigma:60x40x3");
-    public static readonly ContourIdentity FiftyContour = new("contour:50x50x3");
+    public static readonly ContourIdentity SqContour = SyntheticContour(1);
+    public static readonly ContourIdentity RectContour = SyntheticContour(2);
+    public static readonly ContourIdentity SigmaContour = SyntheticContour(3);
+    public static readonly ContourIdentity FiftyContour = SyntheticContour(4);
+    public static readonly ContourIdentity ContourA = SyntheticContour(5);
+    public static readonly ContourIdentity ContourB = SyntheticContour(6);
+    public static readonly ContourIdentity ContourT = SyntheticContour(7);
+    public static readonly ContourIdentity ContourTSettings = SyntheticContour(8);
+    public static readonly ContourIdentity ContourC = SyntheticContour(9);
+    public static readonly ContourIdentity ContourRect = SyntheticContour(10);
+    public static readonly ContourIdentity ContourShared = SyntheticContour(11);
+    public static readonly ContourIdentity ContourPipe269 = SyntheticContour(12);
+    public static readonly ContourIdentity ContourX = SyntheticContour(13);
+
+    /// <summary>
+    /// TEST-ONLY synthetic section contour. The integer discriminator shifts the whole
+    /// support-width profile by exactly that many millimetres, so two different
+    /// discriminators can never coincide within the 0.1 mm contour tolerance, while the same
+    /// discriminator is always byte-identical. This is synthetic geometry for tests, not a
+    /// production identity rule: real identities are issued only by the CAD adapter from
+    /// measured sections (internal constructor, no public string factory).
+    /// </summary>
+    public static ContourIdentity SyntheticContour(int discriminator)
+    {
+        double offset = discriminator;
+        var outer = new double[360];
+        var inner = new double[360];
+        for (int i = 0; i < 360; i++)
+        {
+            double lobe = Math.Abs(Math.Cos(i * Math.PI / 180));
+            outer[i] = 40 + 12 * lobe + offset;
+            inner[i] = 32 + 8 * lobe + offset;
+        }
+
+        return new ContourIdentity(outer, inner);
+    }
 
     public static ProfileData Verified(SectionShape shape, decimal widthMm, decimal heightMm, decimal wallMm) =>
         new(new MeasuredProfile(shape, new TubeProfileDimensions(widthMm, heightMm, wallMm)),

@@ -7,4 +7,21 @@
     <RootNamespace>TPNA_V2.Domain</RootNamespace>
   </PropertyGroup>
 
+  <!-- Trust boundary for verified contour identities: construction stays internal. With
+       process isolation the ONLY production holder of this grant is the parent-facing
+       TPNA_V2.Recognition.Isolation layer — it mints an identity exclusively from
+       protocol-validated measurement evidence (ContourEvidence.Assign), never from a
+       caller-supplied identity string on the wire. The domain tests get the grant for
+       synthetic fixtures. TPNA_V2.Geometry (child-side measurement) no longer needs it:
+       ContourEvidence moved to the isolation layer, so the child never mints either. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="TPNA_V2.Recognition.Isolation" />
+    <!-- Restored (pre-existing break repair, fixture-validation task): ContourIdentity's
+         internal ctor/ValuePrefix are documented as visible to the domain tests, and the
+         uncommitted Domain.Tests sources (TestSupport.cs, ContourEquivalenceRuleTests.cs)
+         have always constructed identities through them. Without this entry the whole
+         Domain.Tests project fails to compile and blocks the full-solution test run. -->
+    <InternalsVisibleTo Include="TPNA_V2.Domain.Tests" />
+  </ItemGroup>
+
 </Project>

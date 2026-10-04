@@ -22,8 +22,8 @@ public class ContourEquivalenceTests
     {
         // Same shape family, same nominal dimensions — still different sections
         // until the geometry adapter verifies their contours equivalent (PRD §3/§7).
-        ImportedPartDefinition a = Part("A", 60, new ContourIdentity("contour-A"));
-        ImportedPartDefinition b = Part("B", 60, new ContourIdentity("contour-B"));
+        ImportedPartDefinition a = Part("A", 60, TestSupport.ContourA);
+        ImportedPartDefinition b = Part("B", 60, TestSupport.ContourB);
 
         Assert.True(a.TryGetVerifiedCrossSection(out CrossSectionIdentity idA));
         Assert.True(b.TryGetVerifiedCrossSection(out CrossSectionIdentity idB));
@@ -39,8 +39,8 @@ public class ContourEquivalenceTests
     [Fact]
     public void Same_contour_identity_proves_equivalence_within_tolerance()
     {
-        ImportedPartDefinition a = Part("A", 60, new ContourIdentity("contour-A"));
-        ImportedPartDefinition b = Part("B", 60.04m, new ContourIdentity("contour-A"));
+        ImportedPartDefinition a = Part("A", 60, TestSupport.ContourA);
+        ImportedPartDefinition b = Part("B", 60.04m, TestSupport.ContourA);
 
         GroupingOutcome outcome = CrossSectionGrouper.Group(new[] { a, b });
 
@@ -53,8 +53,8 @@ public class ContourEquivalenceTests
     public void Unknown_contour_equivalence_is_never_silently_grouped()
     {
         ImportedPartDefinition unknown = Part("A", 60, contour: null);
-        ImportedPartDefinition b = Part("B", 60, new ContourIdentity("contour-A"));
-        ImportedPartDefinition c = Part("C", 60, new ContourIdentity("contour-A"));
+        ImportedPartDefinition b = Part("B", 60, TestSupport.ContourA);
+        ImportedPartDefinition c = Part("C", 60, TestSupport.ContourA);
 
         GroupingOutcome outcome = CrossSectionGrouper.Group(new[] { unknown, b, c });
 
@@ -72,9 +72,9 @@ public class ContourEquivalenceTests
     {
         // A ≈ B (0.04) and B ≈ C (0.04) but A ≉ C (0.08): membership is ambiguous.
         var chain = new Def3(
-            Part("T/A", 40.00m, new ContourIdentity("contour-T")),
-            Part("T/B", 40.04m, new ContourIdentity("contour-T")),
-            Part("T/C", 40.08m, new ContourIdentity("contour-T")));
+            Part("T/A", 40.00m, TestSupport.ContourT),
+            Part("T/B", 40.04m, TestSupport.ContourT),
+            Part("T/C", 40.08m, TestSupport.ContourT));
 
         GroupingOutcome outcome = CrossSectionGrouper.Group(new[] { chain.A, chain.B, chain.C });
 
@@ -90,9 +90,9 @@ public class ContourEquivalenceTests
     {
         var chain = new List<ImportedPartDefinition>
         {
-            Part("T/A", 40.00m, new ContourIdentity("contour-T")),
-            Part("T/B", 40.04m, new ContourIdentity("contour-T")),
-            Part("T/C", 40.08m, new ContourIdentity("contour-T")),
+            Part("T/A", 40.00m, TestSupport.ContourT),
+            Part("T/B", 40.04m, TestSupport.ContourT),
+            Part("T/C", 40.08m, TestSupport.ContourT),
         };
 
         string? expected = null;
@@ -121,7 +121,7 @@ public class ContourEquivalenceTests
             "red-part",
             TestSupport.Verified(SectionShape.RectangularTube, 60, 40, 3.2m)
                 .WithStatus(ProfileValidationStatus.CannotVerify),
-            contour: new ContourIdentity("contour-rect"));
+            contour: TestSupport.ContourRect);
 
         GroupingOutcome outcome = CrossSectionGrouper.Group(new[] { red });
 

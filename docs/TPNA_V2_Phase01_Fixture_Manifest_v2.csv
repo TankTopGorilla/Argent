@@ -1,0 +1,19 @@
+Group,Part,Format,FileName,Path,Bytes,CsvMatched,CsvProfile,CsvQty,CsvQtyFilename,CsvLength,CsvLeftCut,CsvRightCut
+SQ45,P1,STEP,"P1-45x45x2.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45x2SquareTubeFrame\naming\STEP\P1-45x45x2.step",53132,True,45x45x2,2,2,345,45,45
+SQ45,P1,IGES,"P1-45x45x2.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45x2SquareTubeFrame\naming\IGES\P1-45x45x2.igs",117178,True,45x45x2,2,2,345,45,45
+SQ45,P2,STEP,"P2-45x45x2.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45x2SquareTubeFrame\naming\STEP\P2-45x45x2.step",53001,True,45x45x2,2,2,495,45,45
+SQ45,P2,IGES,"P2-45x45x2.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45x2SquareTubeFrame\naming\IGES\P2-45x45x2.igs",117178,True,45x45x2,2,2,495,45,45
+SIG,P1,STEP,"P1-45x45-S.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\STEP\P1-45x45-S.step",794124,True,45x45-S,1,1,445,45,45
+SIG,P1,IGES,"P1-45x45-S.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\IGES\P1-45x45-S.igs",1876078,True,45x45-S,1,1,445,45,45
+SIG,P2,STEP,"P2-45x45-S.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\STEP\P2-45x45-S.step",797102,True,45x45-S,1,1,245,45,45
+SIG,P2,IGES,"P2-45x45-S.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\IGES\P2-45x45-S.igs",1879112,True,45x45-S,1,1,245,45,45
+SIG,P3,STEP,"P3-45x45-S.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\STEP\P3-45x45-S.step",795982,True,45x45-S,1,1,445,45,45
+SIG,P3,IGES,"P3-45x45-S.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\IGES\P3-45x45-S.igs",1879112,True,45x45-S,1,1,445,45,45
+SIG,P4,STEP,"P4-45x45-S.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\STEP\P4-45x45-S.step",793755,True,45x45-S,1,1,245,45,45
+SIG,P4,IGES,"P4-45x45-S.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\45x45SigmaProfileFrame\naming\IGES\P4-45x45-S.igs",1877882,True,45x45-S,1,1,245,45,45
+PIPE,P1,STEP,"P1-32x2-TubeProfile.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\32x2TubeProfileFrame\naming\STEP\P1-32x2-TubeProfile.step",20717,True,32x2-TubeProfile,2,2,682,45,45
+PIPE,P1,IGES,"P1-32x2-TubeProfile.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\32x2TubeProfileFrame\naming\IGES\P1-32x2-TubeProfile.igs",72980,True,32x2-TubeProfile,2,2,682,45,45
+PIPE,P2,STEP,"P2-32x2-TubeProfile.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\32x2TubeProfileFrame\naming\STEP\P2-32x2-TubeProfile.step",20870,True,32x2-TubeProfile,2,2,482,45,45
+PIPE,P2,IGES,"P2-32x2-TubeProfile.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\32x2TubeProfileFrame\naming\IGES\P2-32x2-TubeProfile.igs",72980,True,32x2-TubeProfile,2,2,482,45,45
+PIPE,P3,STEP,"P3-32x2-TubeProfile.step","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\32x2TubeProfileFrame\naming\STEP\P3-32x2-TubeProfile.step",67598,True,32x2-TubeProfile,1,1,790.6,"coped R16mm x2","coped R16mm x2"
+PIPE,P3,IGES,"P3-32x2-TubeProfile.igs","C:\Users\Berke\Desktop\TPNA_V2\TestFiles\32x2TubeProfileFrame\naming\IGES\P3-32x2-TubeProfile.igs",124230,True,32x2-TubeProfile,1,1,790.6,"coped R16mm x2","coped R16mm x2"
