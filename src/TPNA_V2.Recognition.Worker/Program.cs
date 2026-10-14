@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using TPNA_V2.Domain;
 using TPNA_V2.Geometry;
+using TPNA_V2.Geometry.Diagnostics;
 using TPNA_V2.Geometry.Mapping;
 using TPNA_V2.Recognition.Isolation.Protocol;
 
@@ -38,6 +39,7 @@ internal static class Program
     {
         try
         {
+            Phase2ADiag.Begin(); // Phase 2A diagnosis only; no-op unless TPNA_PHASE2A_DIAG=1
             return Run(args);
         }
         catch (Exception ex)
@@ -51,6 +53,8 @@ internal static class Program
 
     private static int Run(string[] args)
     {
+        Phase2ADiag.Mark("run-enter");
+        long tReq = Phase2ADiag.Ts();
         string? requestPath = GetOption(args, "--request");
         string? responsePath = GetOption(args, "--response");
         if (string.IsNullOrEmpty(requestPath) || string.IsNullOrEmpty(responsePath))
@@ -108,6 +112,10 @@ internal static class Program
             }
         }
 
+        Phase2ADiag.Leaf("w.requestRead+parse+contract", tReq);
+        Phase2ADiag.Mark("observebatch-call");
+        long tObserve = Phase2ADiag.Ts();
+
         // ---- Measure: every OCCT touchpoint runs here, inside this child process.
         IReadOnlyList<PartObservation> observations;
         try
@@ -122,15 +130,22 @@ internal static class Program
             observations = parts.ConvertAll(p => Failed(p.Path, RecognitionStatus.EnvironmentFailed, reason));
         }
 
+        Phase2ADiag.Sub("w.ObserveBatch(total)", tObserve);
+        Phase2ADiag.Mark("observebatch-returned");
+
         // ---- Build the response: one result per input, request order.
+        long tBuild = Phase2ADiag.Ts();
         var results = new PartRecognitionResult[parts.Count];
         for (int i = 0; i < parts.Count; i++)
             results[i] = ToWireResult(request.Inputs[i], observations[i]);
 
         var response = new RecognitionResponse(
             RecognitionProtocol.ProtocolVersion, request.CorrelationId, results);
+        Phase2ADiag.Leaf("w.responseBuild", tBuild);
 
+        long tSerialize = Phase2ADiag.Ts();
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(response, RecognitionProtocol.SharedOptions);
+        Phase2ADiag.Leaf("w.responseSerialize", tSerialize);
         if (payload.Length > RecognitionProtocol.MaxResponseBytes)
         {
             Console.Error.WriteLine(
@@ -141,9 +156,14 @@ internal static class Program
         // ---- Publish atomically: temp file + rename, so a torn write never lands under
         // the final name (a kill mid-write leaves only the .part sibling, and the parent's
         // validation rejects anything missing/invalid regardless).
+        long tWrite = Phase2ADiag.Ts();
         string tempPath = responsePath + ".part";
         File.WriteAllBytes(tempPath, payload);
         File.Move(tempPath, responsePath, overwrite: true);
+        Phase2ADiag.Leaf("w.responseWrite+Move", tWrite);
+        Phase2ADiag.Mark("response-published");
+        Phase2ADiag.Count("w.responseBytes", payload.Length);
+        Phase2ADiag.WriteReport(Environment.GetEnvironmentVariable(Phase2ADiag.EnvFile) ?? string.Empty);
         return 0;
     }
 

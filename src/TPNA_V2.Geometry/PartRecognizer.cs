@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Occt;
 using TPNA_V2.Domain;
 using TPNA_V2.Geometry.Cad;
+using TPNA_V2.Geometry.Diagnostics;
 using TPNA_V2.Geometry.Mapping;
 using TPNA_V2.Geometry.Recognition;
 
@@ -62,7 +63,10 @@ public static class PartRecognizer
     {
         // MUST run before Observe — the first method whose body touches Occt types — is
         // JITted (mixed-mode assembly resolves its native deps at load time).
+        long tCfg = Phase2ADiag.Ts();
         NativeLoader.Configure();
+        Phase2ADiag.Leaf("p.NativeLoader.Configure", tCfg);
+        Phase2ADiag.Mark("observebatch-after-configure");
 
         var observations = new List<PartObservation>(parts.Count);
         foreach (var (id, name, path) in parts)
@@ -80,11 +84,16 @@ public static class PartRecognizer
         string format = Path.GetExtension(path).ToLowerInvariant() is ".igs" or ".iges" ? "IGES" : "STEP";
         var evidence = ImmutableArray.CreateBuilder<string>();
         var phase = System.Diagnostics.Stopwatch.StartNew();
+        Phase2ADiag.Mark("observe-enter");
         try
         {
             lock (OcctGate)
             {
+                Phase2ADiag.Mark("tryimport-call");
+                long tStage = Phase2ADiag.Ts();
                 ImportedSolid? solid = CadImporter.TryImport(path, out string failure, out bool parsedButNoSolid);
+                Phase2ADiag.Sub("m.TryImport(total, incl. its JIT gap)", tStage);
+                Phase2ADiag.Mark("tryimport-returned");
                 Console.Error.WriteLine($"[phase] import done {phase.ElapsedMilliseconds}ms");
                 if (solid is null)
                 {
@@ -96,18 +105,26 @@ public static class PartRecognizer
                 evidence.Add($"recovery={solid.Recovery}");
                 var shape = solid.Shape;
 
+                tStage = Phase2ADiag.Ts();
                 var axis = SolidMeasurement.DetectAxis(shape, out double axisWeight);
+                Phase2ADiag.Leaf("m.DetectAxis", tStage);
                 Console.Error.WriteLine($"[phase] axis done {phase.ElapsedMilliseconds}ms");
                 evidence.Add($"axis=({axis.X:F5},{axis.Y:F5},{axis.Z:F5}) voteWeight={axisWeight:E2}");
 
+                tStage = Phase2ADiag.Ts();
                 var (tMin, tMax) = SolidMeasurement.Stations(shape, axis);
+                Phase2ADiag.Leaf("m.Stations(vertices + 16 samples/edge)", tStage);
+                tStage = Phase2ADiag.Ts();
                 var (vMin, vMax) = SolidMeasurement.VertexStations(shape, axis);
+                Phase2ADiag.Leaf("m.VertexStations", tStage);
                 Console.Error.WriteLine($"[phase] stations done {phase.ElapsedMilliseconds}ms");
                 double span = tMax - tMin;
 
+                tStage = Phase2ADiag.Ts();
                 var props = new GProp_GProps();
                 BRepGProp.VolumeProperties(shape, out props, true);
                 var com = props.CentreOfMass;
+                Phase2ADiag.Leaf("m.VolumeProperties+CentreOfMass", tStage);
                 double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
                 Console.Error.WriteLine($"[phase] com done {phase.ElapsedMilliseconds}ms");
 
@@ -128,29 +145,43 @@ public static class PartRecognizer
                 // constant-offset shortcut left the two stations' origins ~0.4 mm apart
                 // lateral to their true centres and pushed the prismatic check over its
                 // 0.1 mm gate on mitered parts (P7 measured 0.128 mm deviation).
+                tStage = Phase2ADiag.Ts();
                 var centreOffMid = SolidMeasurement.CentreOffset(shape, comLineMid, axis);
+                Phase2ADiag.Leaf("m.CentreOffset(mid)", tStage);
+                tStage = Phase2ADiag.Ts();
                 var centreOffCheck = SolidMeasurement.CentreOffset(shape, comLineCheck, axis);
+                Phase2ADiag.Leaf("m.CentreOffset(check)", tStage);
                 double offMidLen = Math.Sqrt(centreOffMid.X * centreOffMid.X + centreOffMid.Y * centreOffMid.Y + centreOffMid.Z * centreOffMid.Z);
                 double offCheckLen = Math.Sqrt(centreOffCheck.X * centreOffCheck.X + centreOffCheck.Y * centreOffCheck.Y + centreOffCheck.Z * centreOffCheck.Z);
                 Console.Error.WriteLine($"[phase] centre-offset done {phase.ElapsedMilliseconds}ms (mid={offMidLen:F4} check={offCheckLen:F4})");
                 evidence.Add($"scanOrigin=sectionCentre comLineOffsetMm={offMidLen:F4}/{offCheckLen:F4}");
 
+                tStage = Phase2ADiag.Ts();
                 var scanMid = SolidMeasurement.ScanSection(shape, Shift(comLineMid, centreOffMid), axis, tMin + 0.5 * span);
+                Phase2ADiag.Leaf("m.ScanSection(mid)", tStage);
                 Console.Error.WriteLine($"[phase] scan-mid done {phase.ElapsedMilliseconds}ms fine={scanMid.FineRescans}");
+                tStage = Phase2ADiag.Ts();
                 var scanCheck = SolidMeasurement.ScanSection(shape, Shift(comLineCheck, centreOffCheck), axis, tMin + 0.4 * span);
+                Phase2ADiag.Leaf("m.ScanSection(check)", tStage);
                 Console.Error.WriteLine($"[phase] scan-check done {phase.ElapsedMilliseconds}ms fine={scanCheck.FineRescans}");
+                tStage = Phase2ADiag.Ts();
                 bool prismatic = Prismatic(scanMid, scanCheck, out double maxDev);
+                Phase2ADiag.Leaf("m.Prismatic", tStage);
                 Console.Error.WriteLine($"[phase] scans done {phase.ElapsedMilliseconds}ms");
                 evidence.Add($"prismaticBetweenStations={prismatic} maxRayDeviation={maxDev:E2} mm");
 
+                tStage = Phase2ADiag.Ts();
                 var section = SolidMeasurement.ClassifySection(scanMid);
+                Phase2ADiag.Leaf("m.ClassifySection", tStage);
                 Console.Error.WriteLine($"[phase] classify done {phase.ElapsedMilliseconds}ms");
                 evidence.Add($"section: {section.Family} {section.D1Mm:F4}x{section.D2Mm:F4} " +
                              $"wall {section.Wall1Mm:F4}/{section.Wall2Mm:F4} rawDoubles=({section.D1Mm:R},{section.D2Mm:R},{section.Wall1Mm:R},{section.Wall2Mm:R})");
                 evidence.Add(TransitionEvidence("mid", scanMid));
                 evidence.Add(TransitionEvidence("check", scanCheck));
 
+                tStage = Phase2ADiag.Ts();
                 var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+                Phase2ADiag.Leaf("m.AnalyzeEnds", tStage);
                 Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
                 evidence.Add($"ends: A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
                 evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
@@ -162,7 +193,9 @@ public static class PartRecognizer
                 // and 32x2 pipe fixtures): the width model assumes ONE material interval
                 // per ray (closed tube/pipe). Multi-interval (T-slot/sigma), open, or
                 // degenerate scans must NOT become a fabricated verified profile.
+                tStage = Phase2ADiag.Ts();
                 string? profileFailure = UnsupportedProfileReason(scanMid, scanCheck, section);
+                Phase2ADiag.Leaf("m.UnsupportedProfileReason", tStage);
                 if (profileFailure is not null)
                 {
                     evidence.Add($"ends(summary): A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
@@ -172,6 +205,7 @@ public static class PartRecognizer
                         null, null, null, false, null, null, evidence.ToImmutable());
                 }
 
+                Phase2ADiag.Mark("observe-return");
                 return new PartObservation(path, format, RecognitionStatus.Observed, null,
                     section, endA, endB, prismatic, null, span, evidence.ToImmutable());
             }

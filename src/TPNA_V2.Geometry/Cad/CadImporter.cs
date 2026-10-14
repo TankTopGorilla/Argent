@@ -1,4 +1,5 @@
 using Occt;
+using TPNA_V2.Geometry.Diagnostics;
 
 namespace TPNA_V2.Geometry.Cad;
 
@@ -35,6 +36,7 @@ public static class CadImporter
     /// </summary>
     public static ImportedSolid? TryImport(string path, out string failure, out bool parsedButNoSolid)
     {
+        Phase2ADiag.Mark("tryimport-enter");
         NativeLoader.Configure();
         failure = string.Empty;
         parsedButNoSolid = false;
@@ -57,9 +59,16 @@ public static class CadImporter
         TopoDS_Shape imported;
         try
         {
+            long tPhase = Phase2ADiag.Ts();
             XSControl_Reader reader = isIges ? new IGESControl_Reader() : new STEPControl_Reader();
+            Phase2ADiag.Leaf("import.readerCtor", tPhase);
+            tPhase = Phase2ADiag.Ts();
             reader.ReadFile(path);
+            Phase2ADiag.Leaf("import.ReadFile", tPhase);
+            tPhase = Phase2ADiag.Ts();
             int roots = reader.TransferRoots();
+            Phase2ADiag.Leaf("import.TransferRoots", tPhase);
+            Phase2ADiag.Count("import.roots", roots);
             // Occt.NET pitfall (verified): OneShape() throws NRE when TransferRoots()
             // returned 0, and the IGES reader reports RetDone on garbage files — empty
             // results are always treated as failure.
@@ -69,7 +78,9 @@ public static class CadImporter
                 return null;
             }
 
+            tPhase = Phase2ADiag.Ts();
             imported = reader.OneShape();
+            Phase2ADiag.Leaf("import.OneShape", tPhase);
             if (imported is null || imported.IsNull)
             {
                 failure = "reader produced no shape";
@@ -84,17 +95,30 @@ public static class CadImporter
 
         // Never accept a merely valid compound of faces as a solid: exactly one positive-
         // volume solid is the acceptance criterion.
+        Phase2ADiagGeometry.DescribeShape("imported", imported);
+        long tCount = Phase2ADiag.Ts();
         int solids = CountKind(imported, TopAbs_ShapeEnum.TopAbs_SOLID);
+        Phase2ADiag.Leaf("import.countSolids", tCount);
         if (solids == 1)
         {
+            long tFirst = Phase2ADiag.Ts();
             var solid = FirstOf(imported, TopAbs_ShapeEnum.TopAbs_SOLID);
-            if (PositiveVolumeOrFlipped(solid))
+            Phase2ADiag.Leaf("import.firstSolid", tFirst);
+            long tVol = Phase2ADiag.Ts();
+            bool directPositive = PositiveVolumeOrFlipped(solid);
+            Phase2ADiag.Leaf("import.directVolume", tVol);
+            if (directPositive)
                 return new ImportedSolid(solid, "direct-solid");
         }
 
+        long tRecover = Phase2ADiag.Ts();
         var recovered = RecoverSolid(imported, out double usedTol);
+        Phase2ADiag.Sub("import.RecoverSolid(total of rung leaves)", tRecover);
         if (recovered is not null)
+        {
+            Phase2ADiagGeometry.DescribeShape("recovered solid", recovered);
             return new ImportedSolid(recovered, FormattableString.Invariant($"sewn@{usedTol:E1}"));
+        }
 
         failure = $"no single valid solid ({solids} solid(s) in import; conservative sewing recovery failed)";
         parsedButNoSolid = true;
@@ -110,22 +134,60 @@ public static class CadImporter
     private static TopoDS_Shape? RecoverSolid(TopoDS_Shape imported, out double usedTol)
     {
         usedTol = 0;
+        bool diag = Phase2ADiag.Enabled;
         foreach (double tol in new[] { 1e-6, 1e-5, 1e-4, 1e-3 })
         {
+            string rung = diag ? FormattableString.Invariant($"recover[{tol:E0}]") : string.Empty;
+            long t = Phase2ADiag.Ts();
             var sewing = new BRepBuilderAPI_Sewing(tol);
+            Phase2ADiag.Leaf(rung, ".sewCtor", t);
+            t = Phase2ADiag.Ts();
             sewing.Add(imported);
+            Phase2ADiag.Leaf(rung, ".sewAdd", t);
+            t = Phase2ADiag.Ts();
             sewing.Perform();
+            Phase2ADiag.Leaf(rung, ".sewPerform", t);
+            t = Phase2ADiag.Ts();
             var res = sewing.SewedShape;
-            if (res.IsNull) continue;
+            Phase2ADiag.Leaf(rung, ".sewedShape", t);
+            if (res.IsNull)
+            {
+                if (diag) Phase2ADiag.Note(rung + ": sewed shape is null -> next rung");
+                continue;
+            }
+
+            t = Phase2ADiag.Ts();
             int nShells = CountKind(res, TopAbs_ShapeEnum.TopAbs_SHELL);
-            if (nShells != 1) continue;
+            Phase2ADiag.Leaf(rung, ".countShells", t);
+            if (nShells != 1)
+            {
+                if (diag) Phase2ADiag.Note($"{rung}: shells={nShells} -> next rung");
+                continue;
+            }
+
+            t = Phase2ADiag.Ts();
             var shell = FirstOf(res, TopAbs_ShapeEnum.TopAbs_SHELL);
+            Phase2ADiag.Leaf(rung, ".firstShell", t);
             if (shell is null) continue;
-            if (FreeEdgeCount(shell) != 0) continue;
+            t = Phase2ADiag.Ts();
+            int freeEdges = FreeEdgeCount(shell);
+            Phase2ADiag.Leaf(rung, ".freeEdgeCount", t);
+            if (freeEdges != 0)
+            {
+                if (diag) Phase2ADiag.Note($"{rung}: freeEdges={freeEdges} -> next rung");
+                continue;
+            }
+
+            t = Phase2ADiag.Ts();
             var mk = new BRepBuilderAPI_MakeSolid((TopoDS_Shell)shell);
             var solid = mk.Solid;
+            Phase2ADiag.Leaf(rung, ".makeSolid", t);
             if (solid.IsNull) continue;
-            if (!PositiveVolumeOrFlipped(solid)) continue;
+            t = Phase2ADiag.Ts();
+            bool positive = PositiveVolumeOrFlipped(solid);
+            Phase2ADiag.Leaf(rung, ".positiveVolume", t);
+            if (!positive) continue;
+            if (diag) Phase2ADiag.Note(rung + ": accepted");
             usedTol = tol;
             return solid;
         }
@@ -153,15 +215,24 @@ public static class CadImporter
     /// </summary>
     internal static int FreeEdgeCount(TopoDS_Shape shell)
     {
+        long tDedupe = Phase2ADiag.Ts();
+        long edgeOccurrences = 0;
         var edges = new List<TopoDS_Shape>();
         var exE = new TopExp_Explorer(shell, TopAbs_ShapeEnum.TopAbs_EDGE);
         while (exE.More)
         {
             var e = exE.Current;
+            edgeOccurrences++;
             if (!edges.Any(x => x.IsPartner(e))) edges.Add(e);
             exE.Next();
         }
 
+        Phase2ADiag.Sub("freeEdge.dedupe(explorer + Any/IsPartner)", tDedupe);
+        Phase2ADiag.Count("freeEdge.edgeOccurrences", edgeOccurrences);
+        Phase2ADiag.Count("freeEdge.distinctEdges", edges.Count);
+
+        long tScan = Phase2ADiag.Ts();
+        long faceEdgeIsPartnerCalls = 0;
         int free = 0;
         foreach (var e in edges)
         {
@@ -172,6 +243,7 @@ public static class CadImporter
                 var exFE = new TopExp_Explorer(exF.Current, TopAbs_ShapeEnum.TopAbs_EDGE);
                 while (exFE.More)
                 {
+                    faceEdgeIsPartnerCalls++;
                     if (exFE.Current.IsPartner(e)) occurrences++;
                     exFE.Next();
                 }
@@ -183,6 +255,8 @@ public static class CadImporter
             if (occurrences < 2) free++;
         }
 
+        Phase2ADiag.Sub("freeEdge.occurrenceScan(per-edge face/edge explorers)", tScan);
+        Phase2ADiag.Count("freeEdge.faceEdgeIsPartnerCalls", faceEdgeIsPartnerCalls);
         return free;
     }
 
