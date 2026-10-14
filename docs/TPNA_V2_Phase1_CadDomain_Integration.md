@@ -59,7 +59,7 @@ PartRecognizer.RecognizeBatch([(PartDefinitionId, name, path), ...])
      ├─ CadImporter.TryImport             STEP/IGES → exactly one valid solid
      │    └─ RecoverSolid (sewing ladder 1e-6→1e-3)   [ported, validated 26/26]
      ├─ SolidMeasurement.DetectAxis       area-weighted face-normal cross products
-     ├─ ScanSection @ 40% / 60% stations  360-ray support widths w(θ)=r(θ)+r(θ+180°)
+     ├─ ScanSection @ 50% / 40% stations (mid / check)  360-ray support widths w(θ)=r(θ)+r(θ+180°)
      │    └─ prismatic check (two stations must agree)
      ├─ ClassifySection                   SQUARE / RECT / ROUND + dims + walls
      ├─ AnalyzeEnds / ClassifyEnd         end regions only (outer 25% of span each)
@@ -110,7 +110,7 @@ and neither a restatement nor a relaxation of the 0.05 mm rule.
 Proof definition (`ContourEquivalence.Compare`, evaluated PAIRWISE in the domain): two parts
 are contour-equivalent only when their cross-section **support-width profiles** (outer + inner
 widths w(θ)=r(θ)+r(θ+180°) from 360 classifier rays — origin-free, unlike raw radii) sampled
-**away from all cut ends** (40%/60% stations; end regions are the outer 25% of the span) and
+**away from all cut ends** (50%/40% mid/check stations; end regions are the outer 25% of the span) and
 required to agree between stations (prismatic check) **coincide pointwise within 0.1 mm under
 a continuous in-plane rotation** (fractional-phase aligned).
 

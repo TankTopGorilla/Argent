@@ -49,7 +49,7 @@ logs. It does not change this document's status, which stays **OPEN**.
 | Vendor contact strings | `腾雪科技`, QQ `214850382`, `tengxuetech@qq.com` |
 | Geometry | 250×180 px toast, bottom-right of the screen |
 | Window style | `WS_EX_TOPMOST | WS_EX_TOOLWINDOW` (no caption, no taskbar entry) |
-| Behaviour | non-modal (`enabled=True`), **no focus theft** (foreground stayed on the user's browser), auto-destroyed ~30 s after creation |
+| Behaviour | non-modal (`enabled=True`), focus behaviour **unresolved** (spike-era watching saw the foreground unchanged; all four Phase 2A runs recorded `workerWindowEverForeground=true` — the visible `Comet_PopupWindow` was in the foreground 321–578 ms after worker start; scratch/phase2a/runs/20261004-180956), auto-destroyed ~30 s after creation |
 | Origin | the **Occt.NET NuGet wrapper** by TianTeng / Beijing TengXue — community/donation-ware, *not* official OCCT SAS packaging. The package carries a vendor license subsystem: `TX.LicenseFile.CheckSignature` ("验证签名"), `TX.DevelopLicense`, **`RockeyARM` (USB dongle)** imports, and a public `Occt.Standard_LicenseNotFound` exception type |
 
 This is a vendor welcome/license toast, not an error, not a crash, and not Qt/OCCT itself.
@@ -113,8 +113,9 @@ session (10/10 vs 0/40+) and is sufficient to plan around.
 ## 5. Unattended operation — MCP-worker verdict
 
 **Evidence the popup cannot block an unattended worker:**
-- Non-modal, never takes focus (verified: foreground window unchanged while it was visible),
-  no taskbar entry, no user-facing buttons; auto-closes after ~30 s.
+- Non-modal; no taskbar entry, no user-facing buttons; auto-closes after ~30 s. Focus behaviour
+  unresolved: spike-era watching saw the foreground unchanged, while all four Phase 2A runs
+  recorded the worker-owned popup in the foreground once each — see Plan_Skeleton.md E2.
 
 **Unattended test (no user interaction at any point):** full `geomrec` run under the watcher —
 popup captured by the watcher at **t = +3.0 s** (owner pid matched the run), run continued
