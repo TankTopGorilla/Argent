@@ -887,4 +887,15 @@ public static class SolidMeasurement
         double len = Math.Sqrt(c.X * c.X + c.Y * c.Y + c.Z * c.Z);
         return (c.X / len, c.Y / len, c.Z / len);
     }
+
+    /// <summary>
+    /// The section-plane basis used by <see cref="ScanSection"/>: u is the deterministic
+    /// orthonormal of the axis, v = axis × u. Profile angles are measured in this basis.
+    /// </summary>
+    public static ((double X, double Y, double Z) U, (double X, double Y, double Z) V) SectionBasis(
+        (double X, double Y, double Z) axis)
+    {
+        var u = Orthonormal(axis);
+        return (u, Cross(axis, u));
+    }
 }
