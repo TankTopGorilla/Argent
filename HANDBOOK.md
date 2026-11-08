@@ -235,10 +235,10 @@ RECT stock re-imports and measures `4298.227 mm`, same as the source part.
 
 | Suite | Count | Runtime | Notes |
 |---|---:|---:|---|
-| `TPNA_V2.Domain.Tests` | 111 | <1 s | pure rules: intervals, kernel, validator, binding, repair, frame math |
-| `TPNA_V2.Cli.Tests` | 12 | <1 s | cutting list, resolver, report, plan reader |
-| `TPNA_V2.Recognition.Isolation.Tests` | 59 | ~7 s | protocol + process isolation with a synthetic worker |
-| `TPNA_V2.Geometry.IntegrationTests` | 92 | ~33–40 min | real fixtures through the production worker; run at acceptance |
+| `TPNA_V2.Domain.Tests` | 116 | <1 s | pure rules: intervals, kernel, validator, binding, repair, frame math |
+| `TPNA_V2.Cli.Tests` | 36 | <1 s | cutting list, resolver, report, plan reader |
+| `TPNA_V2.Recognition.Isolation.Tests` | 63 | ~7 s | protocol + process isolation with a synthetic worker |
+| `TPNA_V2.Geometry.IntegrationTests` | 102 | ~33–40 min | real fixtures through the production worker; run at acceptance |
 
 Real-job timings (SQ, 7 parts): ~4 min, dominated by recognition (~1 min/part). That is the known
 Phase-2B debt: the OCCT classifier span on IGES.
@@ -321,6 +321,15 @@ the RECT end-region "areas" were perimeters (265.85/179.53 → 537.84/317.84 mm�
 
 **Dropped: sigma.** It is a cold-formed profile, not a laser-cut tube; rejection is correct and it is
 no longer a roadmap item.
+
+**Throughput (measured):** the same 19-part SQ job now completes in **2.5 s** wall-clock, down from
+~4 minutes — roughly 90×, and now import-bound. Recognition performance is no longer a roadmap item;
+worker parallelism is unnecessary.
+
+**Visual plan** (`4f47289`, `a6ab8e6`): `report.html` beside the Markdown — one inline-SVG bar per
+stock, parts to scale with a 2 px minimum so offcuts stay visible, start-gap/clamp/waste shading,
+review/blocked reasons, invariant numbers, escaped text, no JS. Verified by rendering it and reading
+the screenshot: 4 bars, 19 segments, legend matching the alternating hues.
 
 ## 12. Backlog
 
