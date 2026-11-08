@@ -55,6 +55,9 @@ internal static class Program
             PrototypeOptions options = ParseNest(rest);
             PrototypeResult result = await PrototypeRunner.RunAsync(options, CancellationToken.None);
             ReportWriter.Write(result, options.OutputDirectory);
+            // Same directory as report.md: the HTML is a rendering of the same result, never a
+            // second source of truth.
+            HtmlReportWriter.Write(result, options.OutputDirectory);
 
             Console.WriteLine(
                 $"stocks={result.TotalStocks} unplaced={result.TotalUnplaced} blocked={result.TotalBlocked} " +

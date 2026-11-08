@@ -1,0 +1,339 @@
+using System.Globalization;
+using System.Text;
+using TPNA_V2.Domain;
+
+namespace TPNA_V2.Cli;
+
+/// <summary>
+/// Writes <c>report.html</c> next to the Markdown report: one self-contained page (inline CSS and
+/// SVG only — no JavaScript, no external assets) with one scaled bar per stock, so a person can
+/// see in five seconds whether a plan is sane. Same <see cref="PrototypeResult"/> as
+/// <see cref="ReportWriter"/>, so the two deliverables cannot disagree.
+/// </summary>
+public static class HtmlReportWriter
+{
+    private const int ViewBoxWidth = 1000;
+    private const int BarTop = 8;
+    private const int BarHeight = 30;
+
+    // A 50 mm offcut on a 6 m bar is 8 px wide; anything below this would disappear.
+    private const double MinPartWidth = 2;
+
+    private static readonly string[] PartFills =
+    {
+        "#4f7cac", "#5b9e8f", "#b07aa1", "#c98b3e", "#7a8f4a", "#8d7fb5",
+    };
+
+    /// <summary>Writes report.html next to the Markdown report. Returns the path.</summary>
+    public static string Write(PrototypeResult result, string outputDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
+        Directory.CreateDirectory(outputDirectory);
+
+        string path = Path.Combine(outputDirectory, "report.html");
+        File.WriteAllText(path, Html(result), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
+    }
+
+    private static string Html(PrototypeResult result)
+    {
+        PrototypeRunSettings settings = result.Settings;
+        var sb = new StringBuilder(16 * 1024);
+
+        string title = "Nesting plan — " + (result.Jobs.Length == 0
+            ? "no jobs"
+            : string.Join(" · ", result.Jobs.Select(j => j.JobId)));
+
+        El(sb, "<!doctype html>");
+        El(sb, "<html lang=\"en\"><head><meta charset=\"utf-8\">");
+        El(sb, "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+        El(sb, $"<title>{Escape(title)}</title>");
+        El(sb, "<style>");
+        sb.Append(Style.Replace("\r\n", "\n", StringComparison.Ordinal));
+        El(sb, "</style>");
+        El(sb, "</head><body>");
+
+        El(sb, "<header>");
+        El(sb, "<h1>Nesting plan</h1>");
+        El(sb,
+            "<p class=\"meta\">" +
+            $"jobs: {Int(result.Jobs.Length)} · strategy: {Escape(settings.Strategy)} · " +
+            $"stock length: {Mm(settings.StockLengthMm)} mm · gap: {Mm(settings.InterPartGapMm)} mm · " +
+            $"start gap: {Mm(settings.StartGapMm)} mm · clamp: {Mm(settings.RightClampDeadzoneMm)} mm</p>");
+        El(sb, "<ul class=\"totals\">");
+        El(sb, $"<li>stocks: <b>{Int(result.TotalStocks)}</b></li>");
+        El(sb, $"<li>placed: <b>{Int(result.TotalPlaced)}</b></li>");
+        El(sb, $"<li>unplaced: <b>{Int(result.TotalUnplaced)}</b></li>");
+        El(sb, $"<li>blocked: <b>{Int(result.TotalBlocked)}</b></li>");
+        El(sb, $"<li>review: <b>{Int(result.TotalReviewQuantity)}</b> ({Int(result.TotalReview)} definitions)</li>");
+        El(sb, $"<li>utilization: <b>{Pct(OverallUtilization(result))}</b></li>");
+        El(sb, "</ul>");
+        El(sb, "<ul class=\"legend\">");
+        El(sb, "<li><span class=\"swatch part\"></span>part</li>");
+        El(sb, "<li><span class=\"swatch waste\"></span>waste</li>");
+        El(sb, "<li><span class=\"swatch start-gap\"></span>start gap</li>");
+        El(sb, "<li><span class=\"swatch clamp\"></span>right clamp</li>");
+        El(sb, "</ul>");
+        El(sb, "</header>");
+
+        El(sb, "<main>");
+        if (settings.StockLengthMm <= 0 || result.TotalStocks == 0)
+        {
+            El(sb, "<p class=\"empty\">_No stocks._</p>");
+        }
+        else
+        {
+            int section = 0;
+            foreach (JobReport job in result.Jobs)
+            {
+                foreach (StockRow stock in job.Stocks)
+                {
+                    section++;
+                    AppendStock(sb, job, stock, settings, section);
+                }
+            }
+        }
+
+        AppendAttention(sb, result);
+        El(sb, "</main>");
+
+        El(sb,
+            $"<footer>generated {DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)} · TPNA_V2</footer>");
+        El(sb, "</body></html>");
+
+        return sb.ToString();
+    }
+
+    private static void AppendStock(
+        StringBuilder sb, JobReport job, StockRow stock, PrototypeRunSettings settings, int section)
+    {
+        double stockLength = settings.StockLengthMm;
+        PlacedRow[] rows = stock.Placements.OrderBy(p => p.StartMm).ToArray();
+        double used = rows.Sum(p => p.LengthMm);
+        double utilization = stockLength <= 0 ? 0 : used / stockLength;
+        double lastEnd = rows.Length == 0 ? 0 : rows[^1].StartMm + rows[^1].LengthMm;
+
+        string aria = $"Stock {stock.Index}: {rows.Length} parts, {Mm(stock.WasteMm)} mm waste";
+
+        El(sb, $"<section class=\"stock\" id=\"stock-{Int(section)}\">");
+        El(sb,
+            $"<h2>Stock {Int(stock.Index)} — {F1(used)} / {Mm(stockLength)} mm used ({Pct(utilization)})" +
+            $" <span class=\"job\">job {Escape(job.JobId)} · {Escape(job.CrossSection)}</span></h2>");
+
+        El(sb, "<svg viewBox=\"0 0 1000 46\" preserveAspectRatio=\"none\" role=\"img\" " +
+               $"aria-label=\"{Escape(aria)}\">");
+        El(sb, $"<rect class=\"bar\" x=\"0\" y=\"{BarTop}\" width=\"{ViewBoxWidth}\" height=\"{BarHeight}\"/>");
+
+        // Uncovered stock beyond the last part, then the unusable zones, then the parts: each
+        // later layer must win the overlap so a clamp is never hidden by a part.
+        double wasteWidth = (stockLength - lastEnd) / stockLength * ViewBoxWidth;
+        if (wasteWidth > 0.01)
+        {
+            El(sb,
+                $"<rect class=\"waste\" x=\"{Mm(lastEnd / stockLength * ViewBoxWidth)}\" y=\"{BarTop}\" " +
+                $"width=\"{Mm(wasteWidth)}\" height=\"{BarHeight}\"/>");
+        }
+
+        if (settings.StartGapMm > 0)
+        {
+            double width = Math.Min(ViewBoxWidth, settings.StartGapMm / stockLength * ViewBoxWidth);
+            El(sb,
+                $"<rect class=\"zone start-gap\" x=\"0\" y=\"{BarTop}\" width=\"{Mm(width)}\" height=\"{BarHeight}\">" +
+                $"<title>Start gap {Mm(settings.StartGapMm)} mm</title></rect>");
+        }
+
+        if (settings.RightClampDeadzoneMm > 0)
+        {
+            double width = Math.Min(ViewBoxWidth, settings.RightClampDeadzoneMm / stockLength * ViewBoxWidth);
+            double x = Math.Max(0, ViewBoxWidth - width);
+            El(sb,
+                $"<rect class=\"zone clamp\" x=\"{Mm(x)}\" y=\"{BarTop}\" width=\"{Mm(width)}\" height=\"{BarHeight}\">" +
+                $"<title>Right clamp {Mm(settings.RightClampDeadzoneMm)} mm</title></rect>");
+        }
+
+        for (int i = 0; i < rows.Length; i++)
+        {
+            PlacedRow row = rows[i];
+            double x = Math.Max(0, row.StartMm / stockLength * ViewBoxWidth);
+            // Narrow parts keep a visible sliver: a 2 px minimum, never a zero-width rect.
+            double width = Math.Max(MinPartWidth, row.LengthMm / stockLength * ViewBoxWidth);
+            string end = Mm(row.StartMm + row.LengthMm);
+
+            El(sb,
+                $"<rect class=\"part p{Int(i % PartFills.Length)}\" x=\"{Mm(x)}\" y=\"{BarTop}\" " +
+                $"width=\"{Mm(width)}\" height=\"{BarHeight}\">" +
+                $"<title>{Escape(row.InstanceId)} · {Mm(row.LengthMm)} mm · {Mm(row.StartMm)}–{end}</title></rect>");
+        }
+
+        El(sb, "</svg>");
+
+        El(sb, "<ol class=\"placements\">");
+        foreach (PlacedRow row in rows)
+        {
+            El(sb,
+                $"<li><b>{Escape(row.InstanceId)}</b> · {Escape(row.DefinitionId)} · {Mm(row.LengthMm)} mm · " +
+                $"{Mm(row.StartMm)}–{Mm(row.StartMm + row.LengthMm)}</li>");
+        }
+
+        El(sb, "</ol>");
+        El(sb, "</section>");
+    }
+
+    private static void AppendAttention(StringBuilder sb, PrototypeResult result)
+    {
+        UnplacedPart[] unplaced = result.Jobs.SelectMany(j => j.Unplaced).ToArray();
+        DefinitionReport[] notReady = result.Definitions.Where(d => !d.PlacementReady).ToArray();
+
+        El(sb, "<section class=\"attention\">");
+        El(sb, "<h2>Needs attention</h2>");
+
+        if (unplaced.Length == 0 && result.Blocked.Length == 0 && notReady.Length == 0 && result.Warnings.Length == 0)
+        {
+            El(sb, "<p class=\"none\">None.</p>");
+            El(sb, "</section>");
+            return;
+        }
+
+        if (unplaced.Length > 0)
+        {
+            El(sb, $"<h3>Unplaced ({Int(unplaced.Length)})</h3>");
+            El(sb, "<ul>");
+            foreach (UnplacedPart part in unplaced)
+            {
+                El(sb,
+                    $"<li><b>{Escape(part.InstanceId.Value)}</b> · {Mm(part.LengthMm)} mm — " +
+                    $"{Escape(part.Reason)}</li>");
+            }
+
+            El(sb, "</ul>");
+        }
+
+        if (result.Blocked.Length > 0)
+        {
+            El(sb, $"<h3>Blocked ({Int(result.Blocked.Length)} definitions, {Int(result.TotalBlocked)} instances)</h3>");
+            El(sb, "<ul>");
+            foreach (BlockedDefinition definition in result.Blocked)
+            {
+                El(sb,
+                    $"<li><b>{Escape(definition.DefinitionId)}</b> × {Int(definition.Quantity)} — " +
+                    $"{Escape(definition.Reason)}</li>");
+            }
+
+            El(sb, "</ul>");
+        }
+
+        if (notReady.Length > 0)
+        {
+            El(sb, $"<h3>Review ({Int(result.TotalReviewQuantity)} instances in {Int(notReady.Length)} definitions)</h3>");
+            El(sb, "<ul>");
+            foreach (DefinitionReport definition in notReady)
+            {
+                string reason = definition.Failures.FirstOrDefault() ?? "no failure recorded";
+                El(sb,
+                    $"<li><b>{Escape(definition.DefinitionId)}</b> × {Int(definition.Quantity)} — " +
+                    $"{Escape(reason)}</li>");
+            }
+
+            El(sb, "</ul>");
+        }
+
+        if (result.Warnings.Length > 0)
+        {
+            El(sb, $"<h3>Warnings ({Int(result.Warnings.Length)})</h3>");
+            El(sb, "<ul class=\"warnings\">");
+            foreach (string warning in result.Warnings)
+                El(sb, $"<li>{Escape(warning)}</li>");
+            El(sb, "</ul>");
+        }
+
+        El(sb, "</section>");
+    }
+
+    private static double OverallUtilization(PrototypeResult result)
+    {
+        double capacity = result.TotalStocks * result.Settings.StockLengthMm;
+        if (capacity <= 0)
+            return 0;
+
+        double used = result.Jobs.Sum(j => j.Stocks.Sum(s => s.Placements.Sum(p => p.LengthMm)));
+        return used / capacity;
+    }
+
+    private static void El(StringBuilder sb, string text) => sb.Append(text).Append('\n');
+
+    private static string Int(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static string F1(double value) => value.ToString("F1", CultureInfo.InvariantCulture);
+
+    private static string Mm(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string Pct(double fraction) => (fraction * 100).ToString("F1", CultureInfo.InvariantCulture) + " %";
+
+    // Every text value goes through here: markup characters are escaped and line breaks become
+    // <br>, because worker reasons are frequently multi-line.
+    private static string Escape(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+
+        string normalized = value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var sb = new StringBuilder(normalized.Length + 16);
+        foreach (char c in normalized)
+        {
+            switch (c)
+            {
+                case '&': sb.Append("&amp;"); break;
+                case '<': sb.Append("&lt;"); break;
+                case '>': sb.Append("&gt;"); break;
+                case '"': sb.Append("&quot;"); break;
+                case '\'': sb.Append("&#39;"); break;
+                case '\n': sb.Append("<br>"); break;
+                default: sb.Append(c); break;
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private const string Style = """
+        :root { color-scheme: light; }
+        html { background: #fff; color: #1b1b1b; }
+        body { margin: 2rem auto; max-width: 1080px; padding: 0 1rem;
+               font: 14px/1.45 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+        h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; }
+        h2 .job { font-weight: 400; color: #666; font-size: .85rem; margin-left: .5rem; }
+        h3 { font-size: .95rem; margin: 1rem 0 .25rem; }
+        .meta { color: #555; margin: 0 0 .75rem; }
+        .totals, .legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; list-style: none;
+                           padding: 0; margin: 0; }
+        .totals { padding-bottom: .75rem; border-bottom: 1px solid #ddd; }
+        .legend { padding: .5rem 0 .25rem; color: #555; font-size: .8rem; }
+        .totals b { font-variant-numeric: tabular-nums; }
+        .swatch { display: inline-block; width: .85rem; height: .85rem; vertical-align: -.1rem;
+                  margin-right: .35rem; border: 1px solid #bbb; }
+        .swatch.part { background: #4f7cac; }
+        .swatch.waste { background: #e4e4e4; }
+        .swatch.start-gap { background: #d9a441; }
+        .swatch.clamp { background: #c05a5a; }
+        .stock { break-inside: avoid; }
+        svg { display: block; width: 100%; height: 46px; margin: .25rem 0 .5rem; }
+        rect.bar { fill: #f2f2f2; }
+        rect.waste { fill: #e4e4e4; }
+        rect.zone.start-gap { fill: #d9a441; fill-opacity: .55; }
+        rect.zone.clamp { fill: #c05a5a; fill-opacity: .45; }
+        rect.part { min-width: 2px; stroke: #fff; stroke-width: .5; }
+        rect.part.p0 { fill: #4f7cac; } rect.part.p1 { fill: #5b9e8f; }
+        rect.part.p2 { fill: #b07aa1; } rect.part.p3 { fill: #c98b3e; }
+        rect.part.p4 { fill: #7a8f4a; } rect.part.p5 { fill: #8d7fb5; }
+        .placements { margin: 0; padding-left: 1.25rem; color: #333; }
+        .placements li { font-variant-numeric: tabular-nums; }
+        .attention { margin-top: 2rem; border-top: 1px solid #ddd; padding-top: .5rem; }
+        .attention ul { margin: .25rem 0 0; padding-left: 1.25rem; }
+        .none { color: #555; }
+        footer { margin-top: 2rem; border-top: 1px solid #ddd; padding-top: .75rem;
+                 color: #666; font-size: .85rem; }
+        @media print { body { margin: 0; max-width: none; } }
+        """;
+}

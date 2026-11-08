@@ -1,0 +1,158 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using TPNA_V2.Cli;
+using TPNA_V2.Domain;
+
+namespace TPNA_V2.Cli.Tests;
+
+public class HtmlReportWriterTests
+{
+    // The brief's fixture: one 1000 mm stock, parts 100–400 and 403–900 (a 3 mm inter-part gap).
+    private static readonly ImmutableArray<PlacedRow> TwoPlacements = ImmutableArray.Create(
+        new PlacedRow("A#1", "A", 300, 100),
+        new PlacedRow("A#2", "A", 497, 403));
+
+    [Fact]
+    public void Write_creates_a_standalone_utf8_file_without_a_bom()
+    {
+        WithReport(Build(), (path, html) =>
+        {
+            Assert.True(File.Exists(path));
+            Assert.Equal("report.html", Path.GetFileName(path));
+
+            byte[] bytes = File.ReadAllBytes(path);
+            Assert.False(
+                bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF,
+                "report.html must be UTF-8 without a BOM");
+
+            Assert.StartsWith("<!doctype html>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("\r\n", html);
+            Assert.Contains("<svg", html);
+            Assert.DoesNotContain("<script", html);
+        });
+    }
+
+    [Fact]
+    public void Part_rects_are_scaled_to_the_stock_length()
+    {
+        WithReport(Build(), (_, html) =>
+        {
+            MatchCollection rects = Regex.Matches(
+                html, "<rect class=\"part[^\"]*\" x=\"([^\"]+)\"[^>]*width=\"([^\"]+)\"");
+
+            Assert.Equal(2, rects.Count);
+            double[] x = rects.Select(m => Parse(m.Groups[1].Value)).ToArray();
+            double[] width = rects.Select(m => Parse(m.Groups[2].Value)).ToArray();
+
+            Assert.InRange(x[0], 99.5, 100.5);
+            Assert.InRange(width[0], 299.5, 300.5);
+            Assert.InRange(x[1], 402.5, 403.5);
+            Assert.InRange(width[1], 496.5, 497.5);
+        });
+    }
+
+    [Fact]
+    public void Blocked_definitions_appear_in_the_attention_section_with_their_reason()
+    {
+        var blocked = ImmutableArray.Create(new BlockedDefinition(
+            "BLK", "Blocked bracket", 2,
+            "grouping: AmbiguousToleranceChain — not pairwise\ncompatible"));
+
+        WithReport(Build(blocked: blocked), (_, html) =>
+        {
+            int start = html.IndexOf("class=\"attention\"", StringComparison.Ordinal);
+            Assert.True(start >= 0, "the attention section is missing");
+
+            string section = html[start..];
+            Assert.Contains("BLK", section);
+            Assert.Contains("AmbiguousToleranceChain", section);
+
+            // A worker reason may span lines; it must be folded with <br>, not left raw.
+            Assert.Contains("not pairwise<br>compatible", section);
+        });
+    }
+
+    [Fact]
+    public void Definition_ids_are_html_escaped()
+    {
+        const string Hostile = "<script>alert(1)</script>";
+        var rows = ImmutableArray.Create(new PlacedRow(Hostile + "#1", Hostile, 300, 0));
+
+        WithReport(Build(placements: rows), (_, html) =>
+        {
+            Assert.Contains("&lt;script&gt;", html);
+            Assert.DoesNotContain("<script>", html);
+            Assert.DoesNotContain("</script>", html);
+        });
+    }
+
+    [Fact]
+    public void Numbers_stay_invariant_under_turkish_culture()
+    {
+        // 975 of 1000 mm is 97.5 %: under tr-TR a culture-sensitive formatter would emit "97,5".
+        var rows = ImmutableArray.Create(new PlacedRow("A#1", "A", 975, 0));
+
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+
+            WithReport(Build(placements: rows), (_, html) =>
+            {
+                Assert.Contains("97.5", html);
+                Assert.DoesNotContain("97,5", html);
+            });
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    private static PrototypeResult Build(
+        ImmutableArray<PlacedRow>? placements = null,
+        ImmutableArray<BlockedDefinition>? blocked = null,
+        ImmutableArray<DefinitionReport>? definitions = null,
+        ImmutableArray<UnplacedPart>? unplaced = null)
+    {
+        ImmutableArray<PlacedRow> rows = placements ?? TwoPlacements;
+        double placed = rows.Sum(p => p.LengthMm);
+
+        var stock = new StockRow(1, rows, WasteMm: Math.Max(0, 1000 - placed));
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 40x40x4",
+            ImmutableArray.Create(stock),
+            unplaced ?? ImmutableArray<UnplacedPart>.Empty,
+            Utilization: placed / 1000);
+
+        var definition = new DefinitionReport(
+            "A", "A", Path.GetFullPath(Path.Combine("parts", "A.step")), rows.Length, 300, 300, true,
+            ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
+
+        return new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 1000, 0, 3, 0, "STEP"),
+            definitions ?? ImmutableArray.Create(definition),
+            ImmutableArray.Create(job),
+            blocked ?? ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+    }
+
+    private static void WithReport(PrototypeResult result, Action<string, string> assertions)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-html-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string path = HtmlReportWriter.Write(result, directory);
+            assertions(path, File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static double Parse(string value) => double.Parse(value, CultureInfo.InvariantCulture);
+}
