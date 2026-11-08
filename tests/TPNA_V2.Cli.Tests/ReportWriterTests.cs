@@ -21,9 +21,13 @@ public class ReportWriterTests
             Utilization: 0.33);
         var definition = new DefinitionReport(
             "A", "A", 2, 1000, 1000, true, ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
+        var blocked = ImmutableArray.Create(
+            new BlockedDefinition("C", "C", 3, "grouping: AmbiguousToleranceChain — not pairwise compatible"));
         var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
             ImmutableArray.Create(definition),
             ImmutableArray.Create(job),
+            blocked,
             ImmutableArray.Create("end-cut compatibility is not modelled"));
 
         string directory = Path.Combine(Path.GetTempPath(), "tpna-report-" + Guid.NewGuid().ToString("N"));
@@ -39,6 +43,8 @@ public class ReportWriterTests
             Assert.Contains("does not fit", markdown);
             Assert.Contains("RectangularTube 40x40x4", markdown);
             Assert.Contains("end-cut compatibility is not modelled", markdown);
+            Assert.Contains("blocked instances: **3**", markdown);
+            Assert.Contains("AmbiguousToleranceChain", markdown);
             Assert.True(File.Exists(Path.Combine(directory, "plan.json")));
         }
         finally

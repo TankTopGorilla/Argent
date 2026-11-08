@@ -28,10 +28,24 @@ public sealed record DefinitionReport(
     ImmutableArray<string> Failures,
     ImmutableArray<string> Warnings);
 
+/// <summary>A part definition that cannot enter a job, with the reason and its instance count.</summary>
+public sealed record BlockedDefinition(string DefinitionId, string Name, int Quantity, string Reason);
+
+/// <summary>Numeric/settings context of one run, carried into plan.json.</summary>
+public sealed record PrototypeRunSettings(
+    string Strategy,
+    double StockLengthMm,
+    double StartGapMm,
+    double InterPartGapMm,
+    double RightClampDeadzoneMm,
+    string Format);
+
 /// <summary>Everything one prototype run produced.</summary>
 public sealed record PrototypeResult(
+    PrototypeRunSettings Settings,
     ImmutableArray<DefinitionReport> Definitions,
     ImmutableArray<JobReport> Jobs,
+    ImmutableArray<BlockedDefinition> Blocked,
     ImmutableArray<string> Warnings)
 {
     public int TotalStocks => Jobs.Sum(j => j.Stocks.Length);
@@ -39,4 +53,6 @@ public sealed record PrototypeResult(
     public int TotalUnplaced => Jobs.Sum(j => j.Unplaced.Length);
 
     public int TotalReview => Definitions.Count(d => !d.PlacementReady);
+
+    public int TotalBlocked => Blocked.Sum(b => b.Quantity);
 }

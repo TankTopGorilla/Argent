@@ -4,6 +4,13 @@ namespace TPNA_V2.Cli;
 
 internal static class Program
 {
+    /// <summary>The complete option surface; anything else is a usage error (exit 2), never ignored.</summary>
+    private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--parts", "--cutting-list", "--stock", "--gap", "--start-gap", "--clamp",
+        "--strategy", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
+    };
+
     private static async Task<int> Main(string[] args)
     {
         if (args.Length == 0 || args[0] is "-h" or "--help")
@@ -26,11 +33,11 @@ internal static class Program
             ReportWriter.Write(result, options.OutputDirectory);
 
             Console.WriteLine(
-                $"stocks={result.TotalStocks} unplaced={result.TotalUnplaced} review={result.TotalReview} " +
-                $"report={Path.Combine(options.OutputDirectory, "report.md")}");
+                $"stocks={result.TotalStocks} unplaced={result.TotalUnplaced} blocked={result.TotalBlocked} " +
+                $"review={result.TotalReview} report={Path.Combine(options.OutputDirectory, "report.md")}");
 
             // 0 = clean plan, 1 = a plan exists but something needs a human, 2 = run failed.
-            return result.TotalUnplaced == 0 && result.TotalReview == 0 ? 0 : 1;
+            return result.TotalUnplaced == 0 && result.TotalReview == 0 && result.TotalBlocked == 0 ? 0 : 1;
         }
         catch (Exception ex)
         {
@@ -49,6 +56,8 @@ internal static class Program
             string key = args[i];
             if (!key.StartsWith("--", StringComparison.Ordinal))
                 throw new ArgumentException($"unexpected argument '{key}'");
+            if (!KnownOptions.Contains(key))
+                throw new ArgumentException($"unknown option '{key}'");
             if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                 throw new ArgumentException($"option '{key}' needs a value");
 
@@ -80,6 +89,12 @@ internal static class Program
             ? TimeSpan.FromSeconds(double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture))
             : TimeSpan.FromMinutes(15);
 
+        bool commonCuts = values.TryGetValue("--common-cuts", out string? cc)
+            ? bool.TryParse(cc, out bool parsed)
+                ? parsed
+                : throw new ArgumentException($"--common-cuts must be true or false (got '{cc}')")
+            : false;
+
         return new PrototypeOptions(
             PartsDirectory: Path.GetFullPath(Required("--parts")),
             CuttingListPath: Path.GetFullPath(Required("--cutting-list")),
@@ -91,7 +106,8 @@ internal static class Program
             Format: format,
             WorkerPath: WorkerPathResolver.Resolve(values.TryGetValue("--worker", out string? w) ? w : null),
             Timeout: timeout,
-            OutputDirectory: Path.GetFullPath(values.TryGetValue("--out", out string? o) ? o : "out"));
+            OutputDirectory: Path.GetFullPath(values.TryGetValue("--out", out string? o) ? o : "out"),
+            AllowCommonCuts: commonCuts);
     }
 
     private static void PrintUsage()
@@ -109,6 +125,7 @@ internal static class Program
               --gap <mm>               inter-part gap (default 3)
               --start-gap <mm>         start clearance (default 0)
               --clamp <mm>             right clamp deadzone (default 0)
+              --common-cuts <bool>     allow touching cuts; unsupported today, reports blocked parts (default false)
               --strategy <name>        ffd | best-fit | random (default best-fit)
               --format <STEP|IGES>     input format (default STEP)
               --worker <exe>           recognition worker (default: repo Release build)

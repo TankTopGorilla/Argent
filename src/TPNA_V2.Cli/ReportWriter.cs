@@ -28,6 +28,7 @@ public static class ReportWriter
         sb.AppendLine();
         sb.AppendLine($"- stocks: **{result.TotalStocks}**");
         sb.AppendLine($"- unplaced instances: **{result.TotalUnplaced}**");
+        sb.AppendLine($"- blocked instances: **{result.TotalBlocked}**");
         sb.AppendLine($"- definitions not placement-ready: **{result.TotalReview}**");
         sb.AppendLine();
 
@@ -72,22 +73,37 @@ public static class ReportWriter
         }
 
         sb.AppendLine();
-        sb.AppendLine("## 3. Unplaced");
-        if (result.TotalUnplaced == 0)
+        sb.AppendLine("## 3. Unplaced and blocked");
+        if (result.TotalUnplaced == 0 && result.TotalBlocked == 0)
         {
             sb.AppendLine();
             sb.AppendLine("_None._");
         }
         else
         {
-            sb.AppendLine();
-            sb.AppendLine("| Instance | Length (mm) | Reason |");
-            sb.AppendLine("|---|---:|---|");
-            foreach (JobReport job in result.Jobs)
+            if (result.TotalUnplaced > 0)
             {
-                foreach (var unplaced in job.Unplaced)
+                sb.AppendLine();
+                sb.AppendLine("| Instance | Length (mm) | Reason |");
+                sb.AppendLine("|---|---:|---|");
+                foreach (JobReport job in result.Jobs)
                 {
-                    sb.AppendLine($"| {Escape(unplaced.InstanceId.Value)} | {Mm3(unplaced.LengthMm)} | {Escape(unplaced.Reason)} |");
+                    foreach (var unplaced in job.Unplaced)
+                    {
+                        sb.AppendLine($"| {Escape(unplaced.InstanceId.Value)} | {Mm3(unplaced.LengthMm)} | {Escape(unplaced.Reason)} |");
+                    }
+                }
+            }
+
+            if (result.Blocked.Length > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("| Definition | Qty | Reason |");
+                sb.AppendLine("|---|---:|---|");
+                foreach (BlockedDefinition definition in result.Blocked)
+                {
+                    sb.AppendLine(
+                        $"| {Escape(definition.DefinitionId)} | {definition.Quantity} | {Escape(definition.Reason)} |");
                 }
             }
         }
@@ -108,11 +124,18 @@ public static class ReportWriter
             {
                 units = "mm",
                 axis = "+X",
+                strategy = result.Settings.Strategy,
+                stockLengthMm = Round(result.Settings.StockLengthMm),
+                startGapMm = Round(result.Settings.StartGapMm),
+                interPartGapMm = Round(result.Settings.InterPartGapMm),
+                rightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
+                format = result.Settings.Format,
             },
             totals = new
             {
                 stocks = result.TotalStocks,
                 unplaced = result.TotalUnplaced,
+                blocked = result.TotalBlocked,
                 definitionsNotReady = result.TotalReview,
             },
             definitions = result.Definitions.Select(d => new
@@ -120,33 +143,40 @@ public static class ReportWriter
                 id = d.DefinitionId,
                 name = d.Name,
                 quantity = d.Quantity,
-                measuredLengthMm = d.MeasuredLengthMm,
-                cuttingListLengthMm = d.CuttingListLengthMm,
+                measuredLengthMm = Round(d.MeasuredLengthMm),
+                cuttingListLengthMm = Round(d.CuttingListLengthMm),
                 placementReady = d.PlacementReady,
                 failures = d.Failures,
                 warnings = d.Warnings,
+            }),
+            blocked = result.Blocked.Select(b => new
+            {
+                definitionId = b.DefinitionId,
+                name = b.Name,
+                quantity = b.Quantity,
+                reason = b.Reason,
             }),
             jobs = result.Jobs.Select(j => new
             {
                 id = j.JobId,
                 crossSection = j.CrossSection,
-                utilization = j.Utilization,
+                utilization = Round(j.Utilization),
                 stocks = j.Stocks.Select(s => new
                 {
                     index = s.Index,
-                    wasteMm = s.WasteMm,
+                    wasteMm = Round(s.WasteMm),
                     placements = s.Placements.Select(p => new
                     {
                         instanceId = p.InstanceId,
-                        lengthMm = p.LengthMm,
-                        startMm = p.StartMm,
-                        endMm = p.StartMm + p.LengthMm,
+                        lengthMm = Round(p.LengthMm),
+                        startMm = Round(p.StartMm),
+                        endMm = Round(p.StartMm + p.LengthMm),
                     }),
                 }),
                 unplaced = j.Unplaced.Select(u => new
                 {
                     instanceId = u.InstanceId.Value,
-                    lengthMm = u.LengthMm,
+                    lengthMm = Round(u.LengthMm),
                     reason = u.Reason,
                 }),
             }),
@@ -161,6 +191,10 @@ public static class ReportWriter
 
     private static string Mm3(double value) =>
         value.ToString("F3", CultureInfo.InvariantCulture);
+
+    private static double Round(double value) => Math.Round(value, 3);
+
+    private static double? Round(double? value) => value is null ? null : Math.Round(value.Value, 3);
 
     private static string Escape(string value) => value.Replace("|", "\\|", StringComparison.Ordinal);
 }

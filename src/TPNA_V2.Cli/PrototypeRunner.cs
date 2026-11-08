@@ -45,11 +45,21 @@ public static class PrototypeRunner
             stockLengthMm: options.StockLengthMm,
             startGapMm: options.StartGapMm,
             interPartGapMm: options.InterPartGapMm,
-            rightClampDeadzoneMm: options.RightClampDeadzoneMm);
+            rightClampDeadzoneMm: options.RightClampDeadzoneMm,
+            allowCommonCuts: options.AllowCommonCuts);
+
+        var runSettings = new PrototypeRunSettings(
+            options.Strategy,
+            options.StockLengthMm,
+            options.StartGapMm,
+            options.InterPartGapMm,
+            options.RightClampDeadzoneMm,
+            options.Format);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, CuttingListRow Row)>();
         var warnings = ImmutableArray.CreateBuilder<string>();
+        var blocked = ImmutableArray.CreateBuilder<BlockedDefinition>();
 
         for (int i = 0; i < inputs.Count; i++)
         {
@@ -85,8 +95,41 @@ public static class PrototypeRunner
         }
 
         GroupingOutcome grouping = CrossSectionGrouper.Group(jobDefinitions.Select(j => j.Definition));
+
+        var rowByDefinition = jobDefinitions.ToDictionary(
+            j => j.Definition.Id, j => j.Row, EqualityComparer<PartDefinitionId>.Default);
+        var groupedIds = grouping.Groups
+            .SelectMany(g => g.Definitions)
+            .Select(d => d.Id)
+            .ToHashSet();
+        var reviewedIds = grouping.Reviews.Select(r => r.Definition.Id).ToHashSet();
+
         foreach (GroupingReview review in grouping.Reviews)
+        {
             warnings.Add($"grouping review: {review.Definition.Id.Value}: {review.Reason} — {review.Detail}");
+            int quantity = rowByDefinition.TryGetValue(review.Definition.Id, out CuttingListRow? reviewRow)
+                ? reviewRow.Quantity
+                : 0;
+            blocked.Add(new BlockedDefinition(
+                review.Definition.Id.Value,
+                review.Definition.Name,
+                quantity,
+                $"grouping: {review.Reason} — {review.Detail}"));
+        }
+
+        // Invariant 6: a placement-ready definition that reached neither a group nor a review
+        // must be reported as blocked, never dropped.
+        foreach ((ImportedPartDefinition definition, CuttingListRow row) in jobDefinitions)
+        {
+            if (groupedIds.Contains(definition.Id) || reviewedIds.Contains(definition.Id))
+                continue;
+
+            blocked.Add(new BlockedDefinition(
+                definition.Id.Value,
+                definition.Name,
+                row.Quantity,
+                "grouping produced no group and no review"));
+        }
 
         var jobs = ImmutableArray.CreateBuilder<JobReport>();
         int jobNumber = 0;
@@ -108,7 +151,17 @@ public static class PrototypeRunner
             NestOutcome outcome = Nester.Nest(job, new NestingOptions { Strategy = strategy });
             if (!outcome.IsSuccess)
             {
-                warnings.Add($"job {jobId}: nesting unsupported — {outcome.UnsupportedReason}");
+                string reason = outcome.UnsupportedReason ?? "unspecified";
+                warnings.Add($"job {jobId}: nesting unsupported — {reason}");
+                foreach (PartRequest request in job.Requests)
+                {
+                    blocked.Add(new BlockedDefinition(
+                        request.Definition.Id.Value,
+                        request.Definition.Name,
+                        request.Quantity,
+                        "nesting unsupported: " + reason));
+                }
+
                 continue;
             }
 
@@ -118,7 +171,7 @@ public static class PrototypeRunner
             jobs.Add(ToReport(job, label, outcome));
         }
 
-        return new PrototypeResult(definitions.ToImmutable(), jobs.ToImmutable(), warnings.ToImmutable());
+        return new PrototypeResult(runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable());
     }
 
     private static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)
@@ -191,12 +244,12 @@ public static class PrototypeRunner
         string dimensions = identity.Dimensions switch
         {
             TubeProfileDimensions tube =>
-                $"{Math.Max(tube.WidthMm, tube.HeightMm).ToString(CultureInfo.InvariantCulture)}x" +
-                $"{Math.Min(tube.WidthMm, tube.HeightMm).ToString(CultureInfo.InvariantCulture)}x" +
-                $"{tube.WallThicknessMm.ToString(CultureInfo.InvariantCulture)}",
+                $"{Math.Max(tube.WidthMm, tube.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{Math.Min(tube.WidthMm, tube.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{tube.WallThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}",
             PipeProfileDimensions pipe =>
-                $"{pipe.OutsideDiameterMm.ToString(CultureInfo.InvariantCulture)}x" +
-                $"{pipe.WallThicknessMm.ToString(CultureInfo.InvariantCulture)}",
+                $"{pipe.OutsideDiameterMm.ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{pipe.WallThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}",
             _ => "?",
         };
 

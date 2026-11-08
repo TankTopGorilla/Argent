@@ -12,4 +12,5 @@ public sealed record PrototypeOptions(
     string Format,
     string WorkerPath,
     TimeSpan Timeout,
-    string OutputDirectory);
+    string OutputDirectory,
+    bool AllowCommonCuts = false);
