@@ -57,18 +57,26 @@ public sealed class TubePlan
 {
     private readonly List<PlacedSlot> slots = new();
 
-    public TubePlan(double usableLengthMm, double interPartGapMm)
+    public TubePlan(double usableStartMm, double usableEndMm, double interPartGapMm)
     {
-        if (!double.IsFinite(usableLengthMm) || usableLengthMm <= 0)
-            throw new ArgumentException("Usable length must be finite and positive.", nameof(usableLengthMm));
+        if (!double.IsFinite(usableStartMm) || usableStartMm < 0)
+            throw new ArgumentException("Usable start must be finite and non-negative.", nameof(usableStartMm));
+        if (!double.IsFinite(usableEndMm) || usableEndMm <= usableStartMm)
+            throw new ArgumentException("Usable end must be finite and greater than the start.", nameof(usableEndMm));
         if (!double.IsFinite(interPartGapMm) || interPartGapMm < 0)
             throw new ArgumentException("Inter-part gap must be finite and non-negative.", nameof(interPartGapMm));
 
-        UsableLengthMm = usableLengthMm;
+        UsableStartMm = usableStartMm;
+        UsableEndMm = usableEndMm;
         InterPartGapMm = interPartGapMm;
     }
 
-    public double UsableLengthMm { get; }
+    public double UsableStartMm { get; }
+
+    public double UsableEndMm { get; }
+
+    /// <summary>Length of the usable window (end − start); this is a LENGTH, not a station.</summary>
+    public double UsableLengthMm => UsableEndMm - UsableStartMm;
 
     public double InterPartGapMm { get; }
 
@@ -78,7 +86,7 @@ public sealed class TubePlan
     public IReadOnlyList<FreeGap> FreeGaps()
     {
         var gaps = new List<FreeGap>(slots.Count + 1);
-        double lower = 0;
+        double lower = UsableStartMm;
         bool hasLeft = false;
 
         foreach (PlacedSlot slot in slots)
@@ -88,7 +96,7 @@ public sealed class TubePlan
             hasLeft = true;
         }
 
-        gaps.Add(new FreeGap(lower, UsableLengthMm, hasLeft, HasRightNeighbour: false));
+        gaps.Add(new FreeGap(lower, UsableEndMm, hasLeft, HasRightNeighbour: false));
         return gaps;
     }
 
@@ -175,8 +183,8 @@ public sealed class TubePlan
         double previousEnd = double.NegativeInfinity;
         foreach (PlacedSlot slot in slots)
         {
-            if (slot.StartMm < -LengthMath.EpsilonMm) return false;
-            if (!LengthMath.LessEquals(slot.EndMm, UsableLengthMm)) return false;
+            if (slot.StartMm < UsableStartMm - LengthMath.EpsilonMm) return false;
+            if (!LengthMath.LessEquals(slot.EndMm, UsableEndMm)) return false;
             if (previousEnd > double.NegativeInfinity && !LengthMath.GreaterEquals(slot.StartMm, previousEnd + InterPartGapMm))
                 return false;
             previousEnd = slot.EndMm;

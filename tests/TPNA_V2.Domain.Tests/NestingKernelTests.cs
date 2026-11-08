@@ -87,6 +87,19 @@ public class NestingKernelTests
             Describe(second));
     }
 
+    [Fact]
+    public void Placements_start_at_the_start_clearance_and_respect_the_gap()
+    {
+        Job job = TestSupport.LengthJobInWindow(6000, startGapMm: 50, interPartGapMm: 5, rightClampDeadzoneMm: 100,
+            ("A", 1000, 2));
+
+        NestOutcome outcome = Nester.Nest(job);
+
+        Assert.True(outcome.IsSuccess);
+        StockResult stock = Assert.Single(outcome.Result!.Stocks);
+        Assert.Equal(new[] { 50.0, 1055.0 }, stock.Placements.Select(p => p.StartXMm).OrderBy(x => x));
+    }
+
     private static string Describe(NestOutcome outcome) =>
         string.Join("|", outcome.Result!.Stocks.Select(s =>
             s.Index + ":" + string.Join(",", s.Placements

@@ -53,4 +53,17 @@ public class ProfileRepairTests
         Assert.True(applied, reason);
         Assert.Equal(SectionShape.RectangularTube, repaired.Profile.Effective.Shape);
     }
+
+    [Fact]
+    public void A_shape_family_change_is_refused()
+    {
+        bool applied = ProfileRepair.TryApply(
+            Definition(),
+            new ProfileCorrection(SectionShape.SigmaProfile, null, "operator says sigma"),
+            out _,
+            out string reason);
+
+        Assert.False(applied);
+        Assert.Contains("shape-family", reason);
+    }
 }

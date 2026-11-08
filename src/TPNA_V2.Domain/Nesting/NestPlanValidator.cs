@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace TPNA_V2.Domain;
 
@@ -53,21 +54,28 @@ public static class NestPlanValidator
                 }
 
                 double start = placement.StartXMm;
-                if (start < -LengthMath.EpsilonMm)
-                    violations.Add($"stock {stock.Index}: '{placement.InstanceId}' starts at {start:F3} mm (negative)");
-
-                if (!LengthMath.LessEquals(start + length, job.Settings.UsableLengthMm))
+                if (start < job.Settings.StartGapMm - LengthMath.EpsilonMm)
                 {
                     violations.Add(
-                        $"stock {stock.Index}: '{placement.InstanceId}' ends at {start + length:F3} mm, " +
-                        $"beyond the usable {job.Settings.UsableLengthMm:F3} mm");
+                        $"stock {stock.Index}: '{placement.InstanceId}' starts at " +
+                        $"{start.ToString("F3", CultureInfo.InvariantCulture)} mm, before the start clearance " +
+                        $"{job.Settings.StartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                }
+
+                if (!LengthMath.LessEquals(start + length, job.Settings.RightClampStartMm))
+                {
+                    violations.Add(
+                        $"stock {stock.Index}: '{placement.InstanceId}' ends at " +
+                        $"{(start + length).ToString("F3", CultureInfo.InvariantCulture)} mm, beyond the right clamp boundary " +
+                        $"{job.Settings.RightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
                 if (i > 0 && !LengthMath.GreaterEquals(start, previousEnd + job.Settings.InterPartGapMm))
                 {
                     violations.Add(
                         $"stock {stock.Index}: gap violation between '{ordered[i - 1].InstanceId}' and " +
-                        $"'{placement.InstanceId}' ({start - previousEnd:F3} mm < {job.Settings.InterPartGapMm:F3} mm)");
+                        $"'{placement.InstanceId}' ({(start - previousEnd).ToString("F3", CultureInfo.InvariantCulture)} mm < " +
+                        $"{job.Settings.InterPartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm)");
                 }
 
                 previousEnd = start + length;
@@ -109,7 +117,7 @@ public static class NestPlanValidator
                 {
                     violations.Add(
                         $"stock {stockIndex}: '{placement.InstanceId}' transform is not orthonormal " +
-                        $"(row {i}·row {j} = {dot:F12})");
+                        $"(row {i}·row {j} = {dot.ToString("F12", CultureInfo.InvariantCulture)})");
                 }
             }
         }
@@ -118,6 +126,6 @@ public static class NestPlanValidator
                      - r[1] * (r[3] * r[8] - r[5] * r[6])
                      + r[2] * (r[3] * r[7] - r[4] * r[6]);
         if (det <= 0)
-            violations.Add($"stock {stockIndex}: '{placement.InstanceId}' transform is not a proper rotation (det = {det:F12})");
+            violations.Add($"stock {stockIndex}: '{placement.InstanceId}' transform is not a proper rotation (det = {det.ToString("F12", CultureInfo.InvariantCulture)})");
     }
 }

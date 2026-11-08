@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace TPNA_V2.Domain;
 
@@ -74,7 +75,8 @@ public sealed record BindingDecision(
         {
             failures.Add(new BindingFailure(
                 BindingRule.WallPlausible,
-                $"wall {facts.WallMm:F3} mm is not thinner than half the smallest section extent {facts.SectionMinMm:F3} mm"));
+                $"wall {facts.WallMm.Value.ToString("F3", CultureInfo.InvariantCulture)} mm is not thinner than half the smallest section extent " +
+                $"{facts.SectionMinMm.Value.ToString("F3", CultureInfo.InvariantCulture)} mm"));
         }
 
         if (!facts.ContourEstablished)
@@ -90,8 +92,8 @@ public sealed record BindingDecision(
             if (delta > CuttingListWarningToleranceMm)
             {
                 warnings.Add(new BindingWarning(
-                    $"cutting list says {facts.CuttingListLengthMm:F3} mm, measurement says " +
-                    $"{facts.LengthMm:F3} mm (Δ {delta:F3} mm) — measurement is authoritative"));
+                    $"cutting list says {facts.CuttingListLengthMm.Value.ToString("F3", CultureInfo.InvariantCulture)} mm, measurement says " +
+                    $"{facts.LengthMm.Value.ToString("F3", CultureInfo.InvariantCulture)} mm (Δ {delta.ToString("F3", CultureInfo.InvariantCulture)} mm) — measurement is authoritative"));
             }
         }
 

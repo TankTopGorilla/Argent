@@ -140,6 +140,24 @@ internal static class TestSupport
         params (string Id, double? Length, int Qty)[] parts) =>
         BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts: true, parts);
 
+    /// <summary>A length job whose usable window is the real stock frame [startGap, L − clamp].</summary>
+    public static Job LengthJobInWindow(
+        double stockLengthMm,
+        double startGapMm,
+        double interPartGapMm,
+        double rightClampDeadzoneMm,
+        params (string Id, double? Length, int Qty)[] parts)
+    {
+        ProfileData profile = Verified(SectionShape.RectangularTube, 40, 40, 4);
+        return Job.Create(
+            new JobId("LEN"),
+            new CrossSectionIdentity(
+                SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), SqContour),
+            new JobSettings(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm),
+            parts.Select(p => new PartRequest(
+                Def(p.Id, p.Id, profile, contour: SqContour, lengthMm: p.Length), p.Qty)));
+    }
+
     private static Job BuildLengthJob(
         double stockLengthMm,
         double interPartGapMm,

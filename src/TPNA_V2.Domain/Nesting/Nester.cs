@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace TPNA_V2.Domain;
 
@@ -98,14 +99,17 @@ public static class Nester
 
             if (chosen < 0)
             {
-                var tube = new TubePlan(job.Settings.UsableLengthMm, job.Settings.InterPartGapMm);
+                var tube = new TubePlan(
+                    job.Settings.StartGapMm,
+                    job.Settings.RightClampStartMm,
+                    job.Settings.InterPartGapMm);
                 if (!tube.TryFindStart(length, FitMode.FirstFit, out double start, out _))
                 {
                     unplaced.Add(new UnplacedPart(
                         instance.Id,
                         length,
-                        $"part length {length:F3} mm does not fit the usable stock span " +
-                        $"{job.Settings.UsableLengthMm:F3} mm"));
+                        $"part length {length.ToString("F3", CultureInfo.InvariantCulture)} mm does not fit the usable stock span " +
+                        $"{job.Settings.UsableLengthMm.ToString("F3", CultureInfo.InvariantCulture)} mm"));
                     continue;
                 }
 
@@ -200,6 +204,13 @@ public static class Nester
             .Select(i => i.Id)
             .Where(id => !placed.Contains(id))
             .OrderBy(id => id.Value, StringComparer.Ordinal);
+
+        var unplacedFromPlans = unplaced.Select(u => u.InstanceId).ToHashSet();
+        if (!unplacedFromPlans.SetEquals(unplacedIds.ToHashSet()))
+        {
+            throw new InvalidOperationException(
+                "unplaced accounting diverged: reasons and result ids disagree");
+        }
 
         var result = new NestResult(job.Id, stocks, unplacedIds);
 

@@ -47,7 +47,7 @@ public class NestPlanValidatorTests
             }),
         });
 
-        Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("beyond the usable"));
+        Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("beyond the right clamp"));
     }
 
     [Fact]
@@ -93,5 +93,29 @@ public class NestPlanValidatorTests
             unplacedInstanceIds: new[] { job.Instances[1].Id, new PartInstanceId("NOPE#1") });
 
         Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("is not an instance"));
+    }
+
+    [Fact]
+    public void A_placement_before_the_start_clearance_is_reported()
+    {
+        Job job = TestSupport.LengthJobInWindow(6000, 50, 0, 100, ("A", 1000, 1));
+        var result = new NestResult(job.Id, new[]
+        {
+            new StockResult(1, new[] { new Placement(job.Instances[0].Id, RigidTransform3D.Identity, startXMm: 0) }),
+        });
+
+        Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("start clearance"));
+    }
+
+    [Fact]
+    public void A_placement_inside_the_right_clamp_is_reported()
+    {
+        Job job = TestSupport.LengthJobInWindow(6000, 0, 0, 100, ("A", 1000, 1));
+        var result = new NestResult(job.Id, new[]
+        {
+            new StockResult(1, new[] { new Placement(job.Instances[0].Id, RigidTransform3D.Identity, startXMm: 5000) }),
+        });
+
+        Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("right clamp"));
     }
 }

@@ -29,6 +29,12 @@ public static class ProfileRepair
             return false;
         }
 
+        if (proposedShape != measured.Shape)
+        {
+            reason = $"shape-family change '{measured.Shape}' → '{proposedShape}' requires geometric re-verification and is refused";
+            return false;
+        }
+
         if (!CrossSectionMatcher.DimensionsWithinTolerance(proposedDimensions, measured.Dimensions))
         {
             reason =
