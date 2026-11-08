@@ -11,7 +11,8 @@ TPNA_V2 nests profile/tube parts into stock lengths. Input: a folder of STEP/IGE
 PartTable cutting list. Output: a nesting plan (per-stock placement), and one STEP file per stock
 containing the **transformed original part solids** — never a boolean-cut stock.
 
-**Status at `v0.2-step-export` (2026-11-08):** working prototype, end-to-end on real CAD.
+**Status at `v0.3-parametric-visual` (2026-11-08):** working prototype, end-to-end on real CAD —
+every tube fixture nests, exports and renders a plan in seconds.
 
 | Area | State |
 |---|---|
@@ -21,10 +22,12 @@ containing the **transformed original part solids** — never a boolean-cut stoc
 | Binding / repair | Working: ordered rule chain over measured facts; repair refused when it contradicts the solid. |
 | Prototype CLI | Working: `nest` and `export` commands, Markdown + JSON reports. |
 | STEP export | Working: one file per stock, canonical stock frame, orientation verified on a 60×40 section. |
+| Visual plan | Working: `report.html` beside the Markdown — one inline-SVG bar per stock, parts to scale, gap/clamp/waste shaded, review reasons listed. |
 | GUI / MCP parity | Not started. |
 | Kerf / cut-plane mating | Not modelled; common cuts are a visible Unsupported. |
 
-Tags: `v0.1-nesting-prototype` (kernel + CLI), `v0.2-step-export` (STEP export).
+Tags: `v0.1-nesting-prototype` (kernel + CLI), `v0.2-step-export` (STEP export),
+`v0.3-parametric-visual` (parametric recognition + `report.html`).
 
 ---
 
@@ -335,15 +338,11 @@ the screenshot: 4 bars, 19 segments, legend matching the alternating hues.
 
 ### Next (ordered by value)
 
-1. **Measure the new recognition throughput** — the parametric path removed the classifier scan;
-   time the 19-part SQ job. If it is import-bound (seconds/part), skip optimisation entirely.
-2. **Visual plan** — `report.html` with one horizontal bar per stock, parts as segments, waste and
-   review/blocked marked. This is the difference between "a report" and "a tool a person can check".
-3. **Kerf + cut-boundary model** — add `KerfMm` (and a minimum offcut) to job settings, consume it per
+1. **Kerf + cut-boundary model** — add `KerfMm` (and a minimum offcut) to job settings, consume it per
    boundary, re-validate. Do not let a kerf number masquerade as cut-plane validation.
-4. **Handedness / axial-orientation contract** — a part whose ends differ may export axially mirrored.
+2. **Handedness / axial-orientation contract** — a part whose ends differ may export axially mirrored.
    Needs the Left/Right-to-axis mapping decision (or an operator confirmation).
-5. **WPF shell** — only if the visual plan proves insufficient; reuse `PrototypeRunner`, no business
+3. **WPF shell** — only if `report.html` proves insufficient; reuse `PrototypeRunner`, no business
    logic in the view, hidden `--selftest` for headless verification.
 
 ### Later / optional
@@ -407,3 +406,53 @@ the screenshot: 4 bars, 19 segments, legend matching the alternating hues.
 | `.hermes/plans/` | this project's plan, briefing files, execution briefs |
 | `out/` | generated reports, plans, exported STEPs (gitignored) |
 | `HANDBOOK.md` | this file |
+
+---
+
+## 15. Session handoff — 2026-11-08
+
+**HEAD:** `4e03ece` · **tag:** `v0.3-parametric-visual` · **tree clean**.
+
+**Suites:** Domain 116 · CLI 36 · Isolation 63 · Geometry 102/102 (30 m 43 s).
+
+**What works end-to-end**
+
+- All four tube fixtures nest: SQ 4 stocks/19 parts (79.8 %), RECT 10/12 (73.1 %),
+  SQ45 1/4, PIPE 1/5 **including the coped P3**.
+- `tpna nest` writes `report.md`, `plan.json`, `report.html`; `tpna export` writes one STEP per stock
+  and an `export.json`, all verified on disk and re-read.
+- 19-part SQ job: **2.5 s** wall-clock.
+
+**Next task — kerf (do this first)**
+
+Add `KerfMm` (and a minimum offcut) to `JobSettings`; consume it at every cut boundary in
+`Nesting/AssemblyIntervals.cs` and `Nesting/Nester.cs`; re-validate in `NestPlanValidator`; expose
+`--kerf` in the CLI and write it into the report/plan settings. Acceptance: with `--kerf 0` every
+existing fixture produces byte-identical plans (regression proof); with `--kerf 3` a job whose parts
+exactly fill the stock must lose the last part to unplaced.
+
+**Open decisions**
+
+- Handedness: how the cutting list's Left/Right end maps to the measured axis (or an operator
+  confirmation). Until decided, export is measured-canonical and may mirror asymmetric ends.
+- UI: `report.html` may be enough; a WPF shell is a separate decision.
+
+**Known limits to keep honest**
+
+- `_No stocks._` / zero-stock-length branch in `HtmlReportWriter` has no test (code-inspected only).
+- Print layout of `report.html` untested; very long unbroken ids in tooltips untested.
+- No kerf, no cut-plane mating, no common cuts (reported as blocked).
+- Long-session native memory behaviour across many exports unverified.
+
+**Reproduce**
+
+```bash
+dotnet build TPNA_V2.sln -c Release
+dotnet test tests/TPNA_V2.Domain.Tests -c Release
+dotnet test tests/TPNA_V2.Cli.Tests -c Release
+dotnet test tests/TPNA_V2.Recognition.Isolation.Tests -c Release
+dotnet test tests/TPNA_V2.Geometry.IntegrationTests -c Release      # ~31 min
+
+dotnet run --project src/TPNA_V2.Cli -c Release -- nest   --parts "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP"   --cutting-list "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/PartTable 40x40x4.csv"   --stock 6000 --gap 3 --out out/sq
+dotnet run --project src/TPNA_V2.Cli -c Release -- export   --plan out/sq/plan.json --out out/sq/stocks
+```
