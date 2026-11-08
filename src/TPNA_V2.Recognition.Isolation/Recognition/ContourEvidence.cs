@@ -48,7 +48,9 @@ public static class ContourEvidence
             {
                 Contour = new ContourEvidenceRecord(
                     identity,
-                    "360-ray support-width profile measured prismatic at stations clear of the cut ends; " +
+                    "360-sample support-width profile measured prismatic clear of the cut ends " +
+                    "(ray-sampled, or derived from the measured section faces on the parametric " +
+                    "path — the observation's sectionSource evidence states which); " +
                     "the identity value is derived from THIS part's profile only — equivalence is decided " +
                     "pairwise at grouping time, so batch composition and import order cannot change it",
                     identity.Value),

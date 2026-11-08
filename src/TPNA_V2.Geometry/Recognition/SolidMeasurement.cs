@@ -327,7 +327,11 @@ public static class SolidMeasurement
             endFaces++;
             long tSpEnd = Phase2ADiag.Ts();
             var props = new GProp_GProps();
-            BRepGProp.SurfaceProperties(f, out props);
+            // Eps overload = TRUE face area (the non-epsilon overload is misbound in this
+            // wrapper: it returns the boundary's edge length, e.g. 1,801.062 instead of
+            // 80,424.772 mm² for an r=16 h=800 cylinder). The centre of mass is the same
+            // either way, but the area feeds the end-cluster weights.
+            BRepGProp.SurfaceProperties(f, out props, 1.0e-7);
             var c = props.CentreOfMass;
             Phase2ADiag.Sub("ends.SurfaceProperties+CentreOfMass(per face)", tSpEnd);
             double t = c.X * axis.X + c.Y * axis.Y + c.Z * axis.Z;
@@ -802,7 +806,11 @@ public static class SolidMeasurement
         area = 0;
         long tSp = Phase2ADiag.Ts();
         var props = new GProp_GProps();
-        BRepGProp.SurfaceProperties(face, out props);
+        // Eps overload = TRUE face area. The non-epsilon overload is misbound in this
+        // wrapper (it returns the boundary edge length: 1,801.062 for an r=16 h=800
+        // cylinder instead of 80,424.772 mm²), and DetectAxis weights its planar-normal
+        // votes by this area.
+        BRepGProp.SurfaceProperties(face, out props, 1.0e-7);
         area = props.Mass;
         Phase2ADiag.Sub("facePlane.SurfaceProperties@", FaceCtx, tSp);
 

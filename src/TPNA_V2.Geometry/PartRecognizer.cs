@@ -105,6 +105,40 @@ public static class PartRecognizer
                 evidence.Add($"recovery={solid.Recovery}");
                 var shape = solid.Shape;
 
+                // ---- Parametric first (A6) -------------------------------------------------
+                // A prismatic tube's section, wall and axis are fully present in its face
+                // topology; reading them costs ~1 ms. The 360-ray classifier scan is kept
+                // below as the fallback and as the profile-support gate, but it must not be
+                // the primary path: a coped pipe (P3) makes near-tangent rays cross many
+                // surface flips, and the scan never finished inside the worker budget.
+                tStage = Phase2ADiag.Ts();
+                ParametricSection? parametric = null;
+                string? parametricReason = null;
+                bool parametricOk = false;
+                try
+                {
+                    parametricOk = ParametricSectionReader.TryRead(shape, out parametric, out parametricReason);
+                }
+                catch (NativeEnvironmentException)
+                {
+                    throw; // environment failure — never folded into a geometry verdict
+                }
+                catch (Exception ex)
+                {
+                    // A reader defect must degrade to the established path, never fail the part.
+                    parametricReason = $"parametric: reader threw {ex.GetType().Name}: {ex.Message}";
+                }
+
+                Phase2ADiag.Leaf("m.ParametricSectionReader", tStage);
+                Console.Error.WriteLine($"[phase] parametric done {phase.ElapsedMilliseconds}ms ok={parametricOk}");
+
+                if (parametricOk && parametric is not null)
+                {
+                    return ObserveParametric(path, format, shape, parametric, evidence, phase);
+                }
+
+                evidence.Add($"sectionSource=rayFallback reason={parametricReason ?? "parametric: rejected without a reason"}");
+
                 tStage = Phase2ADiag.Ts();
                 var axis = SolidMeasurement.DetectAxis(shape, out double axisWeight);
                 Phase2ADiag.Leaf("m.DetectAxis", tStage);
@@ -221,6 +255,81 @@ public static class PartRecognizer
                 null, null, null, false, null, null, evidence.ToImmutable());
         }
     }
+
+    /// <summary>
+    /// Parametric measurement path (A6): the section comes from face topology, the length
+    /// from edge-sampled stations, the ends from the existing end classifier. Deliberately
+    /// short: no axis vote, no station scans, no COM, no ray scan, and NOT the ray-profile
+    /// gate (<see cref="UnsupportedProfileReason"/>) — that gate reads ray transitions this
+    /// path never produces; the parametric reader's own family/wall/prismatic rejections are
+    /// its gate instead.
+    /// </summary>
+    private static PartObservation ObserveParametric(
+        string path,
+        string format,
+        TopoDS_Shape shape,
+        ParametricSection parametric,
+        ImmutableArray<string>.Builder evidence,
+        System.Diagnostics.Stopwatch phase)
+    {
+        var axis = parametric.Axis;
+
+        long tStage = Phase2ADiag.Ts();
+        var (tMin, tMax) = SolidMeasurement.Stations(shape, axis);
+        Phase2ADiag.Leaf("m.Stations(vertices + 16 samples/edge)", tStage);
+        tStage = Phase2ADiag.Ts();
+        var (vMin, vMax) = SolidMeasurement.VertexStations(shape, axis);
+        Phase2ADiag.Leaf("m.VertexStations", tStage);
+        double span = tMax - tMin;
+        Console.Error.WriteLine($"[phase] stations done {phase.ElapsedMilliseconds}ms (parametric)");
+
+        tStage = Phase2ADiag.Ts();
+        var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+        Phase2ADiag.Leaf("m.AnalyzeEnds", tStage);
+        Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
+
+        double coverage = span > 0 ? parametric.AxisExtentMm / span : 0;
+        evidence.Add($"sectionSource=parametric faces={parametric.BodyFaceCount} " +
+                     $"extent={parametric.AxisExtentMm:F3} family={parametric.Family}");
+        evidence.Add($"axis=({axis.X:F5},{axis.Y:F5},{axis.Z:F5}) source=parametricBodyFaceGroup " +
+                     "(largest AXIAL EXTENT group, not largest area)");
+        evidence.Add($"wallFromCoaxialBodyFaces outer={(parametric.D1Mm / 2):F4} " +
+                     $"inner={(parametric.D1Mm / 2 - parametric.Wall1Mm):F4} wall={parametric.Wall1Mm:F4} " +
+                     "(radii of non-body axis groups are never used)");
+        evidence.Add($"section: {SectionFamily(parametric.Family)} {parametric.D1Mm:F4}x{parametric.D2Mm:F4} " +
+                     $"wall {parametric.Wall1Mm:F4}/{parametric.Wall2Mm:F4} " +
+                     $"rawDoubles=({parametric.D1Mm:R},{parametric.D2Mm:R},{parametric.Wall1Mm:R},{parametric.Wall2Mm:R})");
+        evidence.Add($"prismaticBetweenStations=True method=parametricBodyCoverage coverage={coverage:P1} (no ray scan)");
+        evidence.Add($"ends: A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
+        evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
+                     $"edgeSampled={span:F3}; part length is evidence only — not a domain concept yet)");
+
+        var section = new SectionObservation(
+            SectionFamily(parametric.Family),
+            parametric.D1Mm,
+            parametric.D2Mm,
+            parametric.Wall1Mm,
+            parametric.Wall2Mm,
+            ProfileAngleDeg: 0,
+            parametric.OuterWidthsMm,
+            parametric.InnerWidthsMm,
+            StationMm: tMin + 0.5 * span);
+
+        GC.KeepAlive(shape);
+
+        // Prismatic by construction: the reader rejected any part whose body faces do not
+        // cover ≥95 % of the axial extent, so the section is measured clear of the cut ends.
+        return new PartObservation(path, format, RecognitionStatus.Observed, null,
+            section, endA, endB, true, null, span, evidence.ToImmutable());
+    }
+
+    /// <summary>Parametric family name → the observation family vocabulary the domain mapper reads.</summary>
+    private static string SectionFamily(string parametricFamily) => parametricFamily switch
+    {
+        "RoundPipe" => "ROUND",
+        "Square" => "SQUARE",
+        _ => "RECT",
+    };
 
     /// <summary>Per-ray material-transition histogram, e.g. "transitions[2]=358 [3]=2" —
     /// the topological evidence the single-interval width model cannot express.</summary>

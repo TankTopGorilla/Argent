@@ -111,8 +111,8 @@ public class RealFixtureTests
             var outcome = RealFixtures.For("RECT", "P6", format);
             var def = outcome.Definition!;
 
-            // The end carrying the compound annotation "54.14 + 35.86" is COMPLEX_CUT;
-            // the measured regions are the Phase-0.1 report values (normal-vs-axis).
+            // The end carrying the compound annotation "54.14 + 35.86" is COMPLEX_CUT.
+            // Region angles are the Phase-0.1 report values (normal-vs-axis).
             var ends = new[] { def.LeftEnd, def.RightEnd };
             var complex = Assert.Single(ends.OfType<ComplexEndCut>());
             Assert.False(complex.TryGetMiterAngleDeg(out _));
@@ -123,10 +123,15 @@ public class RealFixtureTests
                 Assert.Contains(complex.Regions, r => Math.Abs(r.NormalAngleDeg - normal) <= AngleToleranceDeg);
             }
 
+            // Region AREAS are true face areas (mm²). The Phase-0.1 report's 265.85/179.53
+            // were measured through BRepGProp.SurfaceProperties(shape, out props), which is
+            // misbound in Occt.NET 7.9.0: it returns the boundary EDGE LENGTH (a perimeter —
+            // their sum, 445.4, is smaller than the 599 mm² section, so they cannot be
+            // areas). With the Eps overload both formats measure 317.84 / 537.84 mm².
             Assert.Contains(complex.Regions, r => Math.Abs(r.NormalAngleDeg - 54.138) <= AngleToleranceDeg
-                && Math.Abs(r.AreaMm2 - 265.85) <= AreaToleranceMm2);
+                && Math.Abs(r.AreaMm2 - 537.84) <= AreaToleranceMm2);
             Assert.Contains(complex.Regions, r => Math.Abs(r.NormalAngleDeg - 35.862) <= AngleToleranceDeg
-                && Math.Abs(r.AreaMm2 - 179.53) <= AreaToleranceMm2);
+                && Math.Abs(r.AreaMm2 - 317.84) <= AreaToleranceMm2);
 
             // The other end stays a simple 35.86° cut (CSV saw 54.14).
             Assert.Contains(ends, e => e is SimpleEndCut s && Math.Abs(s.NormalAngleDeg - 35.86) <= AngleToleranceDeg);

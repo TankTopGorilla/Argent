@@ -167,17 +167,22 @@ public class NewFixtureRealTests
     public async Task Square45VersusSigma_TopologyEvidenceDistinguishesThem()
     {
         // Same nominal outer 45x45 must NOT imply same cross-section. Diagnostic evidence
-        // beyond family enums: the per-ray material-transition histograms (the 360-ray
-        // width representation alone cannot prove contour identity for T-slot sections).
+        // beyond family enums: what the topology says about each section (A6 moved the
+        // square tube to the PARAMETRIC reader — its closed two-direction planar body is
+        // the evidence; the sigma has no such body and still shows the per-ray
+        // material-transition histogram of a T-slot).
         RecognitionOutcome sq = await One(Row("SQ45", "P1", "STEP"));
         RecognitionOutcome sig = await One(Row("SIG", "P1", "STEP"));
 
-        // Square: closed tube — every ray crosses exactly one wall interval.
-        Assert.Contains(sq.Observation.Evidence,
-            e => e.Contains("scan[mid]: transitions [2]=360"));
+        // Square: closed tube — a prismatic body of planes (and corner fillets), read
+        // without a single classifier ray.
+        Assert.Contains(sq.Observation.Evidence, e => e.Contains("sectionSource=parametric"));
+        Assert.Equal("SQUARE", sq.Observation.Section!.Family);
         // Sigma: T-slot — rays cross 1/2/3+ material intervals (full-count measurement was
         // ~112/92/156 of 360 across 2/4/6; the live count caps at 3+ — presence is the
-        // evidence).
+        // evidence) and the parametric reader refused it.
+        Assert.Contains(sig.Observation.Evidence, e => e.Contains("sectionSource=rayFallback"));
+        Assert.Contains(sig.Observation.Evidence, e => e.Contains("parametric:"));
         Assert.True(sig.ReviewReason!.Contains("[2]="), sig.ReviewReason);
         Assert.True(sig.ReviewReason.Contains("[3+]="), sig.ReviewReason);
         // Sigma never gains a contour identity; square keeps its verified one.
