@@ -106,7 +106,8 @@ internal static class ExportEntry
                 foreach (ExportItemDto item in stock.Items)
                     items.Add(new ExportPartInput(item.InstanceId, item.SourcePath, item.StartMm, item.ExpectedLengthMm));
 
-                ExportStockOutcome outcome = PartExporter.WriteStock(stock.Index, stock.JobId, path, items);
+                ExportStockOutcome outcome = PartExporter.WriteStock(
+                    stock.Index, stock.JobId, path, items, stock.StockLengthMm);
                 results[s] = ToWire(outcome);
             }
             catch (Exception ex)

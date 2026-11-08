@@ -78,16 +78,24 @@ public static class PartExporter
     /// Transforms every placement, compounds them and writes ONE STEP file. Each distinct
     /// source file is imported and measured ONCE (a stock may repeat the same part); the
     /// placement transform itself is built per item because it depends on that item's
-    /// stock station.
+    /// stock station. After framing, the MEASURED spans are checked against the stock's
+    /// planned length (bounds and neighbour overlap, 1e-6) — a part that grew inside the
+    /// length-gate warning band may still not reach past the stock or into its neighbour.
     /// </summary>
     public static ExportStockOutcome WriteStock(
-        int index, string jobId, string path, IReadOnlyList<ExportPartInput> items)
+        int index, string jobId, string path, IReadOnlyList<ExportPartInput> items, double stockLengthMm)
     {
         ArgumentNullException.ThrowIfNull(items);
         if (items.Count == 0)
             return Fail(index, jobId, "stock has no placements", ImmutableArray<string>.Empty);
         if (string.IsNullOrWhiteSpace(path))
             return Fail(index, jobId, "stock output path is empty", ImmutableArray<string>.Empty);
+        if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
+        {
+            return Fail(index, jobId,
+                FormattableString.Invariant($"stock length {stockLengthMm:F3} mm is not finite and positive"),
+                ImmutableArray<string>.Empty);
+        }
 
         var measured = new Dictionary<string, MeasuredPart>(StringComparer.OrdinalIgnoreCase);
         var outcomes = new ExportPartOutcome[items.Count];
@@ -111,6 +119,18 @@ public static class PartExporter
         {
             DeleteQuietly(path);
             return Fail(index, jobId, string.Join("; ", failures), MergeWarnings(outcomes));
+        }
+
+        // ---- Station checks on the MEASURED spans: inside the stock, no neighbour overlap.
+        var spans = new (string InstanceId, double StartMm, double MeasuredLengthMm)[items.Count];
+        for (int i = 0; i < items.Count; i++)
+            spans[i] = (items[i].InstanceId, items[i].StartMm, outcomes[i].MeasuredLengthMm);
+
+        string[] stationErrors = ExportStationCheck.Validate(spans, stockLengthMm);
+        if (stationErrors.Length > 0)
+        {
+            DeleteQuietly(path);
+            return Fail(index, jobId, string.Join("; ", stationErrors), MergeWarnings(outcomes));
         }
 
         var builder = new BRep_Builder();
