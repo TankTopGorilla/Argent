@@ -54,6 +54,13 @@ internal static class Program
     private static int Run(string[] args)
     {
         Phase2ADiag.Mark("run-enter");
+
+        // Export mode is a separate protocol on the same child-process discipline: the whole
+        // OCCT-bearing path lives in ExportEntry.RunStocks, JITted only after Configure.
+        string? exportPath = GetOption(args, "--export");
+        if (exportPath is not null)
+            return ExportEntry.Run(exportPath, GetOption(args, "--response") ?? string.Empty);
+
         long tReq = Phase2ADiag.Ts();
         string? requestPath = GetOption(args, "--request");
         string? responsePath = GetOption(args, "--response");

@@ -1,0 +1,301 @@
+using System.Collections.Immutable;
+
+namespace TPNA_V2.Recognition.Isolation.Export;
+
+/// <summary>
+/// Structural validation for both ends of the export wire. The parent validates the request
+/// before staging it (a malformed request is a caller error, never sent to a child process)
+/// and validates the worker's response before any stock file is trusted.
+///
+/// <para><b>Fail-closed.</b> Validation returns EVERY violation it finds and never repairs
+/// anything; a non-empty result means the message must be rejected wholesale. A stock that
+/// claims to be written but whose file is outside the requested output directory, whose
+/// counts disagree with the request or whose bbox is not a real interval is rejected — the
+/// parent never falls back to "probably fine".</para>
+/// </summary>
+public static class ExportValidator
+{
+    /// <summary>Absolute tolerance on the stock-containment arithmetic (mm).</summary>
+    private const double ContainmentEpsilonMm = 1e-6;
+
+    /// <summary>Validates one request. Empty result means the request may be staged.</summary>
+    public static ImmutableArray<string> Validate(ExportRequest? request)
+    {
+        var violations = ImmutableArray.CreateBuilder<string>();
+        if (request is null)
+        {
+            violations.Add("request is null");
+            return violations.ToImmutable();
+        }
+
+        if (!string.Equals(request.ProtocolVersion, ExportProtocol.ProtocolVersion, StringComparison.Ordinal))
+        {
+            violations.Add(
+                $"protocol version '{request.ProtocolVersion ?? "null"}' is not '{ExportProtocol.ProtocolVersion}'");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.CorrelationId))
+            violations.Add("correlation id is empty");
+
+        ValidateOutputDirectory(request.OutputDirectory, violations);
+
+        if (request.Stocks is null || request.Stocks.Length == 0)
+        {
+            violations.Add("request carries no stocks");
+            return violations.ToImmutable();
+        }
+
+        var stockKeys = new HashSet<string>(StringComparer.Ordinal);
+        for (int s = 0; s < request.Stocks.Length; s++)
+        {
+            ExportStockDto? stock = request.Stocks[s];
+            if (stock is null)
+            {
+                violations.Add($"stock[{s}] is null");
+                continue;
+            }
+
+            string label = $"stock[{s}] (index {stock.Index}, job '{stock.JobId}')";
+            if (string.IsNullOrWhiteSpace(stock.JobId))
+                violations.Add($"{label}: job id is empty");
+
+            string key = StockKey(stock.Index, stock.JobId);
+            if (!stockKeys.Add(key))
+                violations.Add($"{label}: duplicate (jobId, index) pair");
+
+            if (!double.IsFinite(stock.StockLengthMm) || stock.StockLengthMm <= 0)
+                violations.Add($"{label}: stock length must be finite and positive (got {stock.StockLengthMm})");
+
+            if (stock.Items is null || stock.Items.Length == 0)
+            {
+                violations.Add($"{label}: no placements");
+                continue;
+            }
+
+            var instanceIds = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < stock.Items.Length; i++)
+            {
+                ExportItemDto? item = stock.Items[i];
+                if (item is null)
+                {
+                    violations.Add($"{label}: item[{i}] is null");
+                    continue;
+                }
+
+                string itemLabel = $"{label}: item[{i}] ('{item.InstanceId}')";
+                if (string.IsNullOrWhiteSpace(item.InstanceId))
+                    violations.Add($"{itemLabel}: instance id is empty");
+                else if (!instanceIds.Add(item.InstanceId))
+                    violations.Add($"{itemLabel}: duplicate instance id within the stock");
+
+                if (string.IsNullOrWhiteSpace(item.SourcePath) ||
+                    !Path.IsPathFullyQualified(item.SourcePath))
+                {
+                    violations.Add($"{itemLabel}: source path is not absolute ('{item.SourcePath}')");
+                }
+
+                if (!double.IsFinite(item.StartMm) || !double.IsFinite(item.ExpectedLengthMm))
+                {
+                    violations.Add($"{itemLabel}: start/length is not finite");
+                    continue;
+                }
+
+                if (item.StartMm < 0)
+                    violations.Add($"{itemLabel}: start {item.StartMm} is negative");
+
+                if (item.ExpectedLengthMm <= 0)
+                    violations.Add($"{itemLabel}: expected length {item.ExpectedLengthMm} is not positive");
+
+                if (item.StartMm + item.ExpectedLengthMm >
+                    stock.StockLengthMm + ContainmentEpsilonMm)
+                {
+                    violations.Add(
+                        $"{itemLabel}: placement ends at {item.StartMm + item.ExpectedLengthMm:F6} mm, " +
+                        $"beyond the stock length {stock.StockLengthMm:F6} mm");
+                }
+            }
+        }
+
+        return violations.ToImmutable();
+    }
+
+    /// <summary>
+    /// Validates a worker response against the request it answers. Empty result means every
+    /// stock result is structurally sound and every claimed file is inside the requested
+    /// output directory.
+    /// </summary>
+    public static ImmutableArray<string> ValidateResponse(ExportRequest request, ExportResponse? response)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var violations = ImmutableArray.CreateBuilder<string>();
+        if (response is null)
+        {
+            violations.Add("response is null");
+            return violations.ToImmutable();
+        }
+
+        if (!string.Equals(response.ProtocolVersion, ExportProtocol.ProtocolVersion, StringComparison.Ordinal))
+        {
+            violations.Add(
+                $"response protocol version '{response.ProtocolVersion ?? "null"}' is not '{ExportProtocol.ProtocolVersion}'");
+        }
+
+        if (!string.Equals(response.CorrelationId, request.CorrelationId, StringComparison.Ordinal))
+            violations.Add("response correlation id does not match the request");
+
+        if (response.Results is null)
+        {
+            violations.Add("response carries no results array");
+            return violations.ToImmutable();
+        }
+
+        if (request.Stocks is null || request.Stocks.Length == 0)
+        {
+            violations.Add("request carries no stocks to match results against");
+            return violations.ToImmutable();
+        }
+
+        var expected = new Dictionary<string, ExportStockDto>(StringComparer.Ordinal);
+        foreach (ExportStockDto stock in request.Stocks)
+        {
+            if (stock is null)
+            {
+                violations.Add("request contains a null stock entry");
+                continue;
+            }
+
+            expected[StockKey(stock.Index, stock.JobId)] = stock;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int r = 0; r < response.Results.Length; r++)
+        {
+            ExportStockResultDto? result = response.Results[r];
+            if (result is null)
+            {
+                violations.Add($"result[{r}] is null");
+                continue;
+            }
+
+            string key = StockKey(result.Index, result.JobId);
+            string label = $"result[{r}] (index {result.Index}, job '{result.JobId}')";
+            if (!seen.Add(key))
+                violations.Add($"{label}: duplicate result for this stock");
+
+            if (!expected.TryGetValue(key, out ExportStockDto? stock))
+            {
+                violations.Add($"{label}: no such stock was requested");
+                continue;
+            }
+
+            if (string.Equals(result.Status, ExportProtocol.WrittenStatus, StringComparison.Ordinal))
+            {
+                ValidateWrittenResult(result, stock, request.OutputDirectory, label, violations);
+            }
+            else if (string.Equals(result.Status, ExportProtocol.FailedStatus, StringComparison.Ordinal))
+            {
+                if (string.IsNullOrWhiteSpace(result.FailureReason))
+                    violations.Add($"{label}: a failed stock must carry a non-empty reason");
+            }
+            else
+            {
+                violations.Add($"{label}: unknown status '{result.Status}'");
+            }
+        }
+
+        foreach (string expectedKey in expected.Keys)
+        {
+            if (!seen.Contains(expectedKey))
+            {
+                ExportStockDto stock = expected[expectedKey];
+                violations.Add($"no result for requested stock (index {stock.Index}, job '{stock.JobId}')");
+            }
+        }
+
+        return violations.ToImmutable();
+    }
+
+    private static void ValidateWrittenResult(
+        ExportStockResultDto result,
+        ExportStockDto stock,
+        string outputDirectory,
+        string label,
+        ImmutableArray<string>.Builder violations)
+    {
+        if (string.IsNullOrWhiteSpace(result.Path))
+        {
+            violations.Add($"{label}: a written stock must carry its file path");
+        }
+        else if (!IsInsideDirectory(outputDirectory, result.Path))
+        {
+            violations.Add($"{label}: file '{result.Path}' is outside the requested output directory");
+        }
+
+        int expectedItems = stock.Items.Length;
+        if (result.PlacedCount != expectedItems)
+            violations.Add($"{label}: PlacedCount {result.PlacedCount} does not match {expectedItems} placements");
+
+        if (result.SolidCount != expectedItems)
+            violations.Add($"{label}: SolidCount {result.SolidCount} does not match {expectedItems} placements");
+
+        double[] bounds =
+        {
+            result.BBoxXMin, result.BBoxXMax, result.BBoxYMin,
+            result.BBoxYMax, result.BBoxZMin, result.BBoxZMax,
+        };
+        if (bounds.Any(v => !double.IsFinite(v)))
+        {
+            violations.Add($"{label}: bounding box is not finite");
+        }
+        else if (result.BBoxXMax <= result.BBoxXMin)
+        {
+            violations.Add($"{label}: bounding box X interval is empty ({result.BBoxXMin}..{result.BBoxXMax})");
+        }
+
+        if (result.Warnings is null)
+            violations.Add($"{label}: warnings array is null");
+    }
+
+    private static void ValidateOutputDirectory(string? directory, ImmutableArray<string>.Builder violations)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            violations.Add("output directory is empty");
+            return;
+        }
+
+        if (!Path.IsPathFullyQualified(directory))
+        {
+            violations.Add($"output directory '{directory}' is not absolute");
+            return;
+        }
+
+        if (!Directory.Exists(directory))
+            violations.Add($"output directory '{directory}' does not exist");
+    }
+
+    /// <summary>
+    /// True when <paramref name="candidate"/> resolves inside <paramref name="directory"/>
+    /// (normalized, trailing-separator prefix — a sibling directory sharing the name prefix
+    /// does not pass). Invalid path characters are a containment failure, never an exception.
+    /// </summary>
+    private static bool IsInsideDirectory(string directory, string candidate)
+    {
+        try
+        {
+            string root = Path.GetFullPath(directory);
+            if (!root.EndsWith(Path.DirectorySeparatorChar))
+                root += Path.DirectorySeparatorChar;
+
+            string full = Path.GetFullPath(candidate);
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                                       or PathTooLongException or IOException)
+        {
+            return false;
+        }
+    }
+
+    private static string StockKey(int index, string? jobId) => $"{index}\u001F{jobId}";
+}
