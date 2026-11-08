@@ -25,7 +25,7 @@ public class NestPlanValidatorTests
             new StockResult(1, new[]
             {
                 new Placement(job.Instances[0].Id, RigidTransform3D.Identity, startXMm: 0),
-                new Placement(job.Instances[1].Id, RigidTransform3D.Identity, startXMm: 500),
+                new Placement(job.Instances[1].Id, PlacementTransform.StockFrame(500), startXMm: 500),
             }),
         });
 
@@ -42,7 +42,7 @@ public class NestPlanValidatorTests
         {
             new StockResult(1, new[]
             {
-                new Placement(job.Instances[0].Id, RigidTransform3D.Identity, startXMm: 5500),
+                new Placement(job.Instances[0].Id, PlacementTransform.StockFrame(5500), startXMm: 5500),
                 new Placement(job.Instances[1].Id, RigidTransform3D.Identity, startXMm: 0),
             }),
         });
@@ -76,7 +76,7 @@ public class NestPlanValidatorTests
             new StockResult(1, new[]
             {
                 new Placement(job.Instances[0].Id, scaled),
-                new Placement(job.Instances[1].Id, RigidTransform3D.Identity, startXMm: 1000),
+                new Placement(job.Instances[1].Id, PlacementTransform.StockFrame(1000), startXMm: 1000),
             }),
         });
 
@@ -113,9 +113,57 @@ public class NestPlanValidatorTests
         Job job = TestSupport.LengthJobInWindow(6000, 0, 0, 100, ("A", 1000, 1));
         var result = new NestResult(job.Id, new[]
         {
-            new StockResult(1, new[] { new Placement(job.Instances[0].Id, RigidTransform3D.Identity, startXMm: 5000) }),
+            new StockResult(1, new[] { new Placement(job.Instances[0].Id, PlacementTransform.StockFrame(5000), startXMm: 5000) }),
         });
 
         Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("right clamp"));
+    }
+
+    [Fact]
+    public void A_nominal_transform_that_does_not_match_its_station_is_reported()
+    {
+        Job job = Job();
+        var result = new NestResult(
+            job.Id,
+            new[] { new StockResult(1, new[] { new Placement(job.Instances[0].Id, RigidTransform3D.Identity, startXMm: 3000) }) },
+            unplacedInstanceIds: new[] { job.Instances[1].Id });
+
+        ImmutableArray<string> violations = NestPlanValidator.Validate(job, result);
+
+        string violation = Assert.Single(violations, v => v.Contains("placement station"));
+        Assert.Contains("3000.000", violation);
+        Assert.Contains("Tx=0.000", violation);
+    }
+
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(0, -5)]
+    [InlineData(5, 0)]
+    public void A_nominal_transform_off_the_stock_axis_is_reported(double tyMm, double tzMm)
+    {
+        Job job = Job();
+        var offAxis = new RigidTransform3D(
+            1, 0, 0,
+            0, 1, 0,
+            0, 0, 1,
+            3000, tyMm, tzMm);
+        var result = new NestResult(
+            job.Id,
+            new[] { new StockResult(1, new[] { new Placement(job.Instances[0].Id, offAxis, startXMm: 3000) }) },
+            unplacedInstanceIds: new[] { job.Instances[1].Id });
+
+        Assert.Contains(NestPlanValidator.Validate(job, result), v => v.Contains("placement station"));
+    }
+
+    [Fact]
+    public void The_nominal_transform_for_its_station_is_accepted()
+    {
+        Job job = Job();
+        var result = new NestResult(
+            job.Id,
+            new[] { new StockResult(1, new[] { new Placement(job.Instances[0].Id, PlacementTransform.StockFrame(3000), startXMm: 3000) }) },
+            unplacedInstanceIds: new[] { job.Instances[1].Id });
+
+        Assert.DoesNotContain(NestPlanValidator.Validate(job, result), v => v.Contains("placement station"));
     }
 }

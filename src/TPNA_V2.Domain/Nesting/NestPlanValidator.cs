@@ -127,5 +127,22 @@ public static class NestPlanValidator
                      + r[2] * (r[3] * r[7] - r[4] * r[6]);
         if (det <= 0)
             violations.Add($"stock {stockIndex}: '{placement.InstanceId}' transform is not a proper rotation (det = {det.ToString("F12", CultureInfo.InvariantCulture)})");
+
+        // The nominal transform is identity + an axial station (<see cref="PlacementTransform"/>).
+        // Orthonormality alone would accept an identity transform on a part placed at 3000 mm, so
+        // the translation must be tied to the station the plan reports.
+        const double stationTolerance = 1e-6;
+        bool matchesStation = Math.Abs(t.TxMm - placement.StartXMm) <= stationTolerance;
+        bool onAxis = Math.Abs(t.TyMm) <= stationTolerance && Math.Abs(t.TzMm) <= stationTolerance;
+        if (!matchesStation || !onAxis)
+        {
+            violations.Add(
+                $"stock {stockIndex}: '{placement.InstanceId}' transform translation " +
+                $"(Tx={t.TxMm.ToString("F3", CultureInfo.InvariantCulture)}, " +
+                $"Ty={t.TyMm.ToString("F3", CultureInfo.InvariantCulture)}, " +
+                $"Tz={t.TzMm.ToString("F3", CultureInfo.InvariantCulture)}) does not match the placement station " +
+                $"{placement.StartXMm.ToString("F3", CultureInfo.InvariantCulture)} mm " +
+                "(expected Tx = station, Ty = Tz = 0)");
+        }
     }
 }
