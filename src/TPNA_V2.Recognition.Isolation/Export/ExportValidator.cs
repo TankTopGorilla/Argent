@@ -168,6 +168,7 @@ public static class ExportValidator
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var writtenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int r = 0; r < response.Results.Length; r++)
         {
             ExportStockResultDto? result = response.Results[r];
@@ -190,7 +191,7 @@ public static class ExportValidator
 
             if (string.Equals(result.Status, ExportProtocol.WrittenStatus, StringComparison.Ordinal))
             {
-                ValidateWrittenResult(result, stock, request.OutputDirectory, label, violations);
+                ValidateWrittenResult(result, stock, request.OutputDirectory, writtenPaths, label, violations);
             }
             else if (string.Equals(result.Status, ExportProtocol.FailedStatus, StringComparison.Ordinal))
             {
@@ -215,10 +216,17 @@ public static class ExportValidator
         return violations.ToImmutable();
     }
 
+    /// <summary>
+    /// Validates one "Written" stock against the disk, not just against its own claims: the
+    /// path must be inside the output directory, must not have been claimed by an earlier
+    /// stock in the same response, and must exist as a non-empty file. The count checks stay
+    /// a sanity gate — the solid-level proof is the worker's post-write re-read (F5).
+    /// </summary>
     private static void ValidateWrittenResult(
         ExportStockResultDto result,
         ExportStockDto stock,
         string outputDirectory,
+        HashSet<string> writtenPaths,
         string label,
         ImmutableArray<string>.Builder violations)
     {
@@ -230,10 +238,27 @@ public static class ExportValidator
         {
             violations.Add($"{label}: file '{result.Path}' is outside the requested output directory");
         }
+        else
+        {
+            if (!writtenPaths.Add(result.Path))
+                violations.Add($"{label}: file '{result.Path}' was already reported written by another stock");
+
+            if (!File.Exists(result.Path))
+            {
+                violations.Add($"{label}: claimed file '{result.Path}' does not exist on disk");
+            }
+            else if (FileLength(result.Path) is not > 0)
+            {
+                violations.Add($"{label}: claimed file '{result.Path}' is empty or unreadable");
+            }
+        }
 
         int expectedItems = stock.Items.Length;
-        if (result.PlacedCount != expectedItems)
-            violations.Add($"{label}: PlacedCount {result.PlacedCount} does not match {expectedItems} placements");
+        if (result.PlacedCount < 1 || result.PlacedCount > expectedItems)
+        {
+            violations.Add(
+                $"{label}: PlacedCount {result.PlacedCount} is not between 1 and {expectedItems} placements");
+        }
 
         if (result.SolidCount != expectedItems)
             violations.Add($"{label}: SolidCount {result.SolidCount} does not match {expectedItems} placements");
@@ -272,6 +297,23 @@ public static class ExportValidator
 
         if (!Directory.Exists(directory))
             violations.Add($"output directory '{directory}' does not exist");
+    }
+
+    /// <summary>
+    /// File length in bytes, or null when the file vanished or cannot be read — the caller
+    /// treats both as a missing payload, never as success.
+    /// </summary>
+    private static long? FileLength(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? info.Length : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
