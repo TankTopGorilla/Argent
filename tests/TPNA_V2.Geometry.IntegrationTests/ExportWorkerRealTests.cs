@@ -69,6 +69,8 @@ public class ExportWorkerRealTests
             Assert.Equal(2, stock.SolidCount);
             Assert.NotNull(stock.Path);
             Assert.True(File.Exists(stock.Path), $"exported STEP file missing: '{stock.Path}'");
+            // The atomic write must not leave its staging file behind.
+            Assert.Empty(Directory.GetFiles(outDir, "*.tmp"));
 
             // Structure: the two placements are laid out in the canonical stock frame, one
             // planned length apart plus the 40 mm modelled gap.
@@ -83,8 +85,7 @@ public class ExportWorkerRealTests
             Assert.Equal(40, stock.BBoxZMax - stock.BBoxZMin, 1);
 
             // The parent's own validator accepts the worker's answer.
-            Assert.Empty(ExportValidator.ValidateResponse(request,
-                response));
+            Assert.Empty(ExportValidator.ValidateResponse(request, response));
         }
         finally
         {
@@ -97,5 +98,79 @@ public class ExportWorkerRealTests
                 // Diagnostic temp contents only.
             }
         }
+    }
+
+    [Fact]
+    public void A_failing_stock_leaves_no_step_and_no_tmp_behind()
+    {
+        Assert.True(File.Exists(WorkerPath),
+            $"production worker not built — expected '{WorkerPath}' (build TPNA_V2.sln -c Release first)");
+        Assert.True(File.Exists(PartPath), $"approved fixture missing: '{PartPath}'");
+
+        string dir = Path.Combine(Path.GetTempPath(), "tpna-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string resp = Path.Combine(dir, "response.json");
+            string outDir = Path.Combine(dir, "stocks");
+            Directory.CreateDirectory(outDir);
+
+            // A crashed earlier run can leave BOTH a truncated final file and its temp file
+            // under the name this stock will use. Neither may survive a failed run.
+            string expected = Path.Combine(outDir, "JOB_002.step");
+            File.WriteAllText(expected, "ISO-10303-21; stale");
+            File.WriteAllText(expected + ".tmp", "ISO-10303-21; stale temp");
+
+            // Planned length 265 mm for a 260 mm part: 5 mm off, past the 1 mm hard gate.
+            var request = new ExportRequest(ExportProtocol.ProtocolVersion, "corr-2", outDir, new[]
+            {
+                new ExportStockDto(2, "JOB", 6000, new[]
+                {
+                    new ExportItemDto("A#1", PartPath, 0, 265),
+                }),
+            });
+
+            ExportResponse response = RunWorker(dir, request, resp);
+            var stock = Assert.Single(response.Results);
+
+            Assert.Equal(ExportProtocol.FailedStatus, stock.Status);
+            Assert.NotNull(stock.FailureReason);
+            Assert.Contains("planned length 265.000", stock.FailureReason!, StringComparison.Ordinal);
+            Assert.Null(stock.Path);
+
+            // Fail-closed: no deliverable and no temp file left under any name.
+            Assert.Empty(Directory.GetFiles(outDir, "*.step"));
+            Assert.Empty(Directory.GetFiles(outDir, "*.tmp"));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Diagnostic temp contents only.
+            }
+        }
+    }
+
+    private static ExportResponse RunWorker(string dir, ExportRequest request, string resp)
+    {
+        string req = Path.Combine(dir, "request.json");
+        File.WriteAllBytes(req, JsonSerializer.SerializeToUtf8Bytes(request, RecognitionProtocol.SharedOptions));
+
+        var psi = new ProcessStartInfo { FileName = WorkerPath, UseShellExecute = false, CreateNoWindow = true };
+        psi.ArgumentList.Add("--export");
+        psi.ArgumentList.Add(req);
+        psi.ArgumentList.Add("--response");
+        psi.ArgumentList.Add(resp);
+
+        using var p = Process.Start(psi)!;
+        Assert.True(p.WaitForExit(120_000), "worker did not exit");
+        Assert.Equal(0, p.ExitCode);
+
+        return JsonSerializer.Deserialize<ExportResponse>(
+            File.ReadAllBytes(resp), RecognitionProtocol.SharedOptions)!;
     }
 }

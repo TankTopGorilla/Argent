@@ -117,7 +117,7 @@ public static class PartExporter
             .ToArray();
         if (failures.Length > 0)
         {
-            DeleteQuietly(path);
+            DeleteArtifacts(path);
             return Fail(index, jobId, string.Join("; ", failures), MergeWarnings(outcomes));
         }
 
@@ -129,7 +129,7 @@ public static class PartExporter
         string[] stationErrors = ExportStationCheck.Validate(spans, stockLengthMm);
         if (stationErrors.Length > 0)
         {
-            DeleteQuietly(path);
+            DeleteArtifacts(path);
             return Fail(index, jobId, string.Join("; ", stationErrors), MergeWarnings(outcomes));
         }
 
@@ -142,31 +142,42 @@ public static class PartExporter
         int solids = CountSolids(compound);
         if (solids != items.Count)
         {
-            DeleteQuietly(path);
+            DeleteArtifacts(path);
             return Fail(index, jobId,
                 $"{items.Count} placements produced {solids} solids — refusing to report a partial stock",
                 MergeWarnings(outcomes));
         }
 
+        // ---- Atomic write: the final name only ever appears via File.Move, so a native
+        // fault or an out-of-space write can never leave a truncated deliverable.
+        string tempPath = path + ".tmp";
         try
         {
-            DeleteQuietly(path);
+            DeleteArtifacts(path);
             var writer = new STEPControl_Writer();
             IFSelect_ReturnStatus transfer = writer.Transfer(compound, STEPControl_StepModelType.STEPControl_AsIs);
-            IFSelect_ReturnStatus write = writer.Write(path);
+            IFSelect_ReturnStatus write = writer.Write(tempPath);
             if (transfer != IFSelect_ReturnStatus.IFSelect_RetDone ||
                 write != IFSelect_ReturnStatus.IFSelect_RetDone ||
-                !File.Exists(path))
+                !File.Exists(tempPath))
             {
-                DeleteQuietly(path);
+                DeleteArtifacts(path);
                 return Fail(index, jobId,
-                    $"STEP write failed (transfer={transfer}, write={write}, fileExists={File.Exists(path)})",
+                    $"STEP write failed (transfer={transfer}, write={write}, tempExists={File.Exists(tempPath)})",
+                    MergeWarnings(outcomes));
+            }
+
+            File.Move(tempPath, path, overwrite: true);
+            if (!File.Exists(path))
+            {
+                DeleteArtifacts(path);
+                return Fail(index, jobId, "STEP file disappeared after the atomic move",
                     MergeWarnings(outcomes));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            DeleteQuietly(path);
+            DeleteArtifacts(path);
             return Fail(index, jobId,
                 $"STEP file could not be written: {ex.GetType().Name}: {ex.Message}",
                 MergeWarnings(outcomes));
@@ -410,6 +421,17 @@ public static class PartExporter
         return n;
     }
 
+    /// <summary>
+    /// Deletes BOTH the final deliverable and its atomic-write temp file: a failed or
+    /// restarted stock may have left either (or both) behind, and neither may outlive the
+    /// failure under a name the caller could consume.
+    /// </summary>
+    private static void DeleteArtifacts(string path)
+    {
+        DeleteQuietly(path + ".tmp");
+        DeleteQuietly(path);
+    }
+
     private static void DeleteQuietly(string path)
     {
         try
@@ -419,6 +441,8 @@ public static class PartExporter
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Fail-closed cleanup: the caller still reports failure, never a written file.
+            // The leftover is not silent — an operator needs to see a file that would not go.
+            Console.Error.WriteLine($"export cleanup could not delete '{path}': {ex.GetType().Name}: {ex.Message}");
         }
     }
 }
