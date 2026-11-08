@@ -81,12 +81,26 @@ public sealed record Placement
     public RigidTransform3D Transform { get; }
     public CommonCutPair? CommonCut { get; }
 
-    public Placement(PartInstanceId instanceId, RigidTransform3D transform, CommonCutPair? commonCut = null)
+    /// <summary>
+    /// Leftmost occupied station in stock coordinates (mm). This is the authoritative
+    /// position for the plan; <see cref="Transform"/> carries the nominal CAD placement.
+    /// </summary>
+    public double StartXMm { get; }
+
+    public Placement(
+        PartInstanceId instanceId,
+        RigidTransform3D transform,
+        CommonCutPair? commonCut = null,
+        double startXMm = 0)
     {
         InstanceId = instanceId ?? throw new ArgumentException("Instance id is required.", nameof(instanceId));
         Transform = transform ?? throw new ArgumentException("Transform is required.", nameof(transform));
+        if (!double.IsFinite(startXMm) || startXMm < 0)
+            throw new ArgumentException("Placement start must be finite and non-negative.", nameof(startXMm));
         if (commonCut is not null && commonCut.PartnerId == instanceId)
             throw new ArgumentException("A placement cannot be its own common-cut partner.");
+
+        StartXMm = startXMm;
         CommonCut = commonCut;
     }
 }

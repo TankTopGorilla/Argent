@@ -63,14 +63,16 @@ internal static class TestSupport
         ProfileData profile,
         EndCut? left = null,
         EndCut? right = null,
-        ContourIdentity? contour = null) =>
+        ContourIdentity? contour = null,
+        double? lengthMm = null) =>
         new(new PartDefinitionId(id),
             name,
             sourceFileName: name + ".step",
             profile,
             left ?? new SquareEndCut(),
             right ?? new SquareEndCut(),
-            contour);
+            contour,
+            lengthMm);
 
     /// <summary>SQ list: profile 40x40x4 — P1×2, P2×2, P3×4, P4×2, P5×4, P6×1, P7×4 = 19.</summary>
     public static List<PartRequest> SqRequests()
@@ -119,5 +121,62 @@ internal static class TestSupport
         return rows
             .Select(r => new PartRequest(Def(r.Id, r.Name, profile, r.Left, r.Right, RectContour), r.Qty))
             .ToList();
+    }
+
+    /// <summary>
+    /// A job built from explicit lengths, so placement arithmetic is exact and independent
+    /// of any CAD measurement. All definitions share one synthetic verified contour.
+    /// </summary>
+    public static Job LengthJob(
+        double stockLengthMm,
+        double interPartGapMm,
+        params (string Id, double? Length, int Qty)[] parts) =>
+        BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts: false, parts);
+
+    /// <summary>Same as <see cref="LengthJob"/> with the common-cut flag set.</summary>
+    public static Job LengthJobAllowCommonCuts(
+        double stockLengthMm,
+        double interPartGapMm,
+        params (string Id, double? Length, int Qty)[] parts) =>
+        BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts: true, parts);
+
+    /// <summary>A length job whose usable window is the real stock frame [startGap, L − clamp].</summary>
+    public static Job LengthJobInWindow(
+        double stockLengthMm,
+        double startGapMm,
+        double interPartGapMm,
+        double rightClampDeadzoneMm,
+        params (string Id, double? Length, int Qty)[] parts)
+    {
+        ProfileData profile = Verified(SectionShape.RectangularTube, 40, 40, 4);
+        return Job.Create(
+            new JobId("LEN"),
+            new CrossSectionIdentity(
+                SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), SqContour),
+            new JobSettings(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm),
+            parts.Select(p => new PartRequest(
+                Def(p.Id, p.Id, profile, contour: SqContour, lengthMm: p.Length), p.Qty)));
+    }
+
+    private static Job BuildLengthJob(
+        double stockLengthMm,
+        double interPartGapMm,
+        bool allowCommonCuts,
+        (string Id, double? Length, int Qty)[] parts)
+    {
+        ProfileData profile = Verified(SectionShape.RectangularTube, 40, 40, 4);
+        return Job.Create(
+            new JobId("LEN"),
+            new CrossSectionIdentity(
+                SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), SqContour),
+            new JobSettings(
+                stockLengthMm: stockLengthMm,
+                startGapMm: 0,
+                interPartGapMm: interPartGapMm,
+                rightClampDeadzoneMm: 0,
+                allowCommonCuts: allowCommonCuts),
+            parts.Select(p => new PartRequest(
+                Def(p.Id, p.Id, profile, contour: SqContour, lengthMm: p.Length),
+                p.Qty)));
     }
 }

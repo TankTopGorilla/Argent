@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Prototype host: cutting list + STEP folder in, nesting report out.
+       Dependency rule: no reference to TPNA_V2.Geometry — all native CAD work happens
+       in the isolated worker child process, exactly like the parent boundary does. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>TPNA_V2.Cli</RootNamespace>
+    <AssemblyName>TPNA_V2.Cli</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TPNA_V2.Domain\TPNA_V2.Domain.csproj" />
+    <ProjectReference Include="..\TPNA_V2.Recognition.Isolation\TPNA_V2.Recognition.Isolation.csproj" />
+  </ItemGroup>
+
+</Project>

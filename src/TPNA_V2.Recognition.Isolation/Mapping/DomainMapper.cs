@@ -61,7 +61,10 @@ public static class DomainMapper
         EndCut right = MapEnd(observation.EndB, "right end");
 
         ContourIdentity? contour = observation.Contour?.Identity;
-        var definition = new ImportedPartDefinition(id, name, observation.SourcePath, profile, left, right, contour);
+        // Length is the measured axial span, never a cutting-list value. A missing length
+        // stays null: the part is groupable but not placeable, and the nester says so.
+        var definition = new ImportedPartDefinition(
+            id, name, observation.SourcePath, profile, left, right, contour, observation.LengthMm);
 
         string? review = contour is null
             ? "contour equivalence not established (" + (observation.Contour?.Reason ?? "no evidence") + ") — do not group"

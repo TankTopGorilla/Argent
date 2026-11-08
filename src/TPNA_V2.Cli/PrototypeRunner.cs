@@ -1,0 +1,268 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using TPNA_V2.Domain;
+using TPNA_V2.Geometry.Mapping;
+using TPNA_V2.Recognition.Isolation;
+
+namespace TPNA_V2.Cli;
+
+/// <summary>
+/// End-to-end prototype pipeline: cutting list → resolved CAD files → isolated recognition
+/// (child process) → binding gate → cross-section grouping → per-job nesting → report.
+/// </summary>
+public static class PrototypeRunner
+{
+    public static async Task<PrototypeResult> RunAsync(PrototypeOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath);
+        var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(rows.Count);
+        var rowsByStem = new Dictionary<string, CuttingListRow>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (CuttingListRow row in rows)
+        {
+            string path = PartFileResolver.Resolve(options.PartsDirectory, row.FileName, options.Format);
+            string stem = Path.GetFileNameWithoutExtension(row.FileName);
+            rowsByStem[stem] = row;
+            inputs.Add((new PartDefinitionId(stem), stem, path));
+        }
+
+        var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
+        {
+            WorkerPath = options.WorkerPath,
+            Timeout = options.Timeout,
+        });
+
+        IReadOnlyList<RecognitionOutcome> outcomes =
+            await recognizer.RecognizeBatchAsync(inputs, cancellationToken).ConfigureAwait(false);
+
+        if (outcomes.Count != inputs.Count)
+            throw new InvalidOperationException($"recognition returned {outcomes.Count} outcomes for {inputs.Count} inputs");
+
+        NestStrategy strategy = ParseStrategy(options.Strategy);
+        var settings = new JobSettings(
+            stockLengthMm: options.StockLengthMm,
+            startGapMm: options.StartGapMm,
+            interPartGapMm: options.InterPartGapMm,
+            rightClampDeadzoneMm: options.RightClampDeadzoneMm,
+            allowCommonCuts: options.AllowCommonCuts);
+
+        var runSettings = new PrototypeRunSettings(
+            options.Strategy,
+            options.StockLengthMm,
+            options.StartGapMm,
+            options.InterPartGapMm,
+            options.RightClampDeadzoneMm,
+            options.Format);
+
+        var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
+        var jobDefinitions = new List<(ImportedPartDefinition Definition, CuttingListRow Row)>();
+        var warnings = ImmutableArray.CreateBuilder<string>();
+        var blocked = ImmutableArray.CreateBuilder<BlockedDefinition>();
+
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            (PartDefinitionId id, string name, string _) = inputs[i];
+            CuttingListRow row = rowsByStem[name];
+            RecognitionOutcome outcome = outcomes[i];
+
+            if (outcome.Definition is null)
+            {
+                definitions.Add(new DefinitionReport(
+                    id.Value, name, row.Quantity, null, row.LengthMm, false,
+                    ImmutableArray.Create(outcome.ReviewReason ?? "recognition did not produce a definition"),
+                    ImmutableArray<string>.Empty));
+                continue;
+            }
+
+            ImportedPartDefinition definition = outcome.Definition;
+            BindingFacts facts = FactsOf(definition, row);
+            BindingDecision decision = BindingDecision.Evaluate(facts);
+
+            definitions.Add(new DefinitionReport(
+                definition.Id.Value,
+                definition.Name,
+                row.Quantity,
+                definition.LengthMm,
+                row.LengthMm,
+                decision.PlacementReady,
+                decision.Failures.Select(f => f.Rule + ": " + f.Detail).ToImmutableArray(),
+                decision.Warnings.Select(w => w.Message).ToImmutableArray()));
+
+            if (decision.PlacementReady)
+                jobDefinitions.Add((definition, row));
+        }
+
+        GroupingOutcome grouping = CrossSectionGrouper.Group(jobDefinitions.Select(j => j.Definition));
+
+        var rowByDefinition = jobDefinitions.ToDictionary(
+            j => j.Definition.Id, j => j.Row, EqualityComparer<PartDefinitionId>.Default);
+        var groupedIds = grouping.Groups
+            .SelectMany(g => g.Definitions)
+            .Select(d => d.Id)
+            .ToHashSet();
+        var reviewedIds = grouping.Reviews.Select(r => r.Definition.Id).ToHashSet();
+
+        foreach (GroupingReview review in grouping.Reviews)
+        {
+            warnings.Add($"grouping review: {review.Definition.Id.Value}: {review.Reason} — {review.Detail}");
+            int quantity = rowByDefinition.TryGetValue(review.Definition.Id, out CuttingListRow? reviewRow)
+                ? reviewRow.Quantity
+                : 0;
+            blocked.Add(new BlockedDefinition(
+                review.Definition.Id.Value,
+                review.Definition.Name,
+                quantity,
+                $"grouping: {review.Reason} — {review.Detail}"));
+        }
+
+        // Invariant 6: a placement-ready definition that reached neither a group nor a review
+        // must be reported as blocked, never dropped.
+        foreach ((ImportedPartDefinition definition, CuttingListRow row) in jobDefinitions)
+        {
+            if (groupedIds.Contains(definition.Id) || reviewedIds.Contains(definition.Id))
+                continue;
+
+            blocked.Add(new BlockedDefinition(
+                definition.Id.Value,
+                definition.Name,
+                row.Quantity,
+                "grouping produced no group and no review"));
+        }
+
+        var jobs = ImmutableArray.CreateBuilder<JobReport>();
+        int jobNumber = 0;
+        foreach (CrossSectionGroup group in grouping.Groups)
+        {
+            jobNumber++;
+            string label = CrossSectionLabel(group.Identity);
+            var jobId = new JobId($"{label.Replace(' ', '-')}#{jobNumber}");
+
+            List<PartRequest> requests = group.Definitions
+                .Select(d =>
+                {
+                    CuttingListRow row = jobDefinitions.Single(j => j.Definition.Id == d.Id).Row;
+                    return new PartRequest(d, row.Quantity);
+                })
+                .ToList();
+
+            Job job = Job.Create(jobId, group.Identity, settings, requests);
+            NestOutcome outcome = Nester.Nest(job, new NestingOptions { Strategy = strategy });
+            if (!outcome.IsSuccess)
+            {
+                string reason = outcome.UnsupportedReason ?? "unspecified";
+                warnings.Add($"job {jobId}: nesting unsupported — {reason}");
+                foreach (PartRequest request in job.Requests)
+                {
+                    blocked.Add(new BlockedDefinition(
+                        request.Definition.Id.Value,
+                        request.Definition.Name,
+                        request.Quantity,
+                        "nesting unsupported: " + reason));
+                }
+
+                continue;
+            }
+
+            foreach (string warning in outcome.Warnings)
+                warnings.Add(warning);
+
+            jobs.Add(ToReport(job, label, outcome));
+        }
+
+        return new PrototypeResult(runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable());
+    }
+
+    private static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)
+    {
+        MeasuredProfile effective = definition.Profile.Effective;
+        double? min = null;
+        double? wall = null;
+        switch (effective.Dimensions)
+        {
+            case TubeProfileDimensions tube:
+                min = (double)Math.Min(tube.WidthMm, tube.HeightMm);
+                wall = (double)tube.WallThicknessMm;
+                break;
+            case PipeProfileDimensions pipe:
+                min = (double)pipe.OutsideDiameterMm;
+                wall = (double)pipe.WallThicknessMm;
+                break;
+        }
+
+        return new BindingFacts(
+            definition.Id.Value,
+            min,
+            wall,
+            definition.Profile.Status == ProfileValidationStatus.Verified,
+            definition.Contour is not null,
+            definition.LengthMm,
+            definition.LeftEnd is not ReviewRequiredEndCut,
+            definition.RightEnd is not ReviewRequiredEndCut,
+            row.LengthMm);
+    }
+
+    private static JobReport ToReport(Job job, string label, NestOutcome outcome)
+    {
+        var lengthByInstance = job.Instances.ToDictionary(
+            i => i.Id,
+            i => job.Requests.Single(r => r.Definition.Id == i.DefinitionId).Definition.LengthMm ?? 0);
+
+        var rows = new List<StockRow>(outcome.Result!.Stocks.Length);
+        double used = 0;
+
+        foreach (StockResult stock in outcome.Result.Stocks)
+        {
+            var placed = stock.Placements
+                .OrderBy(p => p.StartXMm)
+                .Select(p => new PlacedRow(
+                    p.InstanceId.Value,
+                    lengthByInstance[p.InstanceId],
+                    p.StartXMm))
+                .ToImmutableArray();
+
+            double stockUsed = placed.Sum(p => p.LengthMm)
+                             + job.Settings.InterPartGapMm * Math.Max(0, placed.Length - 1);
+            used += stockUsed;
+            rows.Add(new StockRow(stock.Index, placed, Math.Max(0, job.Settings.UsableLengthMm - stockUsed)));
+        }
+
+        double capacity = outcome.Result.Stocks.Length * job.Settings.UsableLengthMm;
+        double utilization = capacity <= 0 ? 0 : used / capacity;
+
+        return new JobReport(
+            job.Id.Value,
+            label,
+            rows.ToImmutableArray(),
+            outcome.Unplaced,
+            utilization);
+    }
+
+    private static string CrossSectionLabel(CrossSectionIdentity identity)
+    {
+        string dimensions = identity.Dimensions switch
+        {
+            TubeProfileDimensions tube =>
+                $"{Math.Max(tube.WidthMm, tube.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{Math.Min(tube.WidthMm, tube.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{tube.WallThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}",
+            PipeProfileDimensions pipe =>
+                $"{pipe.OutsideDiameterMm.ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{pipe.WallThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}",
+            _ => "?",
+        };
+
+        return $"{identity.Shape} {dimensions}";
+    }
+
+    private static NestStrategy ParseStrategy(string value) =>
+        value.ToLowerInvariant() switch
+        {
+            "ffd" or "first-fit" or "firstfitdecreasing" => NestStrategy.FirstFitDecreasing,
+            "best-fit" or "bestfitdecreasing" => NestStrategy.BestFitDecreasing,
+            "random" or "randomizedbestfit" or "grasp" => NestStrategy.RandomizedBestFit,
+            _ => throw new ArgumentException(
+                $"unknown strategy '{value}'; expected ffd | best-fit | random"),
+        };
+}

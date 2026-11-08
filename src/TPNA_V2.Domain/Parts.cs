@@ -25,6 +25,13 @@ public sealed record ImportedPartDefinition
     /// </summary>
     public ContourIdentity? Contour { get; }
 
+    /// <summary>
+    /// Measured axial length (mm) along the stock axis. Null = not established, in which
+    /// case the part can never be placed (the nester reports it as Unsupported). It is
+    /// measured, never read from a cutting list (PRD: lists are expectations only).
+    /// </summary>
+    public double? LengthMm { get; }
+
     public ImportedPartDefinition(
         PartDefinitionId id,
         string name,
@@ -32,7 +39,8 @@ public sealed record ImportedPartDefinition
         ProfileData profile,
         EndCut leftEnd,
         EndCut rightEnd,
-        ContourIdentity? contour)
+        ContourIdentity? contour,
+        double? lengthMm = null)
     {
         Id = id ?? throw new ArgumentException("Definition id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(name))
@@ -41,9 +49,17 @@ public sealed record ImportedPartDefinition
         LeftEnd = leftEnd ?? throw new ArgumentException("Left end is required.", nameof(leftEnd));
         RightEnd = rightEnd ?? throw new ArgumentException("Right end is required.", nameof(rightEnd));
 
+        if (lengthMm is not null && (!double.IsFinite(lengthMm.Value) || lengthMm.Value <= 0))
+        {
+            throw new ArgumentException(
+                "A measured length must be finite and strictly positive when present.",
+                nameof(lengthMm));
+        }
+
         Name = name;
         SourceFileName = sourceFileName;
         Contour = contour;
+        LengthMm = lengthMm;
     }
 
     /// <summary>
@@ -59,6 +75,13 @@ public sealed record ImportedPartDefinition
         identity = new CrossSectionIdentity(verified.Shape, verified.Dimensions, Contour);
         return true;
     }
+
+    /// <summary>
+    /// Replaces the descriptive profile only (the repair path). Identity, source file,
+    /// ends, contour evidence and measured length are preserved.
+    /// </summary>
+    public ImportedPartDefinition WithProfile(ProfileData profile) =>
+        new(Id, Name, SourceFileName, profile, LeftEnd, RightEnd, Contour, LengthMm);
 }
 
 /// <summary>
