@@ -8,6 +8,9 @@ public sealed record ExportPlan(
     string Strategy,
     string Format,
     double StockLengthMm,
+    double StartGapMm,
+    double InterPartGapMm,
+    double RightClampDeadzoneMm,
     ImmutableArray<PlanDefinition> Definitions,
     ImmutableArray<PlanJob> Jobs);
 
@@ -31,7 +34,10 @@ public sealed record PlanPlacement(string InstanceId, string DefinitionId, doubl
 /// It fails closed with a field-level <see cref="InvalidDataException"/>: a placement that
 /// names an unknown definition, a placement-ready definition without a source path (every
 /// plan written before export provenance existed), a non-positive or non-finite length, a
-/// placement that leaves the stock, or a plan with no stock at all.</para>
+/// placement that leaves the usable window (the start gap, the stock length or the right
+/// clamp deadzone), two parts closer than the inter-part gap or one instance twice on the
+/// same stock, or a plan with no stock at all. A job with no stocks is not a failure: every
+/// part of it was too long to fit, so it is skipped with a warning.</para>
 ///
 /// <para>Keys are matched case-insensitively because the writer's key casing is a
 /// serialization detail, not part of the contract.</para>
@@ -87,13 +93,33 @@ public static class PlanDocument
                 $"'settings.stockLengthMm' must be finite and positive (got {stockLengthMm})");
         }
 
+        // The three gaps are part of the plan's contract, not decoration: the export re-checks
+        // the same usable window the nester used. A plan written before they were recorded has
+        // no gap setting, and zero is the shape those plans were nested with.
+        double startGapMm = ReadGap(settings.StartGapMm, "settings.startGapMm");
+        double interPartGapMm = ReadGap(settings.InterPartGapMm, "settings.interPartGapMm");
+        double rightClampDeadzoneMm = ReadGap(settings.RightClampDeadzoneMm, "settings.rightClampDeadzoneMm");
+
+        var window = new StockWindow(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm);
+
         ImmutableArray<PlanDefinition> definitions = ReadDefinitions(dto.Definitions);
-        ImmutableArray<PlanJob> jobs = ReadJobs(dto.Jobs, definitions, stockLengthMm);
+        ImmutableArray<PlanJob> jobs = ReadJobs(dto.Jobs, definitions, window);
 
         if (!jobs.Any(j => !j.Stocks.IsEmpty))
             throw new InvalidDataException("plan has no stock to export");
 
-        return new ExportPlan(strategy, format, stockLengthMm, definitions, jobs);
+        return new ExportPlan(
+            strategy, format, stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm,
+            definitions, jobs);
+    }
+
+    private static double ReadGap(double? value, string field)
+    {
+        double gap = value ?? 0;
+        if (!double.IsFinite(gap) || gap < 0)
+            throw new InvalidDataException($"'{field}' must be finite and non-negative (got {gap})");
+
+        return gap;
     }
 
     private static ImmutableArray<PlanDefinition> ReadDefinitions(DefinitionDto[]? source)
@@ -143,7 +169,7 @@ public static class PlanDocument
     }
 
     private static ImmutableArray<PlanJob> ReadJobs(
-        JobDto[]? source, ImmutableArray<PlanDefinition> definitions, double stockLengthMm)
+        JobDto[]? source, ImmutableArray<PlanDefinition> definitions, StockWindow window)
     {
         if (source is null || source.Length == 0)
             throw new InvalidDataException("plan is missing 'jobs' (or it is empty)");
@@ -187,14 +213,8 @@ public static class PlanDocument
                 if (stock.Placements is null || stock.Placements.Length == 0)
                     throw new InvalidDataException($"{stockWhere}: no placements");
 
-                var placements = ImmutableArray.CreateBuilder<PlanPlacement>(stock.Placements.Length);
-                for (int p = 0; p < stock.Placements.Length; p++)
-                {
-                    placements.Add(
-                        ReadPlacement(stock.Placements[p], byId, stockWhere, p, stockLengthMm));
-                }
-
-                stocks.Add(new PlanStock(index, placements.MoveToImmutable()));
+                stocks.Add(new PlanStock(
+                    index, ReadStockPlacements(stock.Placements, byId, stockWhere, window)));
             }
 
             jobs.Add(new PlanJob(jobId, stocks.MoveToImmutable()));
@@ -204,12 +224,63 @@ public static class PlanDocument
         return jobs.ToImmutable();
     }
 
+    /// <summary>
+    /// Reads one stock's placements and enforces what an export needs to be physical: no
+    /// instance twice on the same bar, and every part after its predecessor plus the
+    /// inter-part gap. The result is ordered by start, so a hand-edited file cannot put the
+    /// machine's cut sequence out of order.
+    /// </summary>
+    private static ImmutableArray<PlanPlacement> ReadStockPlacements(
+        PlacementDto[] source,
+        IReadOnlyDictionary<string, PlanDefinition> definitions,
+        string stockWhere,
+        StockWindow window)
+    {
+        var placements = ImmutableArray.CreateBuilder<PlanPlacement>(source.Length);
+        for (int p = 0; p < source.Length; p++)
+            placements.Add(ReadPlacement(source[p], definitions, stockWhere, p, window));
+
+        ImmutableArray<PlanPlacement> ordered = placements
+            .ToImmutable()
+            .OrderBy(placement => placement.StartMm)
+            .ToImmutableArray();
+
+        var seenInstances = new HashSet<string>(StringComparer.Ordinal);
+        foreach (PlanPlacement placement in ordered)
+        {
+            if (!seenInstances.Add(placement.InstanceId))
+            {
+                throw new InvalidDataException(
+                    $"{stockWhere}: placement '{placement.InstanceId}' appears more than once");
+            }
+        }
+
+        for (int i = 1; i < ordered.Length; i++)
+        {
+            PlanPlacement previous = ordered[i - 1];
+            PlanPlacement current = ordered[i];
+            double previousEndMm = previous.StartMm + previous.LengthMm;
+            double earliestStartMm = previousEndMm + window.InterPartGapMm;
+
+            if (current.StartMm < earliestStartMm - ContainmentEpsilonMm)
+            {
+                throw new InvalidDataException(
+                    $"{stockWhere}: placement '{current.InstanceId}' starts at " +
+                    $"{current.StartMm:F6} mm, before placement '{previous.InstanceId}' ends at " +
+                    $"{previousEndMm:F6} mm plus the inter-part gap {window.InterPartGapMm:F6} mm " +
+                    $"(earliest start {earliestStartMm:F6} mm)");
+            }
+        }
+
+        return ordered;
+    }
+
     private static PlanPlacement ReadPlacement(
         PlacementDto? dto,
         IReadOnlyDictionary<string, PlanDefinition> definitions,
         string stockWhere,
         int position,
-        double stockLengthMm)
+        StockWindow window)
     {
         if (dto is null)
             throw new InvalidDataException($"{stockWhere}: placements[{position}] is null");
@@ -242,11 +313,21 @@ public static class PlanDocument
         if (!double.IsFinite(startMm) || startMm < 0)
             throw new InvalidDataException($"{where}: start must be finite and non-negative (got {startMm})");
 
-        double endMm = startMm + lengthMm;
-        if (endMm > stockLengthMm + ContainmentEpsilonMm)
+        if (startMm < window.StartGapMm - ContainmentEpsilonMm)
         {
             throw new InvalidDataException(
-                $"{where} ends at {endMm:F6} mm, beyond the stock length {stockLengthMm:F6} mm");
+                $"{where} starts at {startMm:F6} mm, inside the start gap " +
+                $"({window.StartGapMm:F6} mm)");
+        }
+
+        double usableEndMm = window.UsableEndMm;
+        double endMm = startMm + lengthMm;
+        if (endMm > usableEndMm + ContainmentEpsilonMm)
+        {
+            throw new InvalidDataException(
+                $"{where} ends at {endMm:F6} mm, beyond the usable stock length {usableEndMm:F6} mm " +
+                $"(stock {window.StockLengthMm:F6} mm minus the right clamp deadzone " +
+                $"{window.RightClampDeadzoneMm:F6} mm)");
         }
 
         return new PlanPlacement(instanceId, definitionId, lengthMm, startMm);
@@ -256,6 +337,20 @@ public static class PlanDocument
         string.IsNullOrWhiteSpace(value)
             ? throw new InvalidDataException($"plan is missing '{field}'")
             : value;
+
+    /// <summary>
+    /// The usable window one stock offers, as the plan records it: the machine cannot use
+    /// <c>[0, StartGapMm)</c> nor <c>(StockLengthMm - RightClampDeadzoneMm, StockLengthMm]</c>,
+    /// and two parts on the same stock must be at least <see cref="InterPartGapMm"/> apart.
+    /// </summary>
+    private readonly record struct StockWindow(
+        double StockLengthMm,
+        double StartGapMm,
+        double InterPartGapMm,
+        double RightClampDeadzoneMm)
+    {
+        public double UsableEndMm => StockLengthMm - RightClampDeadzoneMm;
+    }
 
     // Mirrors of the writer's shape. Only the members the export needs are modelled; every
     // other key in plan.json is ignored, so the report can grow without breaking export.
@@ -271,6 +366,9 @@ public static class PlanDocument
         public string? Strategy { get; set; }
         public string? Format { get; set; }
         public double? StockLengthMm { get; set; }
+        public double? StartGapMm { get; set; }
+        public double? InterPartGapMm { get; set; }
+        public double? RightClampDeadzoneMm { get; set; }
     }
 
     private sealed class DefinitionDto

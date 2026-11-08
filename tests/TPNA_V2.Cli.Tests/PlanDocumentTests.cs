@@ -94,7 +94,7 @@ public class PlanDocumentTests
     [Fact]
     public void A_placement_referencing_an_unknown_definition_is_rejected_naming_the_instance()
     {
-        string path = WritePlan(MinimalJson(placement: """
+        string path = WritePlan(MinimalJson(placements: """
             { "instanceId": "A#9", "definitionId": "ZZ", "lengthMm": 1000, "startMm": 0, "endMm": 1000 }
             """));
 
@@ -138,7 +138,7 @@ public class PlanDocumentTests
     public void A_placement_ending_beyond_the_stock_length_is_rejected()
     {
         string path = WritePlan(MinimalJson(
-            placement: """
+            placements: """
             { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 5500, "endMm": 6500 }
             """,
             stockLengthMm: 6000));
@@ -221,10 +221,108 @@ public class PlanDocumentTests
         Assert.Contains("no stock", ex.Message);
     }
 
-    /// <summary>A one-definition, one-job, one-stock plan with a single (replaceable) placement.</summary>
-    private static string MinimalJson(string placement, double stockLengthMm = 6000) => $$"""
+    [Fact]
+    public void A_placement_starting_inside_the_start_gap_is_rejected()
     {
-      "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": {{stockLengthMm}} },
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 2, "endMm": 1002 }
+            """,
+            extraSettings: """ , "startGapMm": 5"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#1", ex.Message);
+        Assert.Contains("start gap", ex.Message);
+    }
+
+    [Fact]
+    public void A_placement_ending_inside_the_right_clamp_deadzone_is_rejected()
+    {
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 980, "startMm": 5000, "endMm": 5980 }
+            """,
+            extraSettings: """ , "rightClampDeadzoneMm": 50"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#1", ex.Message);
+        Assert.Contains("5950", ex.Message);
+        Assert.Contains("deadzone", ex.Message);
+    }
+
+    [Fact]
+    public void Overlapping_placements_in_one_stock_are_rejected()
+    {
+        string path = WritePlan(MinimalJson(placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 500, "endMm": 1500 }
+            """));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#2", ex.Message);
+        Assert.Contains("inter-part gap", ex.Message);
+    }
+
+    [Fact]
+    public void A_placement_closer_than_the_inter_part_gap_is_rejected()
+    {
+        // 0.5 mm between the two, where the settings require 3 mm.
+        string path = WritePlan(MinimalJson(placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1000.5, "endMm": 2000.5 }
+            """,
+            extraSettings: """ , "interPartGapMm": 3"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#2", ex.Message);
+        Assert.Contains("3", ex.Message);
+    }
+
+    [Fact]
+    public void A_stock_repeating_an_instance_id_is_rejected()
+    {
+        string path = WritePlan(MinimalJson(placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 1003, "endMm": 2003 }
+            """,
+            extraSettings: """ , "interPartGapMm": 3"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#1", ex.Message);
+        Assert.Contains("more than once", ex.Message);
+    }
+
+    [Fact]
+    public void A_valid_plan_with_a_start_gap_and_a_clamp_deadzone_still_loads()
+    {
+        string path = WritePlan(MinimalJson(placements: """
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1013, "endMm": 2013 },
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 10, "endMm": 1010 }
+            """,
+            extraSettings: """ , "startGapMm": 10, "interPartGapMm": 3, "rightClampDeadzoneMm": 20"""));
+
+        ExportPlan plan = PlanDocument.Load(path);
+
+        Assert.Equal(10, plan.StartGapMm);
+        Assert.Equal(3, plan.InterPartGapMm);
+        Assert.Equal(20, plan.RightClampDeadzoneMm);
+
+        PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+        Assert.Equal(2, stock.Placements.Length);
+        // Sorted by start, so the export sees them in machine order whatever the file's order was.
+        Assert.Equal("A#1", stock.Placements[0].InstanceId);
+        Assert.Equal(10, stock.Placements[0].StartMm);
+        Assert.Equal("A#2", stock.Placements[1].InstanceId);
+    }
+
+    /// <summary>
+    /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
+    /// optional extra settings (each fragment must carry its own leading comma).
+    /// </summary>
+    private static string MinimalJson(
+        string placements, double stockLengthMm = 6000, string extraSettings = "") => $$"""
+    {
+      "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": {{stockLengthMm}}{{extraSettings}} },
       "definitions": [
         {
           "id": "A", "name": "A", "quantity": 1,
@@ -235,7 +333,7 @@ public class PlanDocumentTests
         {
           "id": "J1",
           "stocks": [
-            { "index": 1, "placements": [ {{placement}} ] }
+            { "index": 1, "placements": [ {{placements}} ] }
           ]
         }
       ]
