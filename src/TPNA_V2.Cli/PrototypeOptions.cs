@@ -1,0 +1,15 @@
+namespace TPNA_V2.Cli;
+
+/// <summary>One prototype run's resolved configuration.</summary>
+public sealed record PrototypeOptions(
+    string PartsDirectory,
+    string CuttingListPath,
+    double StockLengthMm,
+    double StartGapMm,
+    double InterPartGapMm,
+    double RightClampDeadzoneMm,
+    string Strategy,
+    string Format,
+    string WorkerPath,
+    TimeSpan Timeout,
+    string OutputDirectory);
