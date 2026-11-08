@@ -148,6 +148,79 @@ public class PlanDocumentTests
         Assert.Contains("6000", ex.Message);
     }
 
+    [Fact]
+    public void A_job_with_no_stocks_is_skipped_with_a_warning()
+    {
+        // A job with an empty 'stocks' array is a normal outcome: every one of its parts was
+        // too long to fit, so nothing was placed. It must not make the whole plan unexportable.
+        string path = WritePlan($$"""
+        {
+          "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": 6000 },
+          "definitions": [
+            {
+              "id": "A", "name": "A", "quantity": 1,
+              "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}}
+            }
+          ],
+          "jobs": [
+            { "id": "J-empty", "crossSection": "RectangularTube 60x40x4", "stocks": [], "unplaced": [] },
+            {
+              "id": "J1",
+              "stocks": [
+                {
+                  "index": 1,
+                  "placements": [
+                    { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """);
+
+        TextWriter originalError = Console.Error;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        ExportPlan plan;
+        try
+        {
+            plan = PlanDocument.Load(path);
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
+
+        PlanJob job = Assert.Single(plan.Jobs);
+        Assert.Equal("J1", job.Id);
+        Assert.Single(job.Stocks);
+        Assert.Contains("warning: job 'J-empty' has no stocks; skipped", captured.ToString());
+    }
+
+    [Fact]
+    public void A_plan_whose_every_job_has_no_stocks_is_still_rejected()
+    {
+        string path = WritePlan($$"""
+        {
+          "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": 6000 },
+          "definitions": [
+            {
+              "id": "A", "name": "A", "quantity": 1,
+              "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}}
+            }
+          ],
+          "jobs": [
+            { "id": "J-empty-1", "stocks": [], "unplaced": [] },
+            { "id": "J-empty-2", "stocks": [], "unplaced": [] }
+          ]
+        }
+        """);
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("no stock", ex.Message);
+    }
+
     /// <summary>A one-definition, one-job, one-stock plan with a single (replaceable) placement.</summary>
     private static string MinimalJson(string placement, double stockLengthMm = 6000) => $$"""
     {

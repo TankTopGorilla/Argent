@@ -161,7 +161,14 @@ public static class PlanDocument
             string where = $"job '{jobId}'";
 
             if (job.Stocks is null || job.Stocks.Length == 0)
-                throw new InvalidDataException($"{where}: plan has no stock for this job");
+            {
+                // A zero-stock job is a normal outcome, not a broken plan: every part of this
+                // job was too long to fit, so nothing was placed. The rest of the plan is
+                // still exportable; the plan-level check below still refuses a plan whose
+                // every job is empty.
+                Console.Error.WriteLine($"warning: job '{jobId}' has no stocks; skipped");
+                continue;
+            }
 
             var stocks = ImmutableArray.CreateBuilder<PlanStock>(job.Stocks.Length);
             var seenIndexes = new HashSet<int>();
@@ -193,7 +200,8 @@ public static class PlanDocument
             jobs.Add(new PlanJob(jobId, stocks.MoveToImmutable()));
         }
 
-        return jobs.MoveToImmutable();
+        // Skipped (zero-stock) jobs make Count < Capacity, so MoveToImmutable is not usable here.
+        return jobs.ToImmutable();
     }
 
     private static PlanPlacement ReadPlacement(
