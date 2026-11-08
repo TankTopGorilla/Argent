@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("TPNA_V2.Cli.Tests")]
 
 namespace TPNA_V2.Cli;
 

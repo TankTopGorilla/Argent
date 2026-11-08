@@ -53,6 +53,10 @@ public static class ExportCommand
         {
             Parse(args, out string planPath, out string outputDirectory, out string? workerPath, out TimeSpan timeout);
 
+            // A record from an earlier run must never be mistaken for this run's output: if the
+            // exchange below dies, no export.json may be left behind claiming a result set.
+            DeleteStaleRecord(outputDirectory);
+
             ExportPlan plan = PlanDocument.Load(planPath);
             ExportRequest request = BuildRequest(plan, outputDirectory);
 
@@ -69,7 +73,17 @@ public static class ExportCommand
                 string.Equals(r.Status, ExportProtocol.WrittenStatus, StringComparison.Ordinal));
             int failed = results.Count - written;
 
-            WriteRecord(outputDirectory, request, results);
+            // The record is a convenience beside the stock files; failing to write it is a
+            // warning, never a failed batch, so it must not change the exit code below.
+            try
+            {
+                WriteRecord(outputDirectory, new ExportResponse(
+                    ExportProtocol.ProtocolVersion, request.CorrelationId, results.ToArray()));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("warning: could not write export.json: " + ex.Message);
+            }
 
             foreach (ExportStockResultDto result in results)
             {
@@ -116,19 +130,72 @@ public static class ExportCommand
             stocks);
     }
 
+    /// <summary>
+    /// Deletes a record left by an earlier run before the exchange starts, so a run that dies
+    /// mid-flight cannot leave a stale <c>export.json</c> looking like its result.
+    /// </summary>
+    private static void DeleteStaleRecord(string outputDirectory)
+    {
+        string path = Path.Combine(outputDirectory, RecordFileName);
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Deleting is best-effort; the write below still overwrites the file in place.
+            Console.Error.WriteLine("warning: could not remove stale export.json: " + ex.Message);
+        }
+    }
+
     /// <summary>Writes the full, validated worker response beside the stock files (no BOM).</summary>
-    private static void WriteRecord(
-        string outputDirectory, ExportRequest request, IReadOnlyList<ExportStockResultDto> results)
+    private static void WriteRecord(string outputDirectory, ExportResponse response)
     {
         Directory.CreateDirectory(outputDirectory);
 
-        var response = new ExportResponse(
-            ExportProtocol.ProtocolVersion, request.CorrelationId, results.ToArray());
-
         File.WriteAllText(
             Path.Combine(outputDirectory, RecordFileName),
-            JsonSerializer.Serialize(response, RecordOptions),
+            BuildRecordJson(response),
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    /// <summary>
+    /// The record projection of one stock. Bounds are nullable because a failed stock carries
+    /// <c>double.NaN</c> on the wire (the fail-closed sentinel), and a record that refuses to
+    /// serialize would erase the exit-1 "a stock failed, reason printed" contract.
+    /// </summary>
+    private sealed record RecordStock(
+        int Index, string JobId, string Status, string? FailureReason, string? Path,
+        int PlacedCount, int SolidCount,
+        double? BBoxXMin, double? BBoxXMax, double? BBoxYMin,
+        double? BBoxYMax, double? BBoxZMin, double? BBoxZMax,
+        string[] Warnings);
+
+    /// <summary>
+    /// Serializes the record with the same top-level shape as the wire response, but with
+    /// <c>null</c> bounds for every stock that was not written.
+    /// </summary>
+    internal static string BuildRecordJson(ExportResponse response)
+    {
+        RecordStock[] stocks = response.Results.Select(r => new RecordStock(
+            r.Index, r.JobId, r.Status, r.FailureReason, r.Path,
+            r.PlacedCount, r.SolidCount,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxXMin : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxXMax : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxYMin : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxYMax : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxZMin : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxZMax : null,
+            r.Warnings)).ToArray();
+
+        return JsonSerializer.Serialize(
+            new
+            {
+                protocolVersion = response.ProtocolVersion,
+                correlationId = response.CorrelationId,
+                results = stocks,
+            },
+            RecordOptions);
     }
 
     private static void Parse(
