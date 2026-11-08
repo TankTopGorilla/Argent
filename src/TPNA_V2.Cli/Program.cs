@@ -19,6 +19,9 @@ internal static class Program
             return args.Length == 0 ? 2 : 0;
         }
 
+        if (string.Equals(args[0], "export", StringComparison.OrdinalIgnoreCase))
+            return await ExportCommand.RunAsync(args[1..], CancellationToken.None);
+
         if (!string.Equals(args[0], "nest", StringComparison.OrdinalIgnoreCase))
         {
             Console.Error.WriteLine($"unknown command '{args[0]}'");
@@ -134,5 +137,8 @@ internal static class Program
 
             Exit codes: 0 clean, 1 plan produced but review/unplaced items exist, 2 run failed.
             """);
+
+        Console.WriteLine();
+        ExportCommand.PrintUsage();
     }
 }

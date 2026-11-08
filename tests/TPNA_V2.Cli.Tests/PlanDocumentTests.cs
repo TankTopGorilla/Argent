@@ -1,0 +1,180 @@
+using System.Text;
+using System.Text.Json;
+using TPNA_V2.Cli;
+
+namespace TPNA_V2.Cli.Tests;
+
+/// <summary>
+/// The plan reader is the export command's only input: it must accept exactly what
+/// <c>tpna nest</c> writes, and it must reject a plan that predates the export provenance
+/// (or any plan whose placements cannot be trusted) with a message an operator can act on.
+/// Every test writes its own temp plan — nothing here depends on <c>out/</c>.
+/// </summary>
+public class PlanDocumentTests
+{
+    private static readonly string SourceA = Path.GetFullPath(Path.Combine("parts", "A.step"));
+    private static readonly string SourceB = Path.GetFullPath(Path.Combine("parts", "B.step"));
+
+    [Fact]
+    public void A_minimal_plan_loads_with_its_settings_definitions_and_placements()
+    {
+        string path = WritePlan($$"""
+        {
+          "settings": {
+            "units": "mm",
+            "axis": "+X",
+            "strategy": "best-fit",
+            "stockLengthMm": 6000,
+            "startGapMm": 0,
+            "interPartGapMm": 3,
+            "rightClampDeadzoneMm": 0,
+            "format": "STEP"
+          },
+          "totals": { "stocks": 1, "unplaced": 0, "blocked": 0, "definitionsNotReady": 0 },
+          "definitions": [
+            {
+              "id": "A", "name": "A", "quantity": 2,
+              "measuredLengthMm": 1000, "cuttingListLengthMm": 1000,
+              "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}},
+              "failures": [], "warnings": []
+            },
+            {
+              "id": "B", "name": "B", "quantity": 1,
+              "measuredLengthMm": 1000, "cuttingListLengthMm": 1000,
+              "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceB)}},
+              "failures": [], "warnings": []
+            }
+          ],
+          "blocked": [],
+          "jobs": [
+            {
+              "id": "J1", "crossSection": "RectangularTube 40x40x4", "utilization": 0.33,
+              "stocks": [
+                {
+                  "index": 1,
+                  "wasteMm": 3997,
+                  "placements": [
+                    { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+                    { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1003, "endMm": 2003 }
+                  ]
+                }
+              ],
+              "unplaced": []
+            }
+          ],
+          "warnings": []
+        }
+        """);
+
+        ExportPlan plan = PlanDocument.Load(path);
+
+        Assert.Equal("best-fit", plan.Strategy);
+        Assert.Equal("STEP", plan.Format);
+        Assert.Equal(6000, plan.StockLengthMm);
+        Assert.Equal(2, plan.Definitions.Length);
+
+        Assert.Equal("A", plan.Definitions[0].Id);
+        Assert.Equal(2, plan.Definitions[0].Quantity);
+        Assert.True(plan.Definitions[0].PlacementReady);
+        Assert.Equal(SourceA, plan.Definitions[0].SourcePath);
+        Assert.Equal(SourceB, plan.Definitions[1].SourcePath);
+
+        PlanJob job = Assert.Single(plan.Jobs);
+        Assert.Equal("J1", job.Id);
+        PlanStock stock = Assert.Single(job.Stocks);
+        Assert.Equal(1, stock.Index);
+        Assert.Equal(2, stock.Placements.Length);
+        Assert.Equal("A#1", stock.Placements[0].InstanceId);
+        Assert.Equal("A", stock.Placements[0].DefinitionId);
+        Assert.Equal(1000, stock.Placements[0].LengthMm);
+        Assert.Equal(0, stock.Placements[0].StartMm);
+        Assert.Equal(1003, stock.Placements[1].StartMm);
+    }
+
+    [Fact]
+    public void A_placement_referencing_an_unknown_definition_is_rejected_naming_the_instance()
+    {
+        string path = WritePlan(MinimalJson(placement: """
+            { "instanceId": "A#9", "definitionId": "ZZ", "lengthMm": 1000, "startMm": 0, "endMm": 1000 }
+            """));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#9", ex.Message);
+        Assert.Contains("ZZ", ex.Message);
+    }
+
+    [Fact]
+    public void A_placement_ready_definition_without_a_source_path_is_rejected()
+    {
+        // The shape `tpna nest` wrote BEFORE export support existed: no sourcePath at all.
+        string path = WritePlan($$"""
+        {
+          "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": 6000 },
+          "definitions": [
+            { "id": "A", "name": "A", "quantity": 1, "placementReady": true }
+          ],
+          "jobs": [
+            {
+              "id": "J1",
+              "stocks": [
+                {
+                  "index": 1,
+                  "placements": [
+                    { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0 }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """);
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("sourcePath", ex.Message);
+        Assert.Contains("A", ex.Message);
+    }
+
+    [Fact]
+    public void A_placement_ending_beyond_the_stock_length_is_rejected()
+    {
+        string path = WritePlan(MinimalJson(
+            placement: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 5500, "endMm": 6500 }
+            """,
+            stockLengthMm: 6000));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#1", ex.Message);
+        Assert.Contains("6000", ex.Message);
+    }
+
+    /// <summary>A one-definition, one-job, one-stock plan with a single (replaceable) placement.</summary>
+    private static string MinimalJson(string placement, double stockLengthMm = 6000) => $$"""
+    {
+      "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": {{stockLengthMm}} },
+      "definitions": [
+        {
+          "id": "A", "name": "A", "quantity": 1,
+          "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}}
+        }
+      ],
+      "jobs": [
+        {
+          "id": "J1",
+          "stocks": [
+            { "index": 1, "placements": [ {{placement}} ] }
+          ]
+        }
+      ]
+    }
+    """;
+
+    private static string WritePlan(string json)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "plan.json");
+        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
+    }
+}

@@ -143,6 +143,8 @@ public static class ReportWriter
                 id = d.DefinitionId,
                 name = d.Name,
                 quantity = d.Quantity,
+                // Provenance for `tpna export`: which CAD file this definition was measured from.
+                sourcePath = d.SourcePath,
                 measuredLengthMm = Round(d.MeasuredLengthMm),
                 cuttingListLengthMm = Round(d.CuttingListLengthMm),
                 placementReady = d.PlacementReady,
@@ -168,6 +170,9 @@ public static class ReportWriter
                     placements = s.Placements.Select(p => new
                     {
                         instanceId = p.InstanceId,
+                        // The definition the instance belongs to: what `tpna export` resolves
+                        // to a source path.
+                        definitionId = p.DefinitionId,
                         lengthMm = Round(p.LengthMm),
                         startMm = Round(p.StartMm),
                         endMm = Round(p.StartMm + p.LengthMm),

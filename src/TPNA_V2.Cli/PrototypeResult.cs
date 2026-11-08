@@ -4,7 +4,7 @@ using TPNA_V2.Domain;
 namespace TPNA_V2.Cli;
 
 /// <summary>One placed part, as reported (mm, stock frame).</summary>
-public sealed record PlacedRow(string InstanceId, double LengthMm, double StartMm);
+public sealed record PlacedRow(string InstanceId, string DefinitionId, double LengthMm, double StartMm);
 
 /// <summary>One stock bar with its ordered placements and its unusable span.</summary>
 public sealed record StockRow(int Index, ImmutableArray<PlacedRow> Placements, double WasteMm);
@@ -21,6 +21,7 @@ public sealed record JobReport(
 public sealed record DefinitionReport(
     string DefinitionId,
     string Name,
+    string? SourcePath,
     int Quantity,
     double? MeasuredLengthMm,
     double? CuttingListLengthMm,

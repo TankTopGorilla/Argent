@@ -10,8 +10,8 @@ public class ReportWriterTests
     public void The_report_contains_every_stock_every_part_and_every_unplaced_reason()
     {
         var rows = ImmutableArray.Create(
-            new PlacedRow("A#1", 1000, 0),
-            new PlacedRow("A#2", 1000, 1003));
+            new PlacedRow("A#1", "A", 1000, 0),
+            new PlacedRow("A#2", "A", 1000, 1003));
         var stock = new StockRow(1, rows, WasteMm: 3997);
         var job = new JobReport(
             "J1",
@@ -20,7 +20,8 @@ public class ReportWriterTests
             ImmutableArray.Create(new UnplacedPart(new PartInstanceId("B#1"), 9000, "does not fit")),
             Utilization: 0.33);
         var definition = new DefinitionReport(
-            "A", "A", 2, 1000, 1000, true, ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
+            "A", "A", Path.GetFullPath(Path.Combine("parts", "A.step")), 2, 1000, 1000, true,
+            ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
         var blocked = ImmutableArray.Create(
             new BlockedDefinition("C", "C", 3, "grouping: AmbiguousToleranceChain — not pairwise compatible"));
         var result = new PrototypeResult(
@@ -46,6 +47,13 @@ public class ReportWriterTests
             Assert.Contains("blocked instances: **3**", markdown);
             Assert.Contains("AmbiguousToleranceChain", markdown);
             Assert.True(File.Exists(Path.Combine(directory, "plan.json")));
+
+            // Provenance lives in the machine-readable plan only: the operator tables are unchanged.
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.Contains("\"sourcePath\"", json);
+            Assert.Contains("\"definitionId\"", json);
+            Assert.DoesNotContain("sourcePath", markdown);
+            Assert.DoesNotContain("definitionId", markdown);
         }
         finally
         {

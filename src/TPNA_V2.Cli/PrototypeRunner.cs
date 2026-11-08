@@ -63,14 +63,14 @@ public static class PrototypeRunner
 
         for (int i = 0; i < inputs.Count; i++)
         {
-            (PartDefinitionId id, string name, string _) = inputs[i];
+            (PartDefinitionId id, string name, string inputPath) = inputs[i];
             CuttingListRow row = rowsByStem[name];
             RecognitionOutcome outcome = outcomes[i];
 
             if (outcome.Definition is null)
             {
                 definitions.Add(new DefinitionReport(
-                    id.Value, name, row.Quantity, null, row.LengthMm, false,
+                    id.Value, name, inputPath, row.Quantity, null, row.LengthMm, false,
                     ImmutableArray.Create(outcome.ReviewReason ?? "recognition did not produce a definition"),
                     ImmutableArray<string>.Empty));
                 continue;
@@ -83,6 +83,9 @@ public static class PrototypeRunner
             definitions.Add(new DefinitionReport(
                 definition.Id.Value,
                 definition.Name,
+                // DomainMapper stores the absolute source path it observed; the resolved input
+                // path is the same file and only covers a definition that lost it.
+                definition.SourceFileName ?? inputPath,
                 row.Quantity,
                 definition.LengthMm,
                 row.LengthMm,
@@ -205,9 +208,13 @@ public static class PrototypeRunner
 
     private static JobReport ToReport(Job job, string label, NestOutcome outcome)
     {
-        var lengthByInstance = job.Instances.ToDictionary(
+        // One lookup for both facts a placement row needs: the definition the instance belongs
+        // to (provenance for export) and the planned length the nester used.
+        var byInstance = job.Instances.ToDictionary(
             i => i.Id,
-            i => job.Requests.Single(r => r.Definition.Id == i.DefinitionId).Definition.LengthMm ?? 0);
+            i => (
+                DefinitionId: i.DefinitionId.Value,
+                LengthMm: job.Requests.Single(r => r.Definition.Id == i.DefinitionId).Definition.LengthMm ?? 0));
 
         var rows = new List<StockRow>(outcome.Result!.Stocks.Length);
         double used = 0;
@@ -216,10 +223,11 @@ public static class PrototypeRunner
         {
             var placed = stock.Placements
                 .OrderBy(p => p.StartXMm)
-                .Select(p => new PlacedRow(
-                    p.InstanceId.Value,
-                    lengthByInstance[p.InstanceId],
-                    p.StartXMm))
+                .Select(p =>
+                {
+                    (string definitionId, double lengthMm) = byInstance[p.InstanceId];
+                    return new PlacedRow(p.InstanceId.Value, definitionId, lengthMm, p.StartXMm);
+                })
                 .ToImmutableArray();
 
             double stockUsed = placed.Sum(p => p.LengthMm)
