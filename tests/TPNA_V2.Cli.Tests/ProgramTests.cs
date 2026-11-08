@@ -1,0 +1,62 @@
+using TPNA_V2.Cli;
+
+namespace TPNA_V2.Cli.Tests;
+
+/// <summary>
+/// Drives the real entry point: `Main` is internal (not private) so the command surface can be
+/// tested without reflection. Console redirection is process-wide, so every case is serialised.
+/// </summary>
+public class ProgramTests
+{
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    private static async Task<(int ExitCode, string Out, string Error)> InvokeAsync(params string[] args)
+    {
+        await Gate.WaitAsync();
+        TextWriter originalOut = Console.Out;
+        TextWriter originalError = Console.Error;
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            int exitCode = await Program.Main(args);
+            return (exitCode, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            Gate.Release();
+        }
+    }
+
+    [Fact]
+    public async Task Nest_help_after_the_subcommand_prints_the_nest_usage()
+    {
+        (int exitCode, string stdout, _) = await InvokeAsync("nest", "--help");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("tpna nest", stdout);
+        Assert.DoesNotContain("tpna export", stdout);
+    }
+
+    [Fact]
+    public async Task Export_help_after_the_subcommand_prints_the_export_usage()
+    {
+        (int exitCode, string stdout, _) = await InvokeAsync("export", "--help");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("tpna export", stdout);
+    }
+
+    [Fact]
+    public async Task An_unknown_nest_option_is_still_a_usage_error()
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync("nest", "--bogus");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("unknown option '--bogus'", stderr);
+    }
+}

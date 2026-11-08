@@ -14,7 +14,7 @@ internal static class Program
         "--strategy", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
     };
 
-    private static async Task<int> Main(string[] args)
+    internal static async Task<int> Main(string[] args)
     {
         if (args.Length == 0 || args[0] is "-h" or "--help")
         {
@@ -22,19 +22,37 @@ internal static class Program
             return args.Length == 0 ? 2 : 0;
         }
 
-        if (string.Equals(args[0], "export", StringComparison.OrdinalIgnoreCase))
-            return await ExportCommand.RunAsync(args[1..], CancellationToken.None);
+        string command = args[0];
+        string[] rest = args[1..];
 
-        if (!string.Equals(args[0], "nest", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(command, "export", StringComparison.OrdinalIgnoreCase))
         {
-            Console.Error.WriteLine($"unknown command '{args[0]}'");
+            if (HasHelp(rest))
+            {
+                ExportCommand.PrintUsage();
+                return 0;
+            }
+
+            return await ExportCommand.RunAsync(rest, CancellationToken.None);
+        }
+
+        if (!string.Equals(command, "nest", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine($"unknown command '{command}'");
             PrintUsage();
             return 2;
         }
 
+        // `tpna nest --help` is help, not a usage error: the flag may follow the subcommand.
+        if (HasHelp(rest))
+        {
+            PrintNestUsage();
+            return 0;
+        }
+
         try
         {
-            PrototypeOptions options = ParseNest(args.Skip(1).ToArray());
+            PrototypeOptions options = ParseNest(rest);
             PrototypeResult result = await PrototypeRunner.RunAsync(options, CancellationToken.None);
             ReportWriter.Write(result, options.OutputDirectory);
 
@@ -118,6 +136,19 @@ internal static class Program
 
     private static void PrintUsage()
     {
+        PrintNestUsage();
+        Console.WriteLine();
+        ExportCommand.PrintUsage();
+    }
+
+    /// <summary>True when a help flag appears anywhere after the command word.</summary>
+    private static bool HasHelp(string[] arguments) =>
+        arguments.Any(a =>
+            string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase));
+
+    private static void PrintNestUsage()
+    {
         Console.WriteLine(
             """
             tpna nest — nest a profile cutting list against measured CAD parts
@@ -140,8 +171,5 @@ internal static class Program
 
             Exit codes: 0 clean, 1 plan produced but review/unplaced items exist, 2 run failed.
             """);
-
-        Console.WriteLine();
-        ExportCommand.PrintUsage();
     }
 }
