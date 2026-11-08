@@ -128,6 +128,30 @@ public class ReportWriterTests
         Assert.Contains("review instances: **0** (0 definitions not placement-ready)", markdown);
     }
 
+    [Theory]
+    [InlineData("line1\nline2|pipe")]
+    [InlineData("line1\r\nline2|pipe")]
+    public void A_multi_line_failure_stays_inside_its_table_cell(string failure)
+    {
+        var definition = new DefinitionReport(
+            "D", "D", Path.GetFullPath(Path.Combine("parts", "D.step")), 1, null, 900, false,
+            ImmutableArray.Create(failure),
+            ImmutableArray<string>.Empty);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            ImmutableArray.Create(definition),
+            ImmutableArray<JobReport>.Empty,
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string markdown = WriteAndRead(result);
+        string[] lines = markdown.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+
+        string row = Assert.Single(lines, l => l.StartsWith("|", StringComparison.Ordinal) && l.Contains("line1"));
+        Assert.Contains("line1<br>line2\\|pipe", row);
+        Assert.DoesNotContain(lines, l => l.Trim() == "line2|pipe");
+    }
+
     private static DefinitionReport Ready(string id, int quantity) =>
         new(id, id, Path.GetFullPath(Path.Combine("parts", id + ".step")), quantity, 1000, 1000, true,
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);

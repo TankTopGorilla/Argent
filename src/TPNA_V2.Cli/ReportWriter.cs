@@ -217,5 +217,10 @@ public static class ReportWriter
 
     private static double? Round(double? value) => value is null ? null : Math.Round(value.Value, 3);
 
-    private static string Escape(string value) => value.Replace("|", "\\|", StringComparison.Ordinal);
+    // Table cells are single-line: raw worker output (stderr, multi-line reasons) must be folded
+    // before the pipe escape, and "<br>" must survive untouched on a later Escape pass.
+    private static string Escape(string value) =>
+        value.Replace("\r\n", "\n", StringComparison.Ordinal)
+             .Replace("\n", "<br>", StringComparison.Ordinal)
+             .Replace("|", "\\|", StringComparison.Ordinal);
 }
