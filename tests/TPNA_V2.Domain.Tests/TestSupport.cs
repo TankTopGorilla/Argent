@@ -122,4 +122,43 @@ internal static class TestSupport
             .Select(r => new PartRequest(Def(r.Id, r.Name, profile, r.Left, r.Right, RectContour), r.Qty))
             .ToList();
     }
+
+    /// <summary>
+    /// A job built from explicit lengths, so placement arithmetic is exact and independent
+    /// of any CAD measurement. All definitions share one synthetic verified contour.
+    /// </summary>
+    public static Job LengthJob(
+        double stockLengthMm,
+        double interPartGapMm,
+        params (string Id, double? Length, int Qty)[] parts) =>
+        BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts: false, parts);
+
+    /// <summary>Same as <see cref="LengthJob"/> with the common-cut flag set.</summary>
+    public static Job LengthJobAllowCommonCuts(
+        double stockLengthMm,
+        double interPartGapMm,
+        params (string Id, double? Length, int Qty)[] parts) =>
+        BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts: true, parts);
+
+    private static Job BuildLengthJob(
+        double stockLengthMm,
+        double interPartGapMm,
+        bool allowCommonCuts,
+        (string Id, double? Length, int Qty)[] parts)
+    {
+        ProfileData profile = Verified(SectionShape.RectangularTube, 40, 40, 4);
+        return Job.Create(
+            new JobId("LEN"),
+            new CrossSectionIdentity(
+                SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), SqContour),
+            new JobSettings(
+                stockLengthMm: stockLengthMm,
+                startGapMm: 0,
+                interPartGapMm: interPartGapMm,
+                rightClampDeadzoneMm: 0,
+                allowCommonCuts: allowCommonCuts),
+            parts.Select(p => new PartRequest(
+                Def(p.Id, p.Id, profile, contour: SqContour, lengthMm: p.Length),
+                p.Qty)));
+    }
 }
