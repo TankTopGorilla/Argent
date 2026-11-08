@@ -60,4 +60,90 @@ public class ReportWriterTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void Review_is_counted_in_instances_and_the_buckets_reconcile_with_the_cutting_list()
+    {
+        // One placement-ready definition (2 instances: 1 placed, 1 unplaced) and one review
+        // definition (3 instances). Every instance must be in exactly one bucket.
+        var definition = Ready("A", quantity: 2);
+        var review = new DefinitionReport(
+            "C", "C", Path.GetFullPath(Path.Combine("parts", "C.step")), 3, null, 900, false,
+            ImmutableArray.Create("binding: length mismatch — measured 1000 vs cutting list 900"),
+            ImmutableArray<string>.Empty);
+
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)), WasteMm: 4997)),
+            ImmutableArray.Create(new UnplacedPart(new PartInstanceId("A#2"), 1000, "does not fit")),
+            Utilization: 0.1667);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            ImmutableArray.Create(definition, review),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        Assert.Equal(1, result.TotalPlaced);
+        Assert.Equal(1, result.TotalUnplaced);
+        Assert.Equal(0, result.TotalBlocked);
+        Assert.Equal(3, result.TotalReviewQuantity);
+        Assert.Equal(1, result.TotalReview);
+        Assert.Equal(
+            result.Definitions.Sum(d => d.Quantity),
+            result.TotalPlaced + result.TotalUnplaced + result.TotalBlocked + result.TotalReviewQuantity);
+
+        string markdown = WriteAndRead(result);
+
+        Assert.Contains("placed: **1**", markdown);
+        Assert.Contains("unplaced instances: **1**", markdown);
+        Assert.Contains("blocked instances: **0**", markdown);
+        Assert.Contains("review instances: **3** (1 definitions not placement-ready)", markdown);
+
+        // The review definition is a real unresolved row, so §3 can no longer say "None."
+        Assert.DoesNotContain("_None._", markdown);
+        Assert.Contains("- **C** × 3 — binding: length mismatch — measured 1000 vs cutting list 900", markdown);
+    }
+
+    [Fact]
+    public void A_report_without_unplaced_blocked_or_review_rows_still_says_None()
+    {
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)), WasteMm: 4997)),
+            ImmutableArray<UnplacedPart>.Empty,
+            Utilization: 0.1667);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            ImmutableArray.Create(Ready("A", quantity: 1)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string markdown = WriteAndRead(result);
+
+        Assert.Contains("_None._", markdown);
+        Assert.Contains("review instances: **0** (0 definitions not placement-ready)", markdown);
+    }
+
+    private static DefinitionReport Ready(string id, int quantity) =>
+        new(id, id, Path.GetFullPath(Path.Combine("parts", id + ".step")), quantity, 1000, 1000, true,
+            ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
+
+    private static string WriteAndRead(PrototypeResult result)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-report-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+            return File.ReadAllText(Path.Combine(directory, "report.md"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

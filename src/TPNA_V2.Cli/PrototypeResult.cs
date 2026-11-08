@@ -51,9 +51,19 @@ public sealed record PrototypeResult(
 {
     public int TotalStocks => Jobs.Sum(j => j.Stocks.Length);
 
+    /// <summary>Placed instances: every stock placement across every job.</summary>
+    public int TotalPlaced => Jobs.Sum(j => j.Stocks.Sum(s => s.Placements.Length));
+
     public int TotalUnplaced => Jobs.Sum(j => j.Unplaced.Length);
 
+    /// <summary>Definitions, not instances, that the binding gate did not accept.</summary>
     public int TotalReview => Definitions.Count(d => !d.PlacementReady);
+
+    /// <summary>
+    /// Instances of the review definitions. Every bucket in the report is in instances, so
+    /// this is the quantity that reconciles against the cutting list.
+    /// </summary>
+    public int TotalReviewQuantity => Definitions.Where(d => !d.PlacementReady).Sum(d => d.Quantity);
 
     public int TotalBlocked => Blocked.Sum(b => b.Quantity);
 }

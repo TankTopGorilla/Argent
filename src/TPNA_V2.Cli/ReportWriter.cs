@@ -27,9 +27,10 @@ public static class ReportWriter
         sb.AppendLine("# TPNA_V2 prototype — nesting report");
         sb.AppendLine();
         sb.AppendLine($"- stocks: **{result.TotalStocks}**");
+        sb.AppendLine($"- placed: **{result.TotalPlaced}**");
         sb.AppendLine($"- unplaced instances: **{result.TotalUnplaced}**");
         sb.AppendLine($"- blocked instances: **{result.TotalBlocked}**");
-        sb.AppendLine($"- definitions not placement-ready: **{result.TotalReview}**");
+        sb.AppendLine($"- review instances: **{result.TotalReviewQuantity}** ({result.TotalReview} definitions not placement-ready)");
         sb.AppendLine();
 
         sb.AppendLine("## 1. Recognition and binding");
@@ -74,7 +75,8 @@ public static class ReportWriter
 
         sb.AppendLine();
         sb.AppendLine("## 3. Unplaced and blocked");
-        if (result.TotalUnplaced == 0 && result.TotalBlocked == 0)
+        var notReady = result.Definitions.Where(d => !d.PlacementReady).ToArray();
+        if (result.TotalUnplaced == 0 && result.TotalBlocked == 0 && notReady.Length == 0)
         {
             sb.AppendLine();
             sb.AppendLine("_None._");
@@ -104,6 +106,20 @@ public static class ReportWriter
                 {
                     sb.AppendLine(
                         $"| {Escape(definition.DefinitionId)} | {definition.Quantity} | {Escape(definition.Reason)} |");
+                }
+            }
+
+            // Review definitions carry their quantity in the header counts; without this list
+            // the report showed "None." beside parts that never reached the cutting list.
+            if (notReady.Length > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"Not placement-ready ({result.TotalReviewQuantity} instances in {notReady.Length} definitions):");
+                sb.AppendLine();
+                foreach (DefinitionReport definition in notReady)
+                {
+                    string reason = definition.Failures.FirstOrDefault() ?? "no failure recorded";
+                    sb.AppendLine($"- **{Escape(definition.DefinitionId)}** × {definition.Quantity} — {Escape(reason)}");
                 }
             }
         }
