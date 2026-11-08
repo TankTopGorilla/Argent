@@ -1,0 +1,166 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace TPNA_V2.Cli;
+
+/// <summary>
+/// Writes the two prototype deliverables: <c>report.md</c> (operator-readable) and
+/// <c>plan.json</c> (machine-readable). Both are deterministic: no timestamps inside the
+/// tables, invariant number formatting.
+/// </summary>
+public static class ReportWriter
+{
+    public static void Write(PrototypeResult result, string outputDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
+        Directory.CreateDirectory(outputDirectory);
+
+        File.WriteAllText(Path.Combine(outputDirectory, "report.md"), Markdown(result), Encoding.UTF8);
+        File.WriteAllText(Path.Combine(outputDirectory, "plan.json"), Json(result), Encoding.UTF8);
+    }
+
+    private static string Markdown(PrototypeResult result)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# TPNA_V2 prototype — nesting report");
+        sb.AppendLine();
+        sb.AppendLine($"- stocks: **{result.TotalStocks}**");
+        sb.AppendLine($"- unplaced instances: **{result.TotalUnplaced}**");
+        sb.AppendLine($"- definitions not placement-ready: **{result.TotalReview}**");
+        sb.AppendLine();
+
+        sb.AppendLine("## 1. Recognition and binding");
+        sb.AppendLine();
+        sb.AppendLine("| Definition | Qty | Measured length | Cutting-list length | Ready | Failures | Warnings |");
+        sb.AppendLine("|---|---:|---:|---:|---|---|---|");
+        foreach (DefinitionReport d in result.Definitions)
+        {
+            sb.AppendLine(
+                $"| {Escape(d.DefinitionId)} | {d.Quantity} | {Mm(d.MeasuredLengthMm)} | {Mm(d.CuttingListLengthMm)} | " +
+                $"{(d.PlacementReady ? "yes" : "no")} | {Escape(string.Join("; ", d.Failures))} | " +
+                $"{Escape(string.Join("; ", d.Warnings))} |");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("## 2. Jobs");
+        if (result.Jobs.Length == 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("_No placement-ready cross-section group was formed._");
+        }
+
+        foreach (JobReport job in result.Jobs)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"### {Escape(job.JobId)} — {Escape(job.CrossSection)}");
+            sb.AppendLine();
+            sb.AppendLine($"stocks **{job.Stocks.Length}**, material utilization **{job.Utilization.ToString("P1", CultureInfo.InvariantCulture)}**");
+            sb.AppendLine();
+            sb.AppendLine("| Stock | Part | Length (mm) | Start (mm) | End (mm) | Stock waste (mm) |");
+            sb.AppendLine("|---:|---|---:|---:|---:|---:|");
+            foreach (StockRow stock in job.Stocks)
+            {
+                foreach (PlacedRow row in stock.Placements)
+                {
+                    sb.AppendLine(
+                        $"| {stock.Index} | {Escape(row.InstanceId)} | {Mm3(row.LengthMm)} | " +
+                        $"{Mm3(row.StartMm)} | {Mm3(row.StartMm + row.LengthMm)} | {Mm3(stock.WasteMm)} |");
+                }
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("## 3. Unplaced");
+        if (result.TotalUnplaced == 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("_None._");
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.AppendLine("| Instance | Length (mm) | Reason |");
+            sb.AppendLine("|---|---:|---|");
+            foreach (JobReport job in result.Jobs)
+            {
+                foreach (var unplaced in job.Unplaced)
+                {
+                    sb.AppendLine($"| {Escape(unplaced.InstanceId.Value)} | {Mm3(unplaced.LengthMm)} | {Escape(unplaced.Reason)} |");
+                }
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("## 4. Warnings");
+        foreach (string warning in result.Warnings)
+            sb.AppendLine($"- {warning}");
+
+        return sb.ToString();
+    }
+
+    private static string Json(PrototypeResult result)
+    {
+        var payload = new
+        {
+            settings = new
+            {
+                units = "mm",
+                axis = "+X",
+            },
+            totals = new
+            {
+                stocks = result.TotalStocks,
+                unplaced = result.TotalUnplaced,
+                definitionsNotReady = result.TotalReview,
+            },
+            definitions = result.Definitions.Select(d => new
+            {
+                id = d.DefinitionId,
+                name = d.Name,
+                quantity = d.Quantity,
+                measuredLengthMm = d.MeasuredLengthMm,
+                cuttingListLengthMm = d.CuttingListLengthMm,
+                placementReady = d.PlacementReady,
+                failures = d.Failures,
+                warnings = d.Warnings,
+            }),
+            jobs = result.Jobs.Select(j => new
+            {
+                id = j.JobId,
+                crossSection = j.CrossSection,
+                utilization = j.Utilization,
+                stocks = j.Stocks.Select(s => new
+                {
+                    index = s.Index,
+                    wasteMm = s.WasteMm,
+                    placements = s.Placements.Select(p => new
+                    {
+                        instanceId = p.InstanceId,
+                        lengthMm = p.LengthMm,
+                        startMm = p.StartMm,
+                        endMm = p.StartMm + p.LengthMm,
+                    }),
+                }),
+                unplaced = j.Unplaced.Select(u => new
+                {
+                    instanceId = u.InstanceId.Value,
+                    lengthMm = u.LengthMm,
+                    reason = u.Reason,
+                }),
+            }),
+            warnings = result.Warnings,
+        };
+
+        return JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string Mm(double? value) =>
+        value is null ? "—" : value.Value.ToString("F3", CultureInfo.InvariantCulture);
+
+    private static string Mm3(double value) =>
+        value.ToString("F3", CultureInfo.InvariantCulture);
+
+    private static string Escape(string value) => value.Replace("|", "\\|", StringComparison.Ordinal);
+}
