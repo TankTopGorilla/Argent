@@ -15,7 +15,7 @@ containing the **transformed original part solids** — never a boolean-cut stoc
 
 | Area | State |
 |---|---|
-| CAD import + recognition | Working. Rectangular tube + round pipe verified on real fixtures. Sigma rejected by design. Coped pipe times out (bounded). |
+| CAD import + recognition | Working. Parametric face read for prismatic tubes (round/square/rect); a coped pipe measures in ~1 ms; sigma rejected by design (not a tube). Ray scan kept as fallback and sigma gate. |
 | Cross-section grouping | Working, with explicit review outcomes; never silently merges. |
 | Nesting (axial length) | Working: interval model, 1e-6 epsilon, 3 strategies, independent validator. |
 | Binding / repair | Working: ordered rule chain over measured facts; repair refused when it contradicts the solid. |
@@ -186,9 +186,8 @@ All failures are collected. A cutting-list length that disagrees with the measur
 | `40x40x4SquareTubeWorkbenchChasisParts` | RectangularTube 40×40×4 | 4 stocks, 19/19, 80.0 % |
 | `45x45x2SquareTubeFrame` | RectangularTube 45×45×2 | 1 stock, 4/4, 28.1 % |
 | `60x40x3.2RectangularTubeStairChasisParts` | RectangularTube 60×40×3.2 | 10 stocks (minimum), 12/12, 73.1 % |
-| `32x2TubeProfileFrame` P1–P2 | RoundPipe 32×2 | 1 stock, 4/4, 39.0 % |
-| `32x2TubeProfileFrame` P3 (coped R16) | RoundPipe 32×2 | **WorkerTimeout** at 300 s → review (bounded, tree killed) |
-| `45x45SigmaProfileFrame` | SigmaProfile 45×45 | **MeasurementFailed**: 108/360 rays fit the single-interval model → 4 review |
+| `32x2TubeProfileFrame` (P1–P3) | RoundPipe 32×2 | **1 stock, 5/5**, 39.0 % — P3 coped measured 790.569 mm on the parametric path, no timeout |
+| `45x45SigmaProfileFrame` | SigmaProfile 45×45 | **MeasurementFailed** by design — not a laser-cut tube profile; dropped from the roadmap |
 
 Evidence file: `out/support-matrix.md`.
 
@@ -302,20 +301,41 @@ PIPE P3 coped → WorkerTimeout 300 s → review. `out/support-matrix.md`.
 
 ---
 
+### 2026-11-08 (evening) — fix pass and parametric recognition (A6)
+
+**FIX_PLAN F1–F12** (`FIX_PLAN.md`, commits `5df7fea`…`3ae4fdb`): a failed stock's NaN bbox broke
+`export.json` and made every partial batch exit 2 with no reasons; written stocks were never checked
+on disk; export ignored the stock length and overlapping parts (1 mm gate against the plan's 1e-6);
+STEP files were written non-atomically; the solid count was never re-read; one zero-stock job made a
+plan unexportable; the plan reader ignored start gap, clamp and inter-part gap; review was counted in
+definitions while everything else counted instances (`out/sigma/report.md` printed "None." beside four
+unresolved parts); multi-line worker text broke the tables; `nest --help` exited 2; invalid settings
+burned a full recognition run; the nominal transform was not tied to its station.
+
+**Parametric recognition (A6)** (`85964eb`): a probe proved P3's cope is 10 cylinder faces
+(R16×8 + R14×2), wall 2.000, length 790.569, readable in 0.27 ms. The reader takes the body axis from
+the largest **axial-extent** face group, takes wall radii only from **coaxial** faces (a cope patch's
+radius is the mating tube's OD), and keeps the ray scan as fallback. The full PIPE PartTable nests
+5/5 with P3 ready; the timeout class is gone. Also fixed the `SurfaceProperties` epsilon binding —
+the RECT end-region "areas" were perimeters (265.85/179.53 → 537.84/317.84 mm²).
+
+**Dropped: sigma.** It is a cold-formed profile, not a laser-cut tube; rejection is correct and it is
+no longer a roadmap item.
+
 ## 12. Backlog
 
 ### Next (ordered by value)
 
-1. **Handedness / axial-orientation contract** — the only known correctness gap in export. Today a
-   part whose ends differ may be mirrored. Needs: decide how the cutting list's Left/Right maps to
-   the measured axis (or an explicit operator confirmation), then block or flip asymmetric parts.
-2. **Kerf + cut-boundary model** — add `KerfMm` (and a minimum offcut) to job settings, consume it per
+1. **Measure the new recognition throughput** — the parametric path removed the classifier scan;
+   time the 19-part SQ job. If it is import-bound (seconds/part), skip optimisation entirely.
+2. **Visual plan** — `report.html` with one horizontal bar per stock, parts as segments, waste and
+   review/blocked marked. This is the difference between "a report" and "a tool a person can check".
+3. **Kerf + cut-boundary model** — add `KerfMm` (and a minimum offcut) to job settings, consume it per
    boundary, re-validate. Do not let a kerf number masquerade as cut-plane validation.
-3. **WPF shell** — thin: folder + CSV + the five settings, run `PrototypeRunner`, show the report
-   table, open the output folder. No business logic in the view. A hidden `--selftest` switch is
-   mandatory for headless verification.
-4. **Performance (Phase 2B)** — recognition dominates (~1 min/part); the bottleneck was located at
-   the OCCT classifier span on IGES and never fixed.
+4. **Handedness / axial-orientation contract** — a part whose ends differ may export axially mirrored.
+   Needs the Left/Right-to-axis mapping decision (or an operator confirmation).
+5. **WPF shell** — only if the visual plan proves insufficient; reuse `PrototypeRunner`, no business
+   logic in the view, hidden `--selftest` for headless verification.
 
 ### Later / optional
 
@@ -354,6 +374,13 @@ PIPE P3 coped → WorkerTimeout 300 s → review. `out/support-matrix.md`.
   when checked against the real run.
 
 ---
+
+- **`BRepGProp.SurfaceProperties(shape, out props)` is misbound in Occt.NET 7.9.0** — it returns the
+  boundary edge length (a perimeter), not the area; the `Eps` overload is exact. Anything area-weighted
+  (axis votes, end-region areas) was silently wrong.
+- **A child agent will launch 10-minute real-CAD suites to self-validate** — a 40-minute slice became
+  95 minutes of silence in a `process_manage wait` loop that cannot receive a steer. Give children one
+  named test filter and let the controller run the gate.
 
 ## 14. Where things live
 
