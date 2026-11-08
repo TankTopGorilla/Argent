@@ -320,6 +320,10 @@ PIPE P3 coped → WorkerTimeout 300 s → review. `out/support-matrix.md`.
 ### Later / optional
 
 - Shared process harness (`IsolatedExporter` duplicates ~140 lines of `IsolatedPartRecognizer`).
+- Per-job definition binding (`PlanDocument`): a hand-edited plan can point a 40×40 stock at a
+  60×40 definition's `sourcePath`, because a job carries no definition list. Closing it needs a
+  `definitionIds` field on every job in `ReportWriter` — a schema change for a case `tpna nest`
+  cannot produce, so the reader only re-checks the geometry it can see.
 - `--repair` operator syntax (`ProfileRepair` is implemented and tested but not exposed).
 - Incremental re-nest (TubesT stores gap results; not needed yet).
 - Reversal/handedness (`ReversedTransform`, A4) once ends carry direction.
