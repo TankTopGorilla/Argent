@@ -174,6 +174,24 @@ public static class PartExporter
                 return Fail(index, jobId, "STEP file disappeared after the atomic move",
                     MergeWarnings(outcomes));
             }
+
+            // ---- Solid proof: re-open the bytes on disk and count their solids. The
+            // in-memory count proved the compound, never the file that will be shipped.
+            if (!TryReadBackSolidCount(path, out int readBack, out string readFailure))
+            {
+                DeleteArtifacts(path);
+                return Fail(index, jobId, readFailure, MergeWarnings(outcomes));
+            }
+
+            if (readBack != items.Count)
+            {
+                DeleteArtifacts(path);
+                return Fail(index, jobId,
+                    $"{items.Count} placements were written but the STEP file re-reads as {readBack} solids — refusing to report a partial stock",
+                    MergeWarnings(outcomes));
+            }
+
+            solids = readBack;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -406,6 +424,52 @@ public static class PartExporter
         box.Get(out double xMin, out double yMin, out double zMin,
                 out double xMax, out double yMax, out double zMax);
         return (xMin, xMax, yMin, yMax, zMin, zMax);
+    }
+
+    /// <summary>
+    /// Re-opens a just-written STEP file and counts the solids that are actually on disk.
+    /// This is the only proof that the bytes describe every placement: the in-memory count
+    /// verified the compound, not the deliverable. A reader that cannot re-read its own
+    /// output (or finds no roots) is a failure, never a silently accepted file.
+    /// </summary>
+    private static bool TryReadBackSolidCount(string path, out int count, out string failure)
+    {
+        count = 0;
+        failure = string.Empty;
+        try
+        {
+            var reader = new STEPControl_Reader();
+            IFSelect_ReturnStatus status = reader.ReadFile(path);
+            if (status != IFSelect_ReturnStatus.IFSelect_RetDone)
+            {
+                failure = $"written STEP could not be re-read ({status})";
+                return false;
+            }
+
+            // Occt.NET pitfall (verified): OneShape() NREs when TransferRoots() returned 0.
+            int roots = reader.TransferRoots();
+            if (roots <= 0)
+            {
+                failure = $"re-read transferred {roots} roots from the written file";
+                return false;
+            }
+
+            TopoDS_Shape shape = reader.OneShape();
+            if (shape is null || shape.IsNull)
+            {
+                failure = "re-read produced no shape";
+                return false;
+            }
+
+            count = CountSolids(shape);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or InvalidOperationException or NullReferenceException)
+        {
+            failure = $"written STEP could not be re-read: {ex.GetType().Name}: {ex.Message}";
+            return false;
+        }
     }
 
     private static int CountSolids(TopoDS_Shape shape)
