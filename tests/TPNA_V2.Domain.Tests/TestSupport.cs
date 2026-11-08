@@ -63,14 +63,16 @@ internal static class TestSupport
         ProfileData profile,
         EndCut? left = null,
         EndCut? right = null,
-        ContourIdentity? contour = null) =>
+        ContourIdentity? contour = null,
+        double? lengthMm = null) =>
         new(new PartDefinitionId(id),
             name,
             sourceFileName: name + ".step",
             profile,
             left ?? new SquareEndCut(),
             right ?? new SquareEndCut(),
-            contour);
+            contour,
+            lengthMm);
 
     /// <summary>SQ list: profile 40x40x4 — P1×2, P2×2, P3×4, P4×2, P5×4, P6×1, P7×4 = 19.</summary>
     public static List<PartRequest> SqRequests()
