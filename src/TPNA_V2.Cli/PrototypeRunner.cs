@@ -16,6 +16,15 @@ public static class PrototypeRunner
     {
         ArgumentNullException.ThrowIfNull(options);
 
+        // Validate the run settings first: a bad --stock must fail in milliseconds, not after the
+        // whole recognition batch has already run.
+        var settings = new JobSettings(
+            stockLengthMm: options.StockLengthMm,
+            startGapMm: options.StartGapMm,
+            interPartGapMm: options.InterPartGapMm,
+            rightClampDeadzoneMm: options.RightClampDeadzoneMm,
+            allowCommonCuts: options.AllowCommonCuts);
+
         IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath);
         var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(rows.Count);
         var rowsByStem = new Dictionary<string, CuttingListRow>(StringComparer.OrdinalIgnoreCase);
@@ -41,12 +50,6 @@ public static class PrototypeRunner
             throw new InvalidOperationException($"recognition returned {outcomes.Count} outcomes for {inputs.Count} inputs");
 
         NestStrategy strategy = ParseStrategy(options.Strategy);
-        var settings = new JobSettings(
-            stockLengthMm: options.StockLengthMm,
-            startGapMm: options.StartGapMm,
-            interPartGapMm: options.InterPartGapMm,
-            rightClampDeadzoneMm: options.RightClampDeadzoneMm,
-            allowCommonCuts: options.AllowCommonCuts);
 
         var runSettings = new PrototypeRunSettings(
             options.Strategy,
