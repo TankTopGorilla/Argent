@@ -313,7 +313,8 @@ public static class HtmlReportWriter
         .totals b { font-variant-numeric: tabular-nums; }
         .swatch { display: inline-block; width: .85rem; height: .85rem; vertical-align: -.1rem;
                   margin-right: .35rem; border: 1px solid #bbb; }
-        .swatch.part { background: #4f7cac; }
+        .swatch.part { background: linear-gradient(90deg,
+            #4f7cac 0 25%, #5b9e8f 25% 50%, #b07aa1 50% 75%, #c98b3e 75% 100%); }
         .swatch.waste { background: #e4e4e4; }
         .swatch.start-gap { background: #d9a441; }
         .swatch.clamp { background: #c05a5a; }
