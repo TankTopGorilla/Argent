@@ -1,0 +1,53 @@
+using System.Linq;
+using System.Windows.Media;
+using TPNA_V2.Application;
+using TPNA_V2.Desktop.Controls;
+
+namespace TPNA_V2.Desktop.Tests;
+
+public sealed class StockBarItemTests
+{
+    [Fact]
+    public void Segments_map_to_alternating_fills_and_a_stroke_only_on_a_shared_cut()
+    {
+        var segments = StockBarGeometry.Build(
+            new[]
+            {
+                ("A", 0.0, 1000.0, false),
+                ("B", 1000.0, 500.0, true),
+            },
+            stockLengthMm: 6000,
+            viewWidth: 800);
+
+        var items = StockBarItem.FromSegments(segments);
+
+        Assert.Equal(2, items.Length);
+        Assert.NotSame(items[0].Fill, items[1].Fill);
+        Assert.Null(items[0].Stroke);
+        Assert.NotNull(items[1].Stroke);
+        Assert.Equal(Color.FromRgb(0x92, 0x40, 0x0E), Assert.IsType<SolidColorBrush>(items[1].Stroke).Color);
+        Assert.Equal("A · 1000 mm · 0–1000 mm", items[0].Label);
+        Assert.Equal("B · 500 mm · 1000–1500 mm", items[1].Label);
+    }
+
+    [Fact]
+    public void A_sub_two_unit_part_keeps_the_geometry_floor()
+    {
+        var segments = StockBarGeometry.Build(
+            new[] { ("tiny", 0.0, 0.1, false) },
+            stockLengthMm: 10000,
+            viewWidth: 800);
+
+        StockBarItem item = Assert.Single(StockBarItem.FromSegments(segments));
+
+        Assert.Equal(2, item.Width);
+    }
+
+    [Fact]
+    public void Label_uses_invariant_decimal_separators()
+    {
+        var segment = new StockBarSegment(0, 10, "P1", 12.5, 999.25, false);
+
+        Assert.Equal("P1 · 999.3 mm · 12.5–1011.8 mm", StockBarItem.FormatLabel(segment));
+    }
+}

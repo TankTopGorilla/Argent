@@ -1,15 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.Controls;
 using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Desktop.Views;
+using TPNA_V2.Domain;
 using Path = System.IO.Path;
 
 namespace TPNA_V2.Desktop;
@@ -31,6 +35,7 @@ internal static class SelfTest
         Directory.CreateDirectory(artifactDirectory);
         string renderPngPath = Path.Combine(artifactDirectory, "render.png");
         string setupPngPath = Path.Combine(artifactDirectory, "setup.png");
+        string resultsPngPath = Path.Combine(artifactDirectory, "results.png");
         string reportPath = Path.Combine(artifactDirectory, "selftest.txt");
 
         var lines = new List<string>();
@@ -42,11 +47,21 @@ internal static class SelfTest
             var setup = new SetupViewModel(() => null, () => null, new AppSettings());
             RenderResult setupRender = Render(new SetupView { DataContext = setup }, setupPngPath);
 
-            bool pass = render.Pass && setupRender.Pass;
+            var resultsView = new ResultsView { DataContext = new ResultsViewModel(CreateResultsFixture()) };
+            RenderResult resultsRender = Render(resultsView, resultsPngPath);
+            int stockBars = Descendants<StockBar>(resultsView).Count();
+            int partRects = Descendants<StockBar>(resultsView)
+                .Sum(bar => Descendants<Rectangle>(bar).Count());
+
+            bool countsMatch = stockBars == 4 && partRects == 19;
+            bool pass = render.Pass && setupRender.Pass && resultsRender.Pass && countsMatch;
             lines.Add(pass ? "selftest: PASS" : "selftest: FAIL");
             lines.Add($"size: {Width}x{Height}");
             AddArtifact(lines, "render", renderPngPath, render);
             AddArtifact(lines, "setup", setupPngPath, setupRender);
+            AddArtifact(lines, "results", resultsPngPath, resultsRender);
+            lines.Add($"results-stock-bars: {stockBars.ToString(CultureInfo.InvariantCulture)} (expected 4)");
+            lines.Add($"results-part-rects: {partRects.ToString(CultureInfo.InvariantCulture)} (expected 19)");
             if (pass)
             {
                 exitCode = 0;
@@ -130,6 +145,58 @@ internal static class SelfTest
             Margin = new Thickness(48, 0, 0, 48),
         });
         return panel;
+    }
+
+    private static PrototypeResult CreateResultsFixture()
+    {
+        var stocks = ImmutableArray.Create(
+            Stock(1, 5, sharedCut: true),
+            Stock(2, 5, sharedCut: false),
+            Stock(3, 5, sharedCut: false),
+            Stock(4, 4, sharedCut: false));
+
+        return new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 12, 4, 25, "STEP", 2),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-1", "40x40x4", stocks, ImmutableArray.Create<UnplacedPart>(), 19000.0 / 24000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+    }
+
+    private static StockRow Stock(int index, int count, bool sharedCut)
+    {
+        var rows = ImmutableArray.CreateBuilder<PlacedRow>(count);
+        for (int i = 0; i < count; i++)
+        {
+            rows.Add(new PlacedRow(
+                $"s{index}p{i + 1}",
+                $"def-{index}",
+                1000,
+                i * 1000,
+                sharedCut && i == 1 ? $"s{index}p1" : null));
+        }
+
+        return new StockRow(index, rows.ToImmutable(), 6000 - count * 1000, sharedCut ? 1 : 0);
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                yield return match;
+            }
+
+            foreach (T descendant in Descendants<T>(child))
+            {
+                yield return descendant;
+            }
+        }
     }
 
     private static int CountNonWhitePixels(RenderTargetBitmap bitmap)
