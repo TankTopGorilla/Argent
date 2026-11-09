@@ -13,4 +13,5 @@ public sealed record PrototypeOptions(
     string WorkerPath,
     TimeSpan Timeout,
     string OutputDirectory,
-    bool AllowCommonCuts = false);
+    bool AllowCommonCuts = false,
+    double KerfMm = 0);

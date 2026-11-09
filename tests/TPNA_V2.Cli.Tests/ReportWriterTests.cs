@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using TPNA_V2.Cli;
 using TPNA_V2.Domain;
 
@@ -25,7 +25,7 @@ public class ReportWriterTests
         var blocked = ImmutableArray.Create(
             new BlockedDefinition("C", "C", 3, "grouping: AmbiguousToleranceChain — not pairwise compatible"));
         var result = new PrototypeResult(
-            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
             ImmutableArray.Create(definition),
             ImmutableArray.Create(job),
             blocked,
@@ -79,7 +79,7 @@ public class ReportWriterTests
             ImmutableArray.Create(new UnplacedPart(new PartInstanceId("A#2"), 1000, "does not fit")),
             Utilization: 0.1667);
         var result = new PrototypeResult(
-            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
             ImmutableArray.Create(definition, review),
             ImmutableArray.Create(job),
             ImmutableArray<BlockedDefinition>.Empty,
@@ -116,7 +116,7 @@ public class ReportWriterTests
             ImmutableArray<UnplacedPart>.Empty,
             Utilization: 0.1667);
         var result = new PrototypeResult(
-            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
             ImmutableArray.Create(Ready("A", quantity: 1)),
             ImmutableArray.Create(job),
             ImmutableArray<BlockedDefinition>.Empty,
@@ -138,7 +138,7 @@ public class ReportWriterTests
             ImmutableArray.Create(failure),
             ImmutableArray<string>.Empty);
         var result = new PrototypeResult(
-            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP"),
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
             ImmutableArray.Create(definition),
             ImmutableArray<JobReport>.Empty,
             ImmutableArray<BlockedDefinition>.Empty,

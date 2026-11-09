@@ -51,6 +51,19 @@ public class ProgramTests
         Assert.Contains("tpna export", stdout);
     }
 
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("abc")]
+    public async Task An_invalid_kerf_is_a_usage_error(string kerf)
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--cutting-list", "y", "--stock", "6000", "--kerf", kerf);
+
+        Assert.Equal(2, exitCode);
+        // The option must be understood and its VALUE rejected, not the flag itself.
+        Assert.DoesNotContain("unknown option", stderr);
+    }
+
     [Fact]
     public async Task An_unknown_nest_option_is_still_a_usage_error()
     {

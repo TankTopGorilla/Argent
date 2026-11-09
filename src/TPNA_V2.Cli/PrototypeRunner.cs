@@ -23,7 +23,8 @@ public static class PrototypeRunner
             startGapMm: options.StartGapMm,
             interPartGapMm: options.InterPartGapMm,
             rightClampDeadzoneMm: options.RightClampDeadzoneMm,
-            allowCommonCuts: options.AllowCommonCuts);
+            allowCommonCuts: options.AllowCommonCuts,
+            kerfMm: options.KerfMm);
 
         IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath);
         var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(rows.Count);
@@ -57,7 +58,8 @@ public static class PrototypeRunner
             options.StartGapMm,
             options.InterPartGapMm,
             options.RightClampDeadzoneMm,
-            options.Format);
+            options.Format,
+            options.KerfMm);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, CuttingListRow Row)>();

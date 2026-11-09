@@ -12,6 +12,7 @@ internal static class Program
     {
         "--parts", "--cutting-list", "--stock", "--gap", "--start-gap", "--clamp",
         "--strategy", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
+        "--kerf",
     };
 
     internal static async Task<int> Main(string[] args)
@@ -122,6 +123,10 @@ internal static class Program
                 : throw new ArgumentException($"--common-cuts must be true or false (got '{cc}')")
             : false;
 
+        double kerf = Number("--kerf", 0);
+        if (!double.IsFinite(kerf) || kerf < 0)
+            throw new ArgumentException("--kerf must be finite and non-negative");
+
         return new PrototypeOptions(
             PartsDirectory: Path.GetFullPath(Required("--parts")),
             CuttingListPath: Path.GetFullPath(Required("--cutting-list")),
@@ -134,7 +139,8 @@ internal static class Program
             WorkerPath: WorkerPathResolver.Resolve(values.TryGetValue("--worker", out string? w) ? w : null),
             Timeout: timeout,
             OutputDirectory: Path.GetFullPath(values.TryGetValue("--out", out string? o) ? o : "out"),
-            AllowCommonCuts: commonCuts);
+            AllowCommonCuts: commonCuts,
+            KerfMm: kerf);
     }
 
     private static void PrintUsage()
@@ -163,6 +169,7 @@ internal static class Program
             Optional:
               --stock <mm>             stock length (default 6000)
               --gap <mm>               inter-part gap (default 3)
+              --kerf <mm>              cut width removed at every cut (default 0)
               --start-gap <mm>         start clearance (default 0)
               --clamp <mm>             right clamp deadzone (default 0)
               --common-cuts <bool>     allow touching cuts; unsupported today, reports blocked parts (default false)

@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using TPNA_V2.Cli;
@@ -132,7 +132,7 @@ public class HtmlReportWriterTests
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
 
         return new PrototypeResult(
-            new PrototypeRunSettings("best-fit", 1000, 0, 3, 0, "STEP"),
+            new PrototypeRunSettings("best-fit", 1000, 0, 3, 0, "STEP", 0),
             definitions ?? ImmutableArray.Create(definition),
             ImmutableArray.Create(job),
             blocked ?? ImmutableArray<BlockedDefinition>.Empty,

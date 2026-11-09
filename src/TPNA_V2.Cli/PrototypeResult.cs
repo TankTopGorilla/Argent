@@ -39,7 +39,8 @@ public sealed record PrototypeRunSettings(
     double StartGapMm,
     double InterPartGapMm,
     double RightClampDeadzoneMm,
-    string Format);
+    string Format,
+    double KerfMm);
 
 /// <summary>Everything one prototype run produced.</summary>
 public sealed record PrototypeResult(
