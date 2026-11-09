@@ -365,6 +365,8 @@ test (two-part tests pass even with the bug).
 
 **Phase 1 status: DONE 2026-11-09** — kerf + square/square common cuts shipped in `v0.4-kerf-common-cuts`.
 Next: Phase 2 (extract `TPNA_V2.Application`) → Phase 3 (WPF shell).
+**Implementation plan:** `.hermes/plans/2026-11-09_202211-application-and-desktop.md` (E1–E7 extraction,
+U1–U10 desktop, with the offscreen-render and published-worker risks handled as named tasks).
 
 **Phase 1 — manufacturing correctness (2.5–3 d)**
 
