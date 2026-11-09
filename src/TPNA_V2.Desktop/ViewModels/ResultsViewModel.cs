@@ -65,12 +65,15 @@ public sealed class ResultsViewModel : ObservableObject
     public string Detail => Result is null
         ? "Run a job from Setup to see its results here."
         : $"{Result.TotalUnplaced} unplaced · {Result.TotalBlocked} blocked · " +
-          $"{Result.TotalCommonCuts} common cuts";
+          $"{Result.TotalCommonCuts} {Plural(Result.TotalCommonCuts, "common cut", "common cuts")}";
 
     /// <summary>Shown inside the attention section only when a result exists and nothing needs attention.</summary>
     public string AttentionSummary => Result is not null && Attention.Length == 0
         ? "No parts need attention."
         : string.Empty;
+
+    private static string Plural(int count, string singular, string plural) =>
+        count == 1 ? singular : plural;
 
     private static ImmutableArray<SummaryCard> BuildSummary(PrototypeResult? result)
     {
@@ -126,8 +129,8 @@ public sealed class ResultsViewModel : ObservableObject
                 }
 
                 double used = rows.Sum(p => p.LengthMm);
-                string meta = FormattableString.Invariant(
-                    $"{used:0.#} / {stockLengthMm:0.#} mm used · shared cuts {stock.CommonCutCount}");
+                string meta = string.Create(CultureInfo.InvariantCulture,
+                    $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}");
 
                 stocks.Add(new StockResultView(
                     stock.Index,

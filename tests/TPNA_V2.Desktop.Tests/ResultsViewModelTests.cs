@@ -29,6 +29,17 @@ public sealed class ResultsViewModelTests
     }
 
     [Fact]
+    public void Detail_and_stock_meta_use_the_singular_for_one_shared_cut()
+    {
+        ResultsViewModel vm = new(ResultsFixture.Create());
+
+        Assert.Contains("1 common cut", vm.Detail);
+        Assert.DoesNotContain("common cuts", vm.Detail);
+        Assert.Contains("1 shared cut", vm.Stocks[0].Meta);
+        Assert.DoesNotContain("shared cuts", vm.Stocks[0].Meta);
+    }
+
+    [Fact]
     public void Every_stock_has_a_bar_and_an_ordered_placements_table()
     {
         ResultsViewModel vm = new(ResultsFixture.Create());
