@@ -7,14 +7,17 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using TPNA_V2.Application;
+using TPNA_V2.Desktop.ViewModels;
+using TPNA_V2.Desktop.Views;
 using Path = System.IO.Path;
 
 namespace TPNA_V2.Desktop;
 
 /// <summary>
-/// Headless smoke check for the desktop host: renders a simple visual tree offscreen and
-/// proves the PNG is non-blank. Because the app is a WinExe, results go to
-/// <c>selftest/selftest.txt</c> (exit code 0/1 is the machine-readable verdict).
+/// Headless smoke check for the desktop host: renders the render spike and the Setup screen with
+/// default settings offscreen and proves both PNGs are non-blank. Because the app is a WinExe,
+/// results go to <c>selftest/selftest.txt</c> (exit code 0/1 is the machine-readable verdict).
 /// </summary>
 internal static class SelfTest
 {
@@ -26,44 +29,24 @@ internal static class SelfTest
     {
         string artifactDirectory = Path.Combine(LocateRepositoryRoot(), "selftest");
         Directory.CreateDirectory(artifactDirectory);
-        string pngPath = Path.Combine(artifactDirectory, "render.png");
+        string renderPngPath = Path.Combine(artifactDirectory, "render.png");
+        string setupPngPath = Path.Combine(artifactDirectory, "setup.png");
         string reportPath = Path.Combine(artifactDirectory, "selftest.txt");
 
         var lines = new List<string>();
         int exitCode = 1;
         try
         {
-            var element = new Border
-            {
-                Width = Width,
-                Height = Height,
-                Background = Brushes.White,
-                Child = BuildContent(),
-            };
+            RenderResult render = Render(BuildContent(), renderPngPath);
 
-            element.Measure(new Size(Width, Height));
-            element.Arrange(new Rect(0, 0, Width, Height));
+            var setup = new SetupViewModel(() => null, () => null, new AppSettings());
+            RenderResult setupRender = Render(new SetupView { DataContext = setup }, setupPngPath);
 
-            var bitmap = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(element);
-
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (FileStream fs = File.Create(pngPath))
-            {
-                encoder.Save(fs);
-            }
-
-            long pngBytes = new FileInfo(pngPath).Length;
-            int nonWhitePixels = CountNonWhitePixels(bitmap);
-
-            bool pass = pngBytes > MinimumPngBytes && nonWhitePixels > 0;
+            bool pass = render.Pass && setupRender.Pass;
             lines.Add(pass ? "selftest: PASS" : "selftest: FAIL");
-            lines.Add($"png: {pngPath}");
-            lines.Add($"png-bytes: {pngBytes.ToString(CultureInfo.InvariantCulture)}");
             lines.Add($"size: {Width}x{Height}");
-            lines.Add($"non-white-pixels: {nonWhitePixels.ToString(CultureInfo.InvariantCulture)}");
-            lines.Add($"reason: {(pass ? "ok" : "blank or trivial render")}");
+            AddArtifact(lines, "render", renderPngPath, render);
+            AddArtifact(lines, "setup", setupPngPath, setupRender);
             if (pass)
             {
                 exitCode = 0;
@@ -72,7 +55,6 @@ internal static class SelfTest
         catch (Exception ex)
         {
             lines.Add("selftest: FAIL");
-            lines.Add($"png: {pngPath}");
             lines.Add($"exception: {ex.GetType().FullName}: {ex.Message}");
         }
         finally
@@ -87,6 +69,43 @@ internal static class SelfTest
         }
 
         return exitCode;
+    }
+
+    private static void AddArtifact(List<string> lines, string name, string pngPath, RenderResult result)
+    {
+        lines.Add($"{name}: {pngPath}");
+        lines.Add($"  png-bytes: {result.Bytes.ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"  non-white-pixels: {result.NonWhitePixels.ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"  reason: {(result.Pass ? "ok" : "blank or trivial render")}");
+    }
+
+    private static RenderResult Render(FrameworkElement content, string pngPath)
+    {
+        var host = new Border
+        {
+            Width = Width,
+            Height = Height,
+            Background = Brushes.White,
+            Child = content,
+        };
+
+        host.Measure(new Size(Width, Height));
+        host.Arrange(new Rect(0, 0, Width, Height));
+        host.UpdateLayout();
+
+        var bitmap = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(host);
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using (FileStream fs = File.Create(pngPath))
+        {
+            encoder.Save(fs);
+        }
+
+        long pngBytes = new FileInfo(pngPath).Length;
+        int nonWhitePixels = CountNonWhitePixels(bitmap);
+        return new RenderResult(pngBytes, nonWhitePixels, pngBytes > MinimumPngBytes && nonWhitePixels > 0);
     }
 
     private static FrameworkElement BuildContent()
@@ -147,4 +166,6 @@ internal static class SelfTest
 
         return Directory.GetCurrentDirectory();
     }
+
+    private readonly record struct RenderResult(long Bytes, int NonWhitePixels, bool Pass);
 }
