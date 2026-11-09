@@ -18,7 +18,7 @@ every tube fixture nests, exports and renders a plan in seconds.
 |---|---|
 | CAD import + recognition | Working. Parametric face read for prismatic tubes (round/square/rect); a coped pipe measures in ~1 ms; sigma rejected by design (not a tube). Ray scan kept as fallback and sigma gate. |
 | Cross-section grouping | Working, with explicit review outcomes; never silently merges. |
-| Nesting (axial length) | Working: interval model, 1e-6 epsilon, 3 strategies, independent validator. |
+| Nesting (axial length) | Working: interval model, 1e-6 epsilon, 3 strategies, independent validator, **kerf** (`gap + kerf` per boundary), **common cuts** (square/square, one kerf at the shared boundary). |
 | Binding / repair | Working: ordered rule chain over measured facts; repair refused when it contradicts the solid. |
 | Prototype CLI | Working: `nest` and `export` commands, Markdown + JSON reports. |
 | STEP export | Working: one file per stock, canonical stock frame, orientation verified on a 60×40 section. |
@@ -334,9 +334,37 @@ stock, parts to scale with a 2 px minimum so offcuts stay visible, start-gap/cla
 review/blocked reasons, invariant numbers, escaped text, no JS. Verified by rendering it and reading
 the screenshot: 4 bars, 19 segments, legend matching the alternating hues.
 
+### 2026-11-09 — kerf and common cuts (v0.4)
+
+**K1–K8**, commits `007de8f`, `7ecaf7c`, `f408674`, `c54360d`, `0807544`, `7bc77aa`, `1a55396`,
+`ec30bf7`, plus the acceptance fix `eb8e94e`.
+
+- **Kerf**: `JobSettings.KerfMm`, separation between separately-cut neighbours = `gap + kerf`; the
+  interval kernel pays it in `TryFindStart`/`WasteMm`/`IsValid`.
+- **Common cuts**: a deterministic per-stock post-pass (`CommonCutMerger`) merges a boundary when
+  the left part's right end and the right part's left end are both `SquareEndCut`; separation becomes
+  one kerf and the right-hand part (and everything after it) shifts left by the excess. Each boundary
+  is recorded once, on the right-hand placement (`ThisEnd = Left`). Miter/cope shared cuts are refused
+  because `EndCut` has no handedness.
+- **Surface**: `--kerf`, reports (`report.md`, `plan.json`, `report.html`), and `PlanDocument` all
+  enforce the same rule; an old plan without kerf still loads.
+
+**Acceptance (real SQ list, stock 6000, gap 3):** `--kerf 0` reproduces the v0.3 stations exactly
+(19/19, 4 stocks); `--kerf 2` enforces 5 mm separations, 4 stocks; `--kerf 2 --common-cuts true`
+gives **5 shared boundaries, every one exactly 2 mm**, 4 stocks; export `4/4 written, 19 solids`.
+RECT with `--kerf 0` is still 10 stocks/12 placements.
+
+**Bug found at acceptance:** the merger measured each boundary against the already-shifted previous
+part, double-counting the accumulated shift; a run of three merged parts produced −1 mm and −7 mm
+separations. Fixed in `eb8e94e` by measuring on the original stations, with a four-part regression
+test (two-part tests pass even with the bug).
+
 ## 12. Backlog
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
+
+**Phase 1 status: DONE 2026-11-09** — kerf + square/square common cuts shipped in `v0.4-kerf-common-cuts`.
+Next: Phase 2 (extract `TPNA_V2.Application`) → Phase 3 (WPF shell).
 
 **Phase 1 — manufacturing correctness (2.5–3 d)**
 
@@ -451,40 +479,48 @@ UI before real-job validation (you validate through it).
 
 ---
 
-## 15. Session handoff — 2026-11-08
+## 15. Session handoff — 2026-11-09
 
-**HEAD:** `4e03ece` · **tag:** `v0.3-parametric-visual` · **tree clean**.
+**HEAD:** `eb8e94e` · **tag:** `v0.4-kerf-common-cuts` · **tree clean**.
 
-**Suites:** Domain 116 · CLI 36 · Isolation 63 · Geometry 102/102 (30 m 43 s).
+**Suites:** Domain **129** · CLI **44** · Isolation **63** · Geometry 102/102 (unchanged since v0.3 —
+no geometry code was touched).
 
 **What works end-to-end**
 
-- All four tube fixtures nest: SQ 4 stocks/19 parts (79.8 %), RECT 10/12 (73.1 %),
-  SQ45 1/4, PIPE 1/5 **including the coped P3**.
-- `tpna nest` writes `report.md`, `plan.json`, `report.html`; `tpna export` writes one STEP per stock
-  and an `export.json`, all verified on disk and re-read.
-- 19-part SQ job: **2.5 s** wall-clock.
+- All four tube fixtures nest; PIPE includes the coped P3.
+- Kerf is modelled (`gap + kerf` per boundary), common cuts are applied between square ends, and
+  `plan.json` records each shared boundary.
+- SQ acceptance with `--kerf 2 --common-cuts true`: 5 shared boundaries at exactly 2 mm, 4 stocks,
+  export 4/4 with 19 solids.
+- 19-part SQ job: ~2.5 s.
 
-**Next task — kerf (do this first)**
+**Next task — Phase 2: extract `TPNA_V2.Application`**
 
-Add `KerfMm` (and a minimum offcut) to `JobSettings`; consume it at every cut boundary in
-`Nesting/AssemblyIntervals.cs` and `Nesting/Nester.cs`; re-validate in `NestPlanValidator`; expose
-`--kerf` in the CLI and write it into the report/plan settings. Acceptance: with `--kerf 0` every
-existing fixture produces byte-identical plans (regression proof); with `--kerf 3` a job whose parts
-exactly fill the stock must lose the last part to unplaced.
+Move the runner, report writers, plan reader, export service, cutting list and resolver out of
+`TPNA_V2.Cli` into a `TPNA_V2.Application` library (Domain + Isolation references only). The CLI becomes
+a thin arg-parsing shell. No behaviour change: all suites green and CLI output identical. This is the
+prerequisite for the WPF app — a UI must not reference an Exe.
+
+**Then Phase 3 — WPF shell** (`TPNA_V2.Desktop`): job setup (parts folder, cutting list, stock, gap,
+kerf, start gap, clamp, strategy, common-cuts toggle), per-part progress with cancel, results with
+native stock bars sharing the `StockBarGeometry` math with the HTML writer, export screen, settings
+persistence in `%APPDATA%`, and a hidden `--selftest` that renders every screen headlessly.
 
 **Open decisions**
 
-- Handedness: how the cutting list's Left/Right end maps to the measured axis (or an operator
-  confirmation). Until decided, export is measured-canonical and may mirror asymmetric ends.
-- UI: `report.html` may be enough; a WPF shell is a separate decision.
+- UI styling: native WPF with the system theme and zero new packages, or a styled dark shell.
+- Handedness: Left/Right → measured-axis mapping; export is still measured-canonical.
+- Miter/cope shared cuts: need face-level mating proof; square/square only today.
 
 **Known limits to keep honest**
 
-- `_No stocks._` / zero-stock-length branch in `HtmlReportWriter` has no test (code-inspected only).
-- Print layout of `report.html` untested; very long unbroken ids in tooltips untested.
-- No kerf, no cut-plane mating, no common cuts (reported as blocked).
+- No end-trim kerf; stock ends are assumed square.
+- No re-fill of space recovered by merging (it becomes waste).
+- Miter and cope shared cuts are not modelled.
+- `_No stocks._` / zero-stock-length branch in `HtmlReportWriter` has no test.
 - Long-session native memory behaviour across many exports unverified.
+- Occt.NET wrapper license still undeclared; blocks distribution to others.
 
 **Reproduce**
 
@@ -495,6 +531,10 @@ dotnet test tests/TPNA_V2.Cli.Tests -c Release
 dotnet test tests/TPNA_V2.Recognition.Isolation.Tests -c Release
 dotnet test tests/TPNA_V2.Geometry.IntegrationTests -c Release      # ~31 min
 
-dotnet run --project src/TPNA_V2.Cli -c Release -- nest   --parts "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP"   --cutting-list "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/PartTable 40x40x4.csv"   --stock 6000 --gap 3 --out out/sq
-dotnet run --project src/TPNA_V2.Cli -c Release -- export   --plan out/sq/plan.json --out out/sq/stocks
+dotnet run --project src/TPNA_V2.Cli -c Release -- nest \
+  --parts "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP" \
+  --cutting-list "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/PartTable 40x40x4.csv" \
+  --stock 6000 --gap 3 --kerf 2 --common-cuts true --out out/sq
+dotnet run --project src/TPNA_V2.Cli -c Release -- export \
+  --plan out/sq/plan.json --out out/sq/stocks
 ```
