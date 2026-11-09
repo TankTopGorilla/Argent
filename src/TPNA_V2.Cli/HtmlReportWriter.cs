@@ -60,10 +60,12 @@ public static class HtmlReportWriter
             "<p class=\"meta\">" +
             $"jobs: {Int(result.Jobs.Length)} · strategy: {Escape(settings.Strategy)} · " +
             $"stock length: {Mm(settings.StockLengthMm)} mm · gap: {Mm(settings.InterPartGapMm)} mm · " +
+            $"kerf: {Mm(settings.KerfMm)} mm · " +
             $"start gap: {Mm(settings.StartGapMm)} mm · clamp: {Mm(settings.RightClampDeadzoneMm)} mm</p>");
         El(sb, "<ul class=\"totals\">");
         El(sb, $"<li>stocks: <b>{Int(result.TotalStocks)}</b></li>");
         El(sb, $"<li>placed: <b>{Int(result.TotalPlaced)}</b></li>");
+        El(sb, $"<li>shared cuts: <b>{Int(result.TotalCommonCuts)}</b></li>");
         El(sb, $"<li>unplaced: <b>{Int(result.TotalUnplaced)}</b></li>");
         El(sb, $"<li>blocked: <b>{Int(result.TotalBlocked)}</b></li>");
         El(sb, $"<li>review: <b>{Int(result.TotalReviewQuantity)}</b> ({Int(result.TotalReview)} definitions)</li>");
@@ -115,10 +117,14 @@ public static class HtmlReportWriter
         double lastEnd = rows.Length == 0 ? 0 : rows[^1].StartMm + rows[^1].LengthMm;
 
         string aria = $"Stock {stock.Index}: {rows.Length} parts, {Mm(stock.WasteMm)} mm waste";
+        string sharedCuts = stock.CommonCutCount > 0
+            ? $" · shared cuts {Int(stock.CommonCutCount)}"
+            : string.Empty;
 
         El(sb, $"<section class=\"stock\" id=\"stock-{Int(section)}\">");
         El(sb,
             $"<h2>Stock {Int(stock.Index)} — {F1(used)} / {Mm(stockLength)} mm used ({Pct(utilization)})" +
+            $"{sharedCuts}" +
             $" <span class=\"job\">job {Escape(job.JobId)} · {Escape(job.CrossSection)}</span></h2>");
 
         El(sb, "<svg viewBox=\"0 0 1000 46\" preserveAspectRatio=\"none\" role=\"img\" " +

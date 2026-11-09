@@ -4,10 +4,19 @@ using TPNA_V2.Domain;
 namespace TPNA_V2.Cli;
 
 /// <summary>One placed part, as reported (mm, stock frame).</summary>
-public sealed record PlacedRow(string InstanceId, string DefinitionId, double LengthMm, double StartMm);
+public sealed record PlacedRow(
+    string InstanceId,
+    string DefinitionId,
+    double LengthMm,
+    double StartMm,
+    string? CommonCutPartnerId = null);
 
-/// <summary>One stock bar with its ordered placements and its unusable span.</summary>
-public sealed record StockRow(int Index, ImmutableArray<PlacedRow> Placements, double WasteMm);
+/// <summary>
+/// One stock bar with its ordered placements, its unusable span and how many of its boundaries
+/// are shared cuts. <see cref="CommonCutCount"/> is a count only: the per-placement link is on
+/// <see cref="PlacedRow.CommonCutPartnerId"/>.
+/// </summary>
+public sealed record StockRow(int Index, ImmutableArray<PlacedRow> Placements, double WasteMm, int CommonCutCount);
 
 /// <summary>One nested job.</summary>
 public sealed record JobReport(
@@ -56,6 +65,9 @@ public sealed record PrototypeResult(
     public int TotalPlaced => Jobs.Sum(j => j.Stocks.Sum(s => s.Placements.Length));
 
     public int TotalUnplaced => Jobs.Sum(j => j.Unplaced.Length);
+
+    /// <summary>Boundaries on every stock that one cut serves for both neighbours.</summary>
+    public int TotalCommonCuts => Jobs.Sum(j => j.Stocks.Sum(s => s.CommonCutCount));
 
     /// <summary>Definitions, not instances, that the binding gate did not accept.</summary>
     public int TotalReview => Definitions.Count(d => !d.PlacementReady);

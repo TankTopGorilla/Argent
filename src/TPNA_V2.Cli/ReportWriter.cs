@@ -31,6 +31,8 @@ public static class ReportWriter
         sb.AppendLine($"- unplaced instances: **{result.TotalUnplaced}**");
         sb.AppendLine($"- blocked instances: **{result.TotalBlocked}**");
         sb.AppendLine($"- review instances: **{result.TotalReviewQuantity}** ({result.TotalReview} definitions not placement-ready)");
+        sb.AppendLine($"- inter-part gap: **{Compact(result.Settings.InterPartGapMm)}** mm");
+        sb.AppendLine($"- kerf: **{Compact(result.Settings.KerfMm)}** mm");
         sb.AppendLine();
 
         sb.AppendLine("## 1. Recognition and binding");
@@ -58,7 +60,7 @@ public static class ReportWriter
             sb.AppendLine();
             sb.AppendLine($"### {Escape(job.JobId)} — {Escape(job.CrossSection)}");
             sb.AppendLine();
-            sb.AppendLine($"stocks **{job.Stocks.Length}**, material utilization **{job.Utilization.ToString("P1", CultureInfo.InvariantCulture)}**");
+            sb.AppendLine($"stocks **{job.Stocks.Length}**, material utilization **{job.Utilization.ToString("P1", CultureInfo.InvariantCulture)}**{SharedCuts(job)}");
             sb.AppendLine();
             sb.AppendLine("| Stock | Part | Length (mm) | Start (mm) | End (mm) | Stock waste (mm) |");
             sb.AppendLine("|---:|---|---:|---:|---:|---:|");
@@ -145,6 +147,7 @@ public static class ReportWriter
                 startGapMm = Round(result.Settings.StartGapMm),
                 interPartGapMm = Round(result.Settings.InterPartGapMm),
                 rightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
+                kerfMm = Round(result.Settings.KerfMm),
                 format = result.Settings.Format,
             },
             totals = new
@@ -153,6 +156,7 @@ public static class ReportWriter
                 unplaced = result.TotalUnplaced,
                 blocked = result.TotalBlocked,
                 definitionsNotReady = result.TotalReview,
+                commonCuts = result.TotalCommonCuts,
             },
             definitions = result.Definitions.Select(d => new
             {
@@ -192,6 +196,9 @@ public static class ReportWriter
                         lengthMm = Round(p.LengthMm),
                         startMm = Round(p.StartMm),
                         endMm = Round(p.StartMm + p.LengthMm),
+                        // The left neighbour this boundary shares its cut with, when the nester
+                        // merged it. The export reader re-checks the pairing, so it must travel.
+                        commonCutPartnerId = p.CommonCutPartnerId,
                     }),
                 }),
                 unplaced = j.Unplaced.Select(u => new
@@ -212,6 +219,16 @@ public static class ReportWriter
 
     private static string Mm3(double value) =>
         value.ToString("F3", CultureInfo.InvariantCulture);
+
+    /// <summary>Compact invariant number: 2 → "2", 2.5 → "2.5".</summary>
+    private static string Compact(double value) =>
+        value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string SharedCuts(JobReport job)
+    {
+        int shared = job.Stocks.Sum(s => s.CommonCutCount);
+        return shared > 0 ? $", shared cuts **{shared}**" : string.Empty;
+    }
 
     private static double Round(double value) => Math.Round(value, 3);
 

@@ -12,7 +12,7 @@ public class ReportWriterTests
         var rows = ImmutableArray.Create(
             new PlacedRow("A#1", "A", 1000, 0),
             new PlacedRow("A#2", "A", 1000, 1003));
-        var stock = new StockRow(1, rows, WasteMm: 3997);
+        var stock = new StockRow(1, rows, WasteMm: 3997, CommonCutCount: 0);
         var job = new JobReport(
             "J1",
             "RectangularTube 40x40x4",
@@ -75,7 +75,7 @@ public class ReportWriterTests
         var job = new JobReport(
             "J1",
             "RectangularTube 40x40x4",
-            ImmutableArray.Create(new StockRow(1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)), WasteMm: 4997)),
+            ImmutableArray.Create(new StockRow(1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)), WasteMm: 4997, CommonCutCount: 0)),
             ImmutableArray.Create(new UnplacedPart(new PartInstanceId("A#2"), 1000, "does not fit")),
             Utilization: 0.1667);
         var result = new PrototypeResult(
@@ -112,7 +112,7 @@ public class ReportWriterTests
         var job = new JobReport(
             "J1",
             "RectangularTube 40x40x4",
-            ImmutableArray.Create(new StockRow(1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)), WasteMm: 4997)),
+            ImmutableArray.Create(new StockRow(1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)), WasteMm: 4997, CommonCutCount: 0)),
             ImmutableArray<UnplacedPart>.Empty,
             Utilization: 0.1667);
         var result = new PrototypeResult(
@@ -152,9 +152,58 @@ public class ReportWriterTests
         Assert.DoesNotContain(lines, l => l.Trim() == "line2|pipe");
     }
 
+    [Fact]
+    public void The_plan_carries_kerf_and_shared_cuts()
+    {
+        PrototypeResult result = Sample(kerfMm: 2, sharedCuts: 1);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-report-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            string markdown = File.ReadAllText(Path.Combine(directory, "report.md"));
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.Contains("kerf: **2**", markdown);
+            Assert.Contains("\"kerfMm\": 2", json);
+            Assert.Contains("\"commonCuts\": 1", json);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static DefinitionReport Ready(string id, int quantity) =>
         new(id, id, Path.GetFullPath(Path.Combine("parts", id + ".step")), quantity, 1000, 1000, true,
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
+
+    /// <summary>
+    /// One definition, one job, one stock of two 1000 mm parts whose boundary is <paramref
+    /// name="kerfMm"/> wide. With <paramref name="sharedCuts"/> = 1 the second part names the
+    /// first as its shared-cut partner — the shape a merged boundary has in a real plan.
+    /// </summary>
+    private static PrototypeResult Sample(double kerfMm = 0, int sharedCuts = 0)
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("A#1", "A", 1000, 0),
+            new PlacedRow("A#2", "A", 1000, 1000 + kerfMm, sharedCuts > 0 ? "A#1" : null));
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(
+                1, rows, WasteMm: Math.Max(0, 6000 - (2000 + kerfMm)), CommonCutCount: sharedCuts)),
+            ImmutableArray<UnplacedPart>.Empty,
+            Utilization: 0.33);
+
+        return new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", kerfMm),
+            ImmutableArray.Create(Ready("A", quantity: 2)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+    }
 
     private static string WriteAndRead(PrototypeResult result)
     {

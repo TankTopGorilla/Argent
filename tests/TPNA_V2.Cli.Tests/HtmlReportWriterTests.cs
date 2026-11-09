@@ -119,7 +119,7 @@ public class HtmlReportWriterTests
         ImmutableArray<PlacedRow> rows = placements ?? TwoPlacements;
         double placed = rows.Sum(p => p.LengthMm);
 
-        var stock = new StockRow(1, rows, WasteMm: Math.Max(0, 1000 - placed));
+        var stock = new StockRow(1, rows, WasteMm: Math.Max(0, 1000 - placed), CommonCutCount: 0);
         var job = new JobReport(
             "J1",
             "RectangularTube 40x40x4",

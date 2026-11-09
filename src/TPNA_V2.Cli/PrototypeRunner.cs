@@ -231,14 +231,24 @@ public static class PrototypeRunner
                 .Select(p =>
                 {
                     (string definitionId, double lengthMm) = byInstance[p.InstanceId];
-                    return new PlacedRow(p.InstanceId.Value, definitionId, lengthMm, p.StartXMm);
+                    return new PlacedRow(
+                        p.InstanceId.Value, definitionId, lengthMm, p.StartXMm, p.CommonCut?.PartnerId.Value);
                 })
                 .ToImmutableArray();
 
-            double stockUsed = placed.Sum(p => p.LengthMm)
-                             + job.Settings.InterPartGapMm * Math.Max(0, placed.Length - 1);
+            // What the stock actually gives up: the part solids plus the real separation between
+            // neighbouring stations. A merged boundary is one kerf, a separate cut is gap + kerf,
+            // so the span must be read from the placements, never from a stored total.
+            double stockUsed = placed.Sum(p => p.LengthMm);
+            for (int i = 1; i < placed.Length; i++)
+            {
+                stockUsed += placed[i].StartMm - (placed[i - 1].StartMm + placed[i - 1].LengthMm);
+            }
+
+            int sharedCuts = stock.Placements.Count(p => p.CommonCut is not null);
             used += stockUsed;
-            rows.Add(new StockRow(stock.Index, placed, Math.Max(0, job.Settings.UsableLengthMm - stockUsed)));
+            rows.Add(new StockRow(
+                stock.Index, placed, Math.Max(0, job.Settings.UsableLengthMm - stockUsed), sharedCuts));
         }
 
         double capacity = outcome.Result.Stocks.Length * job.Settings.UsableLengthMm;
