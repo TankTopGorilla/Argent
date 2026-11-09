@@ -158,6 +158,24 @@ public sealed class SetupViewModelTests
         Assert.False(vm.RunCommand.CanExecute(null));
     }
 
+    [Fact]
+    public void Validation_message_names_the_first_blocking_reason()
+    {
+        SetupViewModel vm = Create();
+        vm.PartsDirectory = "";
+
+        Assert.Equal("Select the parts folder, cutting list and output folder.", vm.ValidationMessage);
+
+        vm.PartsDirectory = @"C:\parts";
+        vm.StockLengthMm = 0;
+
+        Assert.Equal("Stock length must be a finite number greater than 0.", vm.ValidationMessage);
+
+        vm.StockLengthMm = 6500;
+
+        Assert.Equal(string.Empty, vm.ValidationMessage);
+    }
+
     private static SetupViewModel Create(AppSettings? settings = null) =>
         new(() => null, () => null, settings ?? new AppSettings(
             PartsDirectory: @"C:\parts",

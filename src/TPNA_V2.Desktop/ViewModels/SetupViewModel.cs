@@ -194,6 +194,14 @@ public sealed class SetupViewModel : ObservableObject
     /// <summary>Null when every numeric/strategy field satisfies the job settings contract.</summary>
     public string? ValidationError => Validate();
 
+    /// <summary>
+    /// Why Run is disabled, in the order the user can fix it: missing paths first, then the first
+    /// invalid field. Empty only when nothing blocks a run.
+    /// </summary>
+    public string ValidationMessage => !HasPaths()
+        ? "Select the parts folder, cutting list and output folder."
+        : ValidationError ?? string.Empty;
+
     public bool IsValid => ValidationError is null;
 
     public bool CanRun => !IsRunning && IsValid && HasPaths();
@@ -308,6 +316,7 @@ public sealed class SetupViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsValid));
         OnPropertyChanged(nameof(ValidationError));
+        OnPropertyChanged(nameof(ValidationMessage));
         OnPropertyChanged(nameof(CanRun));
         RunCommand.RaiseCanExecuteChanged();
     }
