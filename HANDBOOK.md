@@ -336,14 +336,56 @@ the screenshot: 4 bars, 19 segments, legend matching the alternating hues.
 
 ## 12. Backlog
 
-### Next (ordered by value)
+### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
 
-1. **Kerf + cut-boundary model** — add `KerfMm` (and a minimum offcut) to job settings, consume it per
-   boundary, re-validate. Do not let a kerf number masquerade as cut-plane validation.
-2. **Handedness / axial-orientation contract** — a part whose ends differ may export axially mirrored.
-   Needs the Left/Right-to-axis mapping decision (or an operator confirmation).
-3. **WPF shell** — only if `report.html` proves insufficient; reuse `PrototypeRunner`, no business
-   logic in the view, hidden `--selftest` for headless verification.
+**Phase 1 — manufacturing correctness (2.5–3 d)**
+
+1. **Kerf** (0.5 d) — `KerfMm` in `JobSettings`, consumed at every cut. Semantics:
+   separation between two separately-cut parts = `gap + kerf`; each stock end also consumes kerf.
+   Acceptance: `--kerf 0` reproduces today's plans byte-identically; `--kerf 3` on a job that exactly
+   fills the bar loses the last part to unplaced; kerf in report/plan/HTML.
+2. **Common cuts** (1.5–2 d) — the largest remaining algorithm. A shared cut line between adjacent
+   parts: compatible ends only (square/square, matching miter pairs; cope/cope only with matching
+   saddle), separation = `kerf` (one cut, not two), `CommonCutPair` recorded in the plan, cut count and
+   utilization reported, `--common-cuts` flips from "blocked" to supported. Export keeps both solids
+   adjacent; the shared plane is the cut. Acceptance: the SQ fixture gains utilization and loses cuts;
+   a miter pair shares one cut; an incompatible pair falls back to a normal gap with a warning.
+3. **Handedness** (0.5 d) — decide Left/Right→axis mapping; a part whose ends differ is either
+   exported correctly or refused with a named reason.
+
+**Phase 2 — application library (1 d)**
+
+4. **Extract `TPNA_V2.Application`** from `TPNA_V2.Cli`: `PrototypeRunner`, `ReportWriter`,
+   `HtmlReportWriter`, `PlanDocument`, `ExportCommand`, `CuttingList`, `PartFileResolver`. CLI becomes
+   a thin shell; WPF must not reference an Exe. No behaviour change: every suite green and CLI output
+   identical.
+
+**Phase 3 — desktop UI (4–5 d)**
+
+5. **WPF shell + `--selftest`** (0.5 d) — `TPNA_V2.Desktop`, MVVM-lite, no business logic, headless
+   self-test renders every screen and exits 0.
+6. **Job setup** (1 d) — parts folder, cutting list, stock length, gap, kerf, start gap, clamp,
+   strategy, common-cuts toggle; validate before running.
+7. **Progress + cancel** (0.5 d) — per-part progress callback in the runner; the existing timeout and
+   process isolation stay in the worker.
+8. **Results** (1.5 d) — summary cards, per-stock bars drawn natively (share one `StockBarGeometry`
+   with the HTML writer), placement table, review/blocked reasons. Verify by screenshot, not by tests.
+9. **Export screen** (0.5 d) — output folder, run, written/failed list, open folder.
+10. **Persistence** (0.5 d) — last folders/settings and recent jobs in `%APPDATA%`.
+
+**Phase 4 — robustness (1.5 d)**
+
+11. **Import robustness** (1 d) — multi-solid/compound files (split or named refusal), inch units.
+12. **Real job validation** (0.5 d) — two or three shop jobs end-to-end through the UI.
+
+**Phase 5 — distribution (1–1.5 d)**
+
+13. **Packaging** (0.5–1 d) — single-folder publish with worker + OCCT natives, icon, version.
+14. **Occt.NET wrapper license** — still undeclared; blocks giving the tool to anyone else.
+
+**Total:** ~10–12 working days. Order rationale: kerf before common cuts (accounting builds on it);
+both before the UI (no screen built twice); library extraction before the UI (no Exe reference);
+UI before real-job validation (you validate through it).
 
 ### Later / optional
 
