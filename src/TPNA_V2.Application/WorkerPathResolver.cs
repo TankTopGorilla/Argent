@@ -1,4 +1,4 @@
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>
 /// Locates the isolated recognition worker. Explicit path wins; otherwise the repo root is

@@ -1,3 +1,4 @@
+using TPNA_V2.Application;
 using TPNA_V2.Cli;
 
 namespace TPNA_V2.Cli.Tests;

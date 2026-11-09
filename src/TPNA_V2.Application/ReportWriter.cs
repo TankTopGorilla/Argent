@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>
 /// Writes the two prototype deliverables: <c>report.md</c> (operator-readable) and

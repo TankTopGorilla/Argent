@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\TPNA_V2.Application\TPNA_V2.Application.csproj" />
     <ProjectReference Include="..\..\src\TPNA_V2.Cli\TPNA_V2.Cli.csproj" />
   </ItemGroup>
 

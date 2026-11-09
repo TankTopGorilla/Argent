@@ -1,4 +1,4 @@
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>
 /// Resolves a cutting-list file name to the actual CAD file. Matching is by STEM

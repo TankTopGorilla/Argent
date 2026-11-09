@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using TPNA_V2.Domain;
 
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>
 /// Writes <c>report.html</c> next to the Markdown report: one self-contained page (inline CSS and

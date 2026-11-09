@@ -14,6 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\TPNA_V2.Application\TPNA_V2.Application.csproj" />
     <ProjectReference Include="..\TPNA_V2.Domain\TPNA_V2.Domain.csproj" />
     <ProjectReference Include="..\TPNA_V2.Recognition.Isolation\TPNA_V2.Recognition.Isolation.csproj" />
   </ItemGroup>

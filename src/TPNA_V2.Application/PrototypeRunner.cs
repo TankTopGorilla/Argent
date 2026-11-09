@@ -4,7 +4,7 @@ using TPNA_V2.Domain;
 using TPNA_V2.Geometry.Mapping;
 using TPNA_V2.Recognition.Isolation;
 
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>
 /// End-to-end prototype pipeline: cutting list → resolved CAD files → isolated recognition

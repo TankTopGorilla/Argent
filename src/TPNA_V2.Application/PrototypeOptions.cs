@@ -1,4 +1,4 @@
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>One prototype run's resolved configuration.</summary>
 public sealed record PrototypeOptions(

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using TPNA_V2.Application;
 
 [assembly: InternalsVisibleTo("TPNA_V2.Cli.Tests")]
 

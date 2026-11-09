@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using TPNA_V2.Domain;
 
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>One placed part, as reported (mm, stock frame).</summary>
 public sealed record PlacedRow(

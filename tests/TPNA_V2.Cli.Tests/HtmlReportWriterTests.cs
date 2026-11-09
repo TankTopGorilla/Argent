@@ -1,6 +1,7 @@
 ﻿using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using TPNA_V2.Application;
 using TPNA_V2.Cli;
 using TPNA_V2.Domain;
 

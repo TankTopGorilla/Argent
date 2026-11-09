@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>The immutable view of <c>plan.json</c> that the export command consumes.</summary>
 public sealed record ExportPlan(

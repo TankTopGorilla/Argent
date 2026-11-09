@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace TPNA_V2.Cli;
+namespace TPNA_V2.Application;
 
 /// <summary>One row of a PartTable cutting list. Values are EXPECTATIONS, never recognition answers.</summary>
 public sealed record CuttingListRow(
