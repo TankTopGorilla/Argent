@@ -8,7 +8,7 @@ namespace TPNA_V2.Desktop.Tests;
 public sealed class StockBarItemTests
 {
     [Fact]
-    public void Segments_map_to_alternating_fills_and_a_stroke_only_on_a_shared_cut()
+    public void Segments_share_one_fill_and_a_stroke_only_on_a_shared_cut()
     {
         var segments = StockBarGeometry.Build(
             new[]
@@ -22,7 +22,10 @@ public sealed class StockBarItemTests
         var items = StockBarItem.FromSegments(segments);
 
         Assert.Equal(2, items.Length);
-        Assert.NotSame(items[0].Fill, items[1].Fill);
+        Assert.Same(items[0].Fill, items[1].Fill);
+        Assert.Equal(Color.FromRgb(0x4F, 0x7C, 0xAC), Assert.IsType<SolidColorBrush>(items[0].Fill).Color);
+        Assert.False(items[0].ShowLeftSeparator);
+        Assert.True(items[1].ShowLeftSeparator);
         Assert.Null(items[0].Stroke);
         Assert.NotNull(items[1].Stroke);
         Assert.Equal(Color.FromRgb(0x92, 0x40, 0x0E), Assert.IsType<SolidColorBrush>(items[1].Stroke).Color);

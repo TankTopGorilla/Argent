@@ -3,9 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Height="46"
              Width="800">
-    <!-- Three layers, back to front: the full-length capacity track (so unused millimetres read
+    <!-- Four layers, back to front: the full-length capacity track (so unused millimetres read
          as waste instead of the last part looking like it fills the stock), the used segments,
-         and the shared-cut boundaries, which must stay visible on top of the dark part fills. -->
+         a white hairline where two parts meet, and the shared-cut boundaries on top. Every part
+         has the same fill, so the hairline is what makes individual parts readable. -->
     <Grid Height="46" Background="Transparent">
         <Rectangle Height="30"
                    Margin="0,8,0,0"
@@ -40,8 +41,31 @@
         </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- A shared cut is one boundary two parts meet at; a 2 px line over the join is the
-             only mark that survives both dark part fills. -->
+        <!-- A shared cut is one boundary two parts meet at; a 2 px red line over the join, taller
+             than the bar itself, is the only mark that survives both the fill and the track. -->
+        <ItemsControl ItemsSource="{Binding Separators, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      IsHitTestVisible="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Canvas Height="46" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemContainerStyle>
+                <Style TargetType="ContentPresenter">
+                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                    <Setter Property="Canvas.Top" Value="8" />
+                </Style>
+            </ItemsControl.ItemContainerStyle>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Rectangle Width="1"
+                               Height="30"
+                               Fill="White"
+                               Tag="separator" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
         <ItemsControl ItemsSource="{Binding CutMarks, RelativeSource={RelativeSource AncestorType=UserControl}}"
                       IsHitTestVisible="False">
             <ItemsControl.ItemsPanel>
@@ -52,14 +76,14 @@
             <ItemsControl.ItemContainerStyle>
                 <Style TargetType="ContentPresenter">
                     <Setter Property="Canvas.Left" Value="{Binding CutMarkX}" />
-                    <Setter Property="Canvas.Top" Value="8" />
+                    <Setter Property="Canvas.Top" Value="0" />
                 </Style>
             </ItemsControl.ItemContainerStyle>
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <Rectangle Width="2"
-                               Height="30"
-                               Fill="White"
+                               Height="46"
+                               Fill="#C62828"
                                Tag="cut-mark" />
                 </DataTemplate>
             </ItemsControl.ItemTemplate>

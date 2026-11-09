@@ -10,7 +10,9 @@ namespace TPNA_V2.Desktop.Controls;
 /// <summary>
 /// One drawable placement on a stock bar. The numbers come straight from
 /// <see cref="StockBarGeometry"/>; this type only adds the WPF brushes and the tooltip label, so
-/// the millimetre-to-bar arithmetic stays in one host-free place.
+/// the millimetre-to-bar arithmetic stays in one host-free place. Every part shares one fill: an
+/// alternating palette reads as a second, unexplained category, and a purple stock with no shared
+/// cuts looks like a shared-cut signal. A white hairline marks where parts meet instead.
 /// </summary>
 public sealed record StockBarItem(
     double X,
@@ -19,20 +21,22 @@ public sealed record StockBarItem(
     double StartMm,
     double LengthMm,
     bool SharedCutBefore,
+    bool ShowLeftSeparator,
     Brush Fill,
     Brush? Stroke,
     string Label)
 {
-    private static readonly Brush[] Palette = CreatePalette();
-
     private static readonly Brush SharedCutStroke = Freeze(Color.FromRgb(0x92, 0x40, 0x0E));
+
+    /// <summary>The single part fill, shared with the legend's "part" swatch.</summary>
+    public static Brush PartFill { get; } = Freeze(Color.FromRgb(0x4F, 0x7C, 0xAC));
 
     public double EndMm => StartMm + LengthMm;
 
     /// <summary>The left edge of a 2 px shared-cut line, centred on the boundary and never off-bar.</summary>
     public double CutMarkX => Math.Max(0, X - 1);
 
-    /// <summary>Maps geometry segments to drawable items, alternating the fill by position.</summary>
+    /// <summary>Maps geometry segments to drawable items with one fill and a separator per join.</summary>
     public static ImmutableArray<StockBarItem> FromSegments(IEnumerable<StockBarSegment> segments)
     {
         ArgumentNullException.ThrowIfNull(segments);
@@ -48,7 +52,8 @@ public sealed record StockBarItem(
                 segment.StartMm,
                 segment.LengthMm,
                 segment.SharedCutBefore,
-                Palette[index % Palette.Length],
+                ShowLeftSeparator: index > 0,
+                PartFill,
                 segment.SharedCutBefore ? SharedCutStroke : null,
                 FormatLabel(segment)));
             index++;
@@ -61,12 +66,6 @@ public sealed record StockBarItem(
     public static string FormatLabel(StockBarSegment segment) =>
         FormattableString.Invariant(
             $"{segment.InstanceId} · {segment.LengthMm:0.#} mm · {segment.StartMm:0.#}–{segment.StartMm + segment.LengthMm:0.#} mm");
-
-    private static Brush[] CreatePalette() => new[]
-    {
-        Freeze(Color.FromRgb(0x25, 0x63, 0xEB)),
-        Freeze(Color.FromRgb(0x7C, 0x3A, 0xED)),
-    };
 
     private static Brush Freeze(Color color)
     {
