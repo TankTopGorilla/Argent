@@ -1,0 +1,11 @@
+<Window x:Class="TPNA_V2.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TPNA_V2" Height="600" Width="1000">
+    <Grid>
+        <TextBlock Text="TPNA_V2 desktop host"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   FontSize="18" />
+    </Grid>
+</Window>
