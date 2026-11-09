@@ -55,4 +55,18 @@ public sealed class ImportRobustnessTests : IDisposable
         Assert.False(parsedButNoSolid, failure);
         Assert.Equal(8000.0, ImportTestFiles.Volume(solid!.Shape), 3);
     }
+
+    [Fact]
+    public void Two_solid_step_is_refused_with_a_named_reason()
+    {
+        string path = files.At("two.step");
+        ImportTestFiles.WriteTwoSolidStep(path);
+
+        ImportedSolid? solid = CadImporter.TryImport(path, out string failure, out bool parsedButNoSolid);
+
+        Assert.Null(solid);
+        Assert.True(parsedButNoSolid);
+        Assert.Contains("2 solids", failure);
+        Assert.DoesNotContain("sewing", failure);
+    }
 }

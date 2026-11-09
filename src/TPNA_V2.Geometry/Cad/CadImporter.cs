@@ -99,6 +99,16 @@ public static class CadImporter
         long tCount = Phase2ADiag.Ts();
         int solids = CountKind(imported, TopAbs_ShapeEnum.TopAbs_SOLID);
         Phase2ADiag.Leaf("import.countSolids", tCount);
+        // A part file holds one part. More than one solid is an assembly or a multi-body export;
+        // picking a body would be a silent wrong part, and sewing cannot merge disjoint solids.
+        if (solids > 1)
+        {
+            failure = FormattableString.Invariant(
+                $"{solids} solids in the file — one part per file is expected; split the file or export a single body");
+            parsedButNoSolid = true;
+            GC.KeepAlive(imported);
+            return null;
+        }
         if (solids == 1)
         {
             long tFirst = Phase2ADiag.Ts();
