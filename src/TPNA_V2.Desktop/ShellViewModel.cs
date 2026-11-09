@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using TPNA_V2.Application;
@@ -14,14 +15,21 @@ namespace TPNA_V2.Desktop;
 public sealed class ShellViewModel : ObservableObject
 {
     private readonly PrototypeRun _runner;
+    private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
     private object _current;
+    private ExportViewModel _export;
 
-    public ShellViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList, PrototypeRun? runner = null)
+    public ShellViewModel(
+        Func<string?> pickFolder,
+        Func<string?> pickCuttingList,
+        PrototypeRun? runner = null,
+        Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null)
     {
         _runner = runner ?? RunWithResolvedWorker;
+        _exportRun = exportRun ?? RunExportWithResolvedWorker;
         Setup = new SetupViewModel(pickFolder, pickCuttingList, AppSettingsStore.Load());
         Results = new ResultsViewModel(null);
-        Export = new ExportViewModel();
+        _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
         _current = Setup;
 
@@ -34,7 +42,11 @@ public sealed class ShellViewModel : ObservableObject
 
     public ResultsViewModel Results { get; private set; }
 
-    public ExportViewModel Export { get; }
+    public ExportViewModel Export
+    {
+        get => _export;
+        private set => SetProperty(ref _export, value);
+    }
 
     /// <summary>The active screen view model; the content control resolves its DataTemplate.</summary>
     public object Current
@@ -81,6 +93,7 @@ public sealed class ShellViewModel : ObservableObject
     {
         Setup.IsRunning = false;
         Results = new ResultsViewModel(result);
+        Export = CreateExport(result);
         Current = Results;
     }
 
@@ -113,6 +126,26 @@ public sealed class ShellViewModel : ObservableObject
         };
         return await PrototypeRunner.RunAsync(resolved, cancellationToken, progress).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The export screen exports the last run from its own output folder: the run writes
+    /// plan.json there, and the stock STEP files land beside it.
+    /// </summary>
+    private static async Task<ExportRunResult> RunExportWithResolvedWorker(
+        string outputDirectory,
+        CancellationToken cancellationToken)
+    {
+        string planPath = Path.Combine(outputDirectory, "plan.json");
+        return await ExportService.RunAsync(
+            planPath,
+            outputDirectory,
+            WorkerPathResolver.Resolve(null),
+            TimeSpan.FromMinutes(10),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private ExportViewModel CreateExport(PrototypeResult? result) =>
+        new(_exportRun, Setup.OutputDirectory, result);
 
     private void RefreshNavigation()
     {

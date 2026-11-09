@@ -36,6 +36,7 @@ internal static class SelfTest
         string renderPngPath = Path.Combine(artifactDirectory, "render.png");
         string setupPngPath = Path.Combine(artifactDirectory, "setup.png");
         string resultsPngPath = Path.Combine(artifactDirectory, "results.png");
+        string exportPngPath = Path.Combine(artifactDirectory, "export.png");
         string reportPath = Path.Combine(artifactDirectory, "selftest.txt");
 
         var lines = new List<string>();
@@ -53,13 +54,19 @@ internal static class SelfTest
             int partRects = Descendants<StockBar>(resultsView)
                 .Sum(bar => Descendants<Rectangle>(bar).Count());
 
+            var export = new ExportViewModel(
+                (_, _) => throw new InvalidOperationException("selftest never exports"),
+                string.Empty);
+            RenderResult exportRender = Render(new ExportView { DataContext = export }, exportPngPath);
+
             bool countsMatch = stockBars == 4 && partRects == 19;
-            bool pass = render.Pass && setupRender.Pass && resultsRender.Pass && countsMatch;
+            bool pass = render.Pass && setupRender.Pass && resultsRender.Pass && exportRender.Pass && countsMatch;
             lines.Add(pass ? "selftest: PASS" : "selftest: FAIL");
             lines.Add($"size: {Width}x{Height}");
             AddArtifact(lines, "render", renderPngPath, render);
             AddArtifact(lines, "setup", setupPngPath, setupRender);
             AddArtifact(lines, "results", resultsPngPath, resultsRender);
+            AddArtifact(lines, "export", exportPngPath, exportRender);
             lines.Add($"results-stock-bars: {stockBars.ToString(CultureInfo.InvariantCulture)} (expected 4)");
             lines.Add($"results-part-rects: {partRects.ToString(CultureInfo.InvariantCulture)} (expected 19)");
             if (pass)

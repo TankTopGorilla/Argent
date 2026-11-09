@@ -2,7 +2,7 @@ using System.Windows.Controls;
 
 namespace TPNA_V2.Desktop.Views;
 
-/// <summary>Placeholder export screen; the real view arrives in a later phase.</summary>
+/// <summary>Export screen: output folder, STEP export and the per-stock outcome list.</summary>
 public partial class ExportView : UserControl
 {
     public ExportView()
