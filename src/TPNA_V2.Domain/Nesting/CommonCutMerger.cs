@@ -31,11 +31,16 @@ public static class CommonCutMerger
             throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
 
         var result = ordered.ToArray();
+
+        // Measure every separation on the ORIGINAL stations. result[i-1] is already shifted by
+        // the previous merges, so measuring against it would add the accumulated shift into the
+        // next boundary and double-count it (a run of three merged parts went negative).
+        double[] originalStarts = result.Select(s => s.StartMm).ToArray();
         double shift = 0;
 
         for (int i = 1; i < result.Length; i++)
         {
-            double separation = result[i].StartMm - (result[i - 1].StartMm + result[i - 1].LengthMm);
+            double separation = originalStarts[i] - (originalStarts[i - 1] + result[i - 1].LengthMm);
             if (separation < kerfMm - LengthMath.EpsilonMm)
             {
                 throw new ArgumentException(
@@ -55,7 +60,7 @@ public static class CommonCutMerger
                 shift += separation - kerfMm;
                 result[i] = result[i] with
                 {
-                    StartMm = result[i].StartMm - shift,
+                    StartMm = originalStarts[i] - shift,
                     CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
                 };
             }

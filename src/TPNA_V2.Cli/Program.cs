@@ -172,7 +172,7 @@ internal static class Program
               --kerf <mm>              cut width removed at every cut (default 0)
               --start-gap <mm>         start clearance (default 0)
               --clamp <mm>             right clamp deadzone (default 0)
-              --common-cuts <bool>     allow touching cuts; unsupported today, reports blocked parts (default false)
+              --common-cuts <bool>     share one cut between square-ended neighbours (default false)
               --strategy <name>        ffd | best-fit | random (default best-fit)
               --format <STEP|IGES>     input format (default STEP)
               --worker <exe>           recognition worker (default: repo Release build)
