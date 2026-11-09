@@ -53,14 +53,31 @@ public class NestingKernelTests
     }
 
     [Fact]
-    public void Common_cuts_are_unsupported_not_silently_ignored()
+    public void Square_ends_share_one_cut_when_common_cuts_are_enabled()
     {
-        Job job = TestSupport.LengthJobAllowCommonCuts(6000, interPartGapMm: 0, ("A", 1000, 2));
+        Job job = TestSupport.LengthJobWithKerf(1000, interPartGapMm: 3, kerfMm: 2,
+            allowCommonCuts: true, ("A", 400, 2));
 
         NestOutcome outcome = Nester.Nest(job);
 
-        Assert.False(outcome.IsSuccess);
-        Assert.Contains("common cuts", outcome.UnsupportedReason);
+        StockResult stock = Assert.Single(outcome.Result!.Stocks);
+        Placement[] ordered = stock.Placements.OrderBy(p => p.StartXMm).ToArray();
+
+        Assert.Equal(0, ordered[0].StartXMm);
+        Assert.Equal(402, ordered[1].StartXMm);
+        Assert.Null(ordered[0].CommonCut);
+        Assert.Equal(ordered[0].InstanceId, ordered[1].CommonCut!.PartnerId);
+    }
+
+    [Fact]
+    public void Kerf_reduces_capacity_when_common_cuts_are_off()
+    {
+        Job job = TestSupport.LengthJobWithKerf(804, interPartGapMm: 3, kerfMm: 2,
+            allowCommonCuts: false, ("A", 400, 2));
+
+        NestOutcome outcome = Nester.Nest(job);
+
+        Assert.Equal(2, outcome.Result!.Stocks.Length);
     }
 
     [Fact]

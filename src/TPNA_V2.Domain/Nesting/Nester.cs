@@ -24,15 +24,10 @@ public static class Nester
         if (options.RandomAttempts < 1)
             throw new ArgumentOutOfRangeException(nameof(options), "RandomAttempts must be at least 1.");
 
-        // PRD/governing plan: shared cuts are not in the first milestone. The flag must
-        // produce a visible Unsupported result, never be ignored.
-        if (job.Settings.AllowCommonCuts)
-        {
-            return NestOutcome.Unsupported(
-                "common cuts are not implemented: a single angle is not sufficient mating proof (PRD §4)");
-        }
-
         var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
+        var ends = job.Instances.ToDictionary(
+            i => i.Id,
+            i => (Left: definitions[i.DefinitionId].LeftEnd, Right: definitions[i.DefinitionId].RightEnd));
         var lengths = new Dictionary<PartInstanceId, double>();
         var missing = new SortedSet<string>(StringComparer.Ordinal);
 
@@ -57,19 +52,22 @@ public static class Nester
 
         return options.Strategy switch
         {
-            NestStrategy.FirstFitDecreasing => RunJob(job, descending, FitMode.FirstFit),
-            NestStrategy.BestFitDecreasing => RunJob(job, descending, FitMode.BestFit),
-            NestStrategy.RandomizedBestFit => RunRandomized(job, descending, options, lengths),
+            NestStrategy.FirstFitDecreasing => RunJob(job, descending, FitMode.FirstFit, ends),
+            NestStrategy.BestFitDecreasing => RunJob(job, descending, FitMode.BestFit, ends),
+            NestStrategy.RandomizedBestFit => RunRandomized(job, descending, options, lengths, ends),
             _ => throw new ArgumentOutOfRangeException(nameof(options), options.Strategy, "Unknown strategy."),
         };
     }
 
-    private readonly record struct PlanSlot(int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm);
+    private readonly record struct PlanSlot(
+        int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm,
+        CommonCutPair? CommonCut);
 
     private static NestOutcome RunJob(
         Job job,
         List<(PartInstance Instance, double Length)> order,
-        FitMode mode)
+        FitMode mode,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
     {
         var tubes = new List<TubePlan>();
         var placements = new List<PlanSlot>();
@@ -102,7 +100,8 @@ public static class Nester
                 var tube = new TubePlan(
                     job.Settings.StartGapMm,
                     job.Settings.RightClampStartMm,
-                    job.Settings.InterPartGapMm);
+                    job.Settings.InterPartGapMm,
+                    job.Settings.KerfMm);
                 if (!tube.TryFindStart(length, FitMode.FirstFit, out double start, out _))
                 {
                     unplaced.Add(new UnplacedPart(
@@ -119,7 +118,40 @@ public static class Nester
             }
 
             tubes[chosen].Add(chosenStart, length);
-            placements.Add(new PlanSlot(chosen, instance.Id, chosenStart, length));
+            placements.Add(new PlanSlot(chosen, instance.Id, chosenStart, length, null));
+        }
+
+        if (job.Settings.AllowCommonCuts)
+        {
+            var indexById = placements
+                .Select((p, i) => (p.InstanceId, Index: i))
+                .ToDictionary(x => x.InstanceId, x => x.Index);
+
+            for (int t = 0; t < tubes.Count; t++)
+            {
+                List<PlanSlot> stockSlots = placements
+                    .Where(p => p.TubeIndex == t)
+                    .OrderBy(p => p.StartMm)
+                    .ToList();
+                if (stockSlots.Count < 2) continue;
+
+                var input = stockSlots
+                    .Select(p => new MergeSlot(p.InstanceId, p.StartMm, p.LengthMm))
+                    .ToArray();
+
+                ImmutableArray<MergeSlot> merged = CommonCutMerger.Merge(
+                    input, ends, job.Settings.KerfMm);
+
+                for (int i = 0; i < stockSlots.Count; i++)
+                {
+                    int index = indexById[stockSlots[i].InstanceId];
+                    placements[index] = stockSlots[i] with
+                    {
+                        StartMm = merged[i].StartMm,
+                        CommonCut = merged[i].CommonCut,
+                    };
+                }
+            }
         }
 
         return Build(job, tubes, placements, unplaced.ToImmutable());
@@ -129,11 +161,12 @@ public static class Nester
         Job job,
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
-        IReadOnlyDictionary<PartInstanceId, double> lengths)
+        IReadOnlyDictionary<PartInstanceId, double> lengths,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
     {
         // Attempt 0 is the deterministic best-fit plan, so the randomized variant can
         // never be worse than the strategy it extends.
-        NestOutcome best = RunJob(job, descending, FitMode.BestFit);
+        NestOutcome best = RunJob(job, descending, FitMode.BestFit, ends);
         (int Unplaced, int Stocks, double Waste) bestScore = Score(best, job, lengths);
 
         var attemptOrder = descending.ToList();
@@ -146,7 +179,7 @@ public static class Nester
                 (attemptOrder[i], attemptOrder[j]) = (attemptOrder[j], attemptOrder[i]);
             }
 
-            NestOutcome candidate = RunJob(job, attemptOrder, FitMode.BestFit);
+            NestOutcome candidate = RunJob(job, attemptOrder, FitMode.BestFit, ends);
             (int Unplaced, int Stocks, double Waste) score = Score(candidate, job, lengths);
             if (score.CompareTo(bestScore) < 0)
             {
@@ -169,8 +202,8 @@ public static class Nester
         double waste = 0;
         foreach (StockResult stock in outcome.Result.Stocks)
         {
-            double used = stock.Placements.Sum(p => lengths[p.InstanceId])
-                          + job.Settings.InterPartGapMm * Math.Max(0, stock.Placements.Length - 1);
+            double used = stock.Placements.Max(p => p.StartXMm + lengths[p.InstanceId])
+                          - stock.Placements.Min(p => p.StartXMm);
             waste += Math.Max(0, job.Settings.UsableLengthMm - used);
         }
 
@@ -192,8 +225,8 @@ public static class Nester
                 .Select(p => new Placement(
                     p.InstanceId,
                     PlacementTransform.StockFrame(p.StartMm),
-                    commonCut: null,
-                    startXMm: p.StartMm))
+                    p.CommonCut,
+                    p.StartMm))
                 .ToList();
 
             stocks.Add(new StockResult(stocks.Count + 1, stockPlacements));
@@ -222,7 +255,8 @@ public static class Nester
         }
 
         ImmutableArray<string> warnings = ImmutableArray.Create(
-            "end-cut compatibility is not modelled (saw kerf, cut-plane mating, common cuts are unverified)",
+            "kerf is modelled as separation gap + kerf; stock ends are assumed square (no end trim)",
+            "shared cuts are limited to square/square facing ends; miter and cope shared cuts are not modelled",
             "stock-frame transforms are nominal: the part-local CAD frame is not established");
 
         return NestOutcome.Success(result, unplaced, warnings);
