@@ -16,7 +16,6 @@ public sealed class SetupViewModel : ObservableObject
 
     private readonly Func<string?> _pickFolder;
     private readonly Func<string?> _pickCuttingList;
-    private readonly Func<string> _resolveWorkerPath;
 
     private string _partsDirectory;
     private string _cuttingListPath;
@@ -31,19 +30,17 @@ public sealed class SetupViewModel : ObservableObject
     private bool _isRunning;
 
     public SetupViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList)
-        : this(pickFolder, pickCuttingList, AppSettingsStore.Load(), null)
+        : this(pickFolder, pickCuttingList, AppSettingsStore.Load())
     {
     }
 
     public SetupViewModel(
         Func<string?> pickFolder,
         Func<string?> pickCuttingList,
-        AppSettings defaults,
-        Func<string>? resolveWorkerPath = null)
+        AppSettings defaults)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _pickCuttingList = pickCuttingList ?? throw new ArgumentNullException(nameof(pickCuttingList));
-        _resolveWorkerPath = resolveWorkerPath ?? (() => string.Empty);
 
         _partsDirectory = defaults.PartsDirectory;
         _cuttingListPath = defaults.CuttingListPath;
@@ -256,7 +253,7 @@ public sealed class SetupViewModel : ObservableObject
         RightClampDeadzoneMm: RightClampDeadzoneMm,
         Strategy: Strategy,
         Format: "STEP",
-        WorkerPath: _resolveWorkerPath(),
+        WorkerPath: string.Empty,
         Timeout: TimeSpan.FromMinutes(15),
         OutputDirectory: OutputDirectory,
         AllowCommonCuts: AllowCommonCuts,

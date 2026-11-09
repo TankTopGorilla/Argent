@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Mvvm;
 using TPNA_V2.Desktop.ViewModels;
@@ -11,20 +13,19 @@ namespace TPNA_V2.Desktop;
 /// </summary>
 public sealed class ShellViewModel : ObservableObject
 {
+    private readonly PrototypeRun _runner;
     private object _current;
 
-    public ShellViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList)
+    public ShellViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList, PrototypeRun? runner = null)
     {
-        Setup = new SetupViewModel(
-            pickFolder,
-            pickCuttingList,
-            AppSettingsStore.Load(),
-            () => WorkerPathResolver.Resolve(null));
+        _runner = runner ?? RunWithResolvedWorker;
+        Setup = new SetupViewModel(pickFolder, pickCuttingList, AppSettingsStore.Load());
         Results = new ResultsViewModel(null);
         Export = new ExportViewModel();
+        Setup.RunRequested += OnRunRequested;
         _current = Setup;
 
-        ShowSetupCommand = new RelayCommand(() => Current = Setup, CanNavigate);
+        ShowSetupCommand = new RelayCommand(ShowSetup, CanNavigate);
         ShowResultsCommand = new RelayCommand(() => Current = Results, CanNavigate);
         ShowExportCommand = new RelayCommand(() => Current = Export, CanNavigate);
     }
@@ -54,7 +55,64 @@ public sealed class ShellViewModel : ObservableObject
 
     public RelayCommand ShowExportCommand { get; }
 
-    private bool CanNavigate() => true;
+    private bool CanNavigate() => !(Current is RunViewModel { IsRunning: true });
+
+    private async void OnRunRequested(object? sender, PrototypeOptions options)
+    {
+        await StartRunAsync(options);
+    }
+
+    private async Task StartRunAsync(PrototypeOptions options)
+    {
+        if (Current is RunViewModel { IsRunning: true })
+        {
+            return;
+        }
+
+        Setup.IsRunning = true;
+        var run = new RunViewModel(options, _runner);
+        run.Completed += OnRunCompleted;
+        run.BackRequested += OnBackRequested;
+        Current = run;
+        await run.RunAsync();
+    }
+
+    private void OnRunCompleted(object? sender, PrototypeResult result)
+    {
+        Setup.IsRunning = false;
+        Results = new ResultsViewModel(result);
+        Current = Results;
+    }
+
+    private void OnBackRequested(object? sender, EventArgs e)
+    {
+        Setup.IsRunning = false;
+        Current = Setup;
+    }
+
+    private void ShowSetup()
+    {
+        Setup.IsRunning = false;
+        Current = Setup;
+    }
+
+    /// <summary>
+    /// Default runner: resolves the worker inside the run so a missing worker surfaces on the run
+    /// screen instead of crashing the shell before a job even starts.
+    /// </summary>
+    private static async Task<PrototypeResult> RunWithResolvedWorker(
+        PrototypeOptions options,
+        CancellationToken cancellationToken,
+        IProgress<RunProgress>? progress)
+    {
+        PrototypeOptions resolved = options with
+        {
+            WorkerPath = string.IsNullOrWhiteSpace(options.WorkerPath)
+                ? WorkerPathResolver.Resolve(null)
+                : options.WorkerPath,
+        };
+        return await PrototypeRunner.RunAsync(resolved, cancellationToken, progress).ConfigureAwait(false);
+    }
 
     private void RefreshNavigation()
     {

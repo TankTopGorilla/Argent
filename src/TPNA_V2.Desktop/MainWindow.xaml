@@ -14,6 +14,9 @@
         <DataTemplate DataType="{x:Type vm:SetupViewModel}">
             <views:SetupView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:RunViewModel}">
+            <views:RunView />
+        </DataTemplate>
         <DataTemplate DataType="{x:Type vm:ResultsViewModel}">
             <views:ResultsView />
         </DataTemplate>
