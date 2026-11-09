@@ -11,8 +11,9 @@ TPNA_V2 nests profile/tube parts into stock lengths. Input: a folder of STEP/IGE
 PartTable cutting list. Output: a nesting plan (per-stock placement), and one STEP file per stock
 containing the **transformed original part solids** — never a boolean-cut stock.
 
-**Status at `v0.3-parametric-visual` (2026-11-08):** working prototype, end-to-end on real CAD —
-every tube fixture nests, exports and renders a plan in seconds.
+**Status at `v0.5-desktop` (2026-11-09):** working prototype with a desktop app, end-to-end on real
+CAD — every tube fixture nests, exports and renders a plan in seconds, and the same pipeline runs
+through the WPF UI (headless-verified and published).
 
 | Area | State |
 |---|---|
@@ -23,11 +24,13 @@ every tube fixture nests, exports and renders a plan in seconds.
 | Prototype CLI | Working: `nest` and `export` commands, Markdown + JSON reports. |
 | STEP export | Working: one file per stock, canonical stock frame, orientation verified on a 60×40 section. |
 | Visual plan | Working: `report.html` beside the Markdown — one inline-SVG bar per stock, parts to scale, gap/clamp/waste shaded, review reasons listed. |
-| GUI / MCP parity | Not started. |
-| Kerf / cut-plane mating | Not modelled; common cuts are a visible Unsupported. |
+| Desktop app | Working: WPF setup → run (phase progress, cancel) → results (native bars, capacity, waste, red shared-cut marker) → export. `--selftest` renders every screen; a published copy runs with the worker beside the exe. |
+| MCP parity | Not started. |
+| Miter/cope shared cuts | Not modelled (`EndCut` has no handedness); square/square shared cuts work. |
 
 Tags: `v0.1-nesting-prototype` (kernel + CLI), `v0.2-step-export` (STEP export),
-`v0.3-parametric-visual` (parametric recognition + `report.html`).
+`v0.3-parametric-visual` (parametric recognition + `report.html`), `v0.4-kerf-common-cuts`,
+`v0.5-desktop` (application library + WPF app).
 
 ---
 
@@ -55,20 +58,29 @@ dotnet run --project src/TPNA_V2.Cli -c Release -- nest \
 
 # export one STEP per stock from the plan
 dotnet run --project src/TPNA_V2.Cli -c Release -- export --plan out/sq/plan.json --out out/sq/stocks
+
+# desktop app (WPF)
+dotnet run --project src/TPNA_V2.Desktop -c Release
+dotnet run --project src/TPNA_V2.Desktop -c Release -- --selftest   # renders every screen, exit 0
+dotnet run --project src/TPNA_V2.Desktop -c Release -- --smoke \
+  "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP" \
+  "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/PartTable 40x40x4.csv" \
+  out/ui-smoke 6000 3 0 false                                        # real job, no window
+bash tools/publish-desktop.sh                                       # publish/ + publish/worker
 ```
 
 CLI exit codes: `0` clean, `1` plan produced but review/unplaced/blocked items exist, `2` run failed.
 `nest` prints one line: `stocks=N unplaced=N blocked=N review=N report=<path>`.
 
 Useful options: `--start-gap <mm>`, `--clamp <mm>`, `--strategy ffd|best-fit|random`, `--format STEP|IGES`,
-`--worker <exe>`, `--timeout <seconds>` (per worker request, default 900), `--common-cuts true` (reports the
-affected parts as blocked — common cuts are not implemented).
+`--worker <exe>`, `--timeout <seconds>` (per worker request, default 900), `--kerf <mm>`,
+`--common-cuts true` (merge square/square ends into one cut).
 
 ---
 
 ## 3. Architecture
 
-Ten projects. **Dependency rule is the architecture** — do not break it:
+Seven source projects (plus tests). **Dependency rule is the architecture** — do not break it:
 
 ```
 TPNA_V2.Domain          pure C#, no CAD/native types. All product rules live here.
@@ -82,13 +94,15 @@ TPNA_V2.Recognition.Isolation   parent-facing boundary: wire protocol + validati
    │        └── TPNA_V2.Recognition.Worker   child process entry (`--request/--response`,
    │                                          `--export/--response`)
    │
-   └── TPNA_V2.Cli              net8.0 host. References Domain + Isolation ONLY.
-                                Never references Geometry; never loads OCCT.
+   └── TPNA_V2.Application      orchestration: runner, report writers, plan reader, export service.
+        ▲                       References Domain + Isolation only. No Geometry types.
+        ├── TPNA_V2.Cli         net8.0 host: args, console, exit codes.
+        └── TPNA_V2.Desktop     WPF. Calls Application; never Geometry, never OCCT types.
 ```
 
-Tests: `TPNA_V2.Domain.Tests`, `TPNA_V2.Cli.Tests`, `TPNA_V2.Recognition.Isolation.Tests`,
-`TPNA_V2.Geometry.IntegrationTests` (real CAD through the worker), `TPNA_V2.TestWorker` (synthetic
-child used by isolation tests).
+Tests: `TPNA_V2.Domain.Tests`, `TPNA_V2.Cli.Tests`, `TPNA_V2.Desktop.Tests`,
+`TPNA_V2.Recognition.Isolation.Tests`, `TPNA_V2.Geometry.IntegrationTests` (real CAD through the
+worker), `TPNA_V2.TestWorker` (synthetic child used by isolation tests).
 
 **Data flow**
 
@@ -238,13 +252,14 @@ RECT stock re-imports and measures `4298.227 mm`, same as the source part.
 
 | Suite | Count | Runtime | Notes |
 |---|---:|---:|---|
-| `TPNA_V2.Domain.Tests` | 116 | <1 s | pure rules: intervals, kernel, validator, binding, repair, frame math |
-| `TPNA_V2.Cli.Tests` | 36 | <1 s | cutting list, resolver, report, plan reader |
+| `TPNA_V2.Domain.Tests` | 129 | <1 s | pure rules: intervals, kernel, validator, kerf, common cuts, binding, repair, frame math |
+| `TPNA_V2.Cli.Tests` | 51 | <1 s | cutting list, resolver, report, plan reader, export record, worker resolution |
+| `TPNA_V2.Desktop.Tests` | 37 | <1 s | MVVM, setup validation, run progress/cancel, results, export, settings |
 | `TPNA_V2.Recognition.Isolation.Tests` | 63 | ~7 s | protocol + process isolation with a synthetic worker |
 | `TPNA_V2.Geometry.IntegrationTests` | 102 | ~33–40 min | real fixtures through the production worker; run at acceptance |
 
-Real-job timings (SQ, 7 parts): ~4 min, dominated by recognition (~1 min/part). That is the known
-Phase-2B debt: the OCCT classifier span on IGES.
+Real-job timings (SQ, 7 definitions / 19 instances): **~2.5 s** since the parametric face read (A6);
+the 360-ray scan is now only a fallback. Desktop `--smoke` end-to-end including export: ~3 s.
 
 TDD is mandatory: write the failing test, run it, see it fail, implement, run it, commit.
 Never commit a red suite.
@@ -359,12 +374,35 @@ part, double-counting the accumulated shift; a run of three merged parts produce
 separations. Fixed in `eb8e94e` by measuring on the original stations, with a four-part regression
 test (two-part tests pass even with the bug).
 
+### 2026-11-09 — application library and desktop app (v0.5)
+
+**E-A–E7**, commits `6f1f543`, `f6a8ea7`, `b0916b9`, `9b6e5e6`, `1a3ab87`, `afc18e1`.
+- Nine files moved to `TPNA_V2.Application` (Domain + Isolation refs only); `ExportCommand` stays a CLI
+  host shell over `ExportService`; `StockBarGeometry` shared with the HTML writer.
+- `RunProgress` (five phases), `AppSettings` + recent jobs, a settings store with injected paths.
+- **Parity gate:** the extracted CLI produced byte-identical `plan.json` (`6ee485e3…`) and
+  `report.md` (`8f8a46d8…`) to `out/sq-kerf0`.
+
+**U1–U10 + fixes**, commits `0f1ce92`, `b3f01ff`, `b6ceaf3`, `2239d38`, `34d3fd9`, `1904ee1`,
+`a271d03`, `20f4fbc`, `f923046`, `77e3703`, `5c6efb8`, `b8e60d6`, `752c93e`, `e5e957c`.
+- WPF shell (rail + four screens), hand-rolled MVVM, zero packages; `--selftest` renders every screen
+  offscreen and asserts 4 bars / 19 part rects / 4 tracks / 1 cut mark.
+- `--smoke` runs the real worker + export headlessly; a published copy under `%TEMP%` returns
+  `stocks=4 unplaced=0 blocked=0 review=0` and `written=4`.
+- Visual defects found by reading the PNGs, not the tests: missing capacity track, invisible shared
+  cut, alternating palette that read as a false signal, 6+1 card wrap, white-on-pale disabled button,
+  "1 common cuts". All fixed and re-rendered.
+- Publishing needed a `ResolveFileToPublish` target for the Occt natives; the app resolves
+  `<base>/worker/` first, proven by renaming it (fails with a clear message, no repo fallback).
+
 ## 12. Backlog
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
 
-**Phase 1 status: DONE 2026-11-09** — kerf + square/square common cuts shipped in `v0.4-kerf-common-cuts`.
-Next: Phase 2 (extract `TPNA_V2.Application`) → Phase 3 (WPF shell).
+**Phase 1: DONE** — kerf + square/square common cuts (`v0.4-kerf-common-cuts`).
+**Phase 2: DONE** — `TPNA_V2.Application` extracted, parity proven.
+**Phase 3: DONE** — WPF app, published (`v0.5-desktop`). Next: Phase 4 (robustness) → Phase 5
+(distribution).
 **Implementation plan:** `.hermes/plans/2026-11-09_202211-application-and-desktop.md` (E1–E7 extraction,
 U1–U10 desktop, with the offscreen-render and published-worker risks handled as named tasks).
 
@@ -461,6 +499,18 @@ UI before real-job validation (you validate through it).
 - **A child agent will launch 10-minute real-CAD suites to self-validate** — a 40-minute slice became
   95 minutes of silence in a `process_manage wait` loop that cannot receive a steer. Give children one
   named test filter and let the controller run the gate.
+- **A `WinExe` has no reliable stdout** — `--selftest`/`--smoke` must write their verdict to a file
+  (`selftest/selftest.txt`, `smoke/smoke.txt`) and signal with the exit code.
+- **WPF's generated `Main` swallows args** — a custom entry point needs `<StartupObject>` and an
+  `App.xaml` without `StartupUri`; otherwise `--selftest` is never seen.
+- **`RenderTargetBitmap` needs measure + arrange + an STA thread** — and a non-white pixel count,
+  because a fully blank 1200×800 PNG is non-zero bytes and passes a size-only check.
+- **Occt natives are copied on build but not on publish** — add a `ResolveFileToPublish` target for
+  `occt/x64/*.dll` and verify the count in `publish/worker/occt/x64` (104 today).
+- **A local `Foreground` on a button beats the template's disabled trigger** — style the button so the
+  disabled label stays legible; the offscreen render caught white-on-pale text.
+- **`FormattableString.Invariant` rejects a concatenation of interpolated strings** (`CS1503`);
+  use `string.Create(CultureInfo.InvariantCulture, $"...")` with a single literal.
 
 ## 14. Where things live
 
@@ -470,7 +520,9 @@ UI before real-job validation (you validate through it).
 | `src/TPNA_V2.Geometry/` | OCCT import, `Recognition/SolidMeasurement.cs`, `Export/PartExporter.cs` |
 | `src/TPNA_V2.Recognition.Isolation/` | wire protocols + validation, `IsolatedPartRecognizer`, `IsolatedExporter`, mapping |
 | `src/TPNA_V2.Recognition.Worker/` | child process: `--request/--response`, `--export/--response` |
-| `src/TPNA_V2.Cli/` | `nest`, `export`, reports, plan reader |
+| `src/TPNA_V2.Application/` | runner, report writers, plan reader, `ExportService`, settings |
+| `src/TPNA_V2.Cli/` | `nest`/`export` host shell (args, console, exit codes) |
+| `src/TPNA_V2.Desktop/` | WPF app: shell, four screens, `--selftest`, `--smoke` |
 | `tests/` | the four suites + synthetic worker |
 | `TestFiles/` | owner's real fixtures + PartTable cutting lists (never edited) |
 | `TubesT_Extraction/` | reverse-engineering evidence and the adoption table |
@@ -481,48 +533,43 @@ UI before real-job validation (you validate through it).
 
 ---
 
-## 15. Session handoff — 2026-11-09
+## 15. Session handoff — 2026-11-09 (v0.5)
 
-**HEAD:** `eb8e94e` · **tag:** `v0.4-kerf-common-cuts` · **tree clean**.
+**HEAD:** tag `v0.5-desktop` · **tree clean**.
 
-**Suites:** Domain **129** · CLI **44** · Isolation **63** · Geometry 102/102 (unchanged since v0.3 —
-no geometry code was touched).
+**Suites:** Domain **129** · CLI **51** · Isolation **63** · Desktop **37** · Geometry 102/102
+(unchanged since v0.3 — no geometry code was touched).
 
 **What works end-to-end**
 
-- All four tube fixtures nest; PIPE includes the coped P3.
-- Kerf is modelled (`gap + kerf` per boundary), common cuts are applied between square ends, and
-  `plan.json` records each shared boundary.
-- SQ acceptance with `--kerf 2 --common-cuts true`: 5 shared boundaries at exactly 2 mm, 4 stocks,
-  export 4/4 with 19 solids.
-- 19-part SQ job: ~2.5 s.
+- CLI: `nest` → `plan.json`/`report.md`/`report.html` → `export` → per-stock STEP, with kerf and
+  common cuts.
+- Desktop: Setup (validation + a message saying what is missing) → Run (phase progress, cancel) →
+  Results (native bars with capacity track, waste, red shared-cut marker) → Export (worker-backed,
+  written/failed list).
+- `--selftest` renders all four screens offscreen and asserts the drawn element counts.
+- `--smoke` runs the real 19-part SQ job headlessly: `stocks=4 unplaced=0 blocked=0 review=0`,
+  export `written=4`, ~3 s.
+- `bash tools/publish-desktop.sh` → `publish/` with `worker/` and 104 Occt natives; the copied folder
+  passes both commands from `%TEMP%`.
 
-**Next task — Phase 2: extract `TPNA_V2.Application`**
-
-Move the runner, report writers, plan reader, export service, cutting list and resolver out of
-`TPNA_V2.Cli` into a `TPNA_V2.Application` library (Domain + Isolation references only). The CLI becomes
-a thin arg-parsing shell. No behaviour change: all suites green and CLI output identical. This is the
-prerequisite for the WPF app — a UI must not reference an Exe.
-
-**Then Phase 3 — WPF shell** (`TPNA_V2.Desktop`): job setup (parts folder, cutting list, stock, gap,
-kerf, start gap, clamp, strategy, common-cuts toggle), per-part progress with cancel, results with
-native stock bars sharing the `StockBarGeometry` math with the HTML writer, export screen, settings
-persistence in `%APPDATA%`, and a hidden `--selftest` that renders every screen headlessly.
+**Next task — Phase 4: import robustness** (multi-solid/compound files, inch units), then real shop
+jobs through the UI, then handedness, then an installer.
 
 **Open decisions**
 
-- UI styling: native WPF with the system theme and zero new packages, or a styled dark shell.
 - Handedness: Left/Right → measured-axis mapping; export is still measured-canonical.
-- Miter/cope shared cuts: need face-level mating proof; square/square only today.
+- Miter/cope shared cuts need face-level mating proof; square/square only today.
+- Installer: MSIX vs folder + shortcut; both are blocked by the Occt.NET license question.
 
 **Known limits to keep honest**
 
 - No end-trim kerf; stock ends are assumed square.
 - No re-fill of space recovered by merging (it becomes waste).
 - Miter and cope shared cuts are not modelled.
-- `_No stocks._` / zero-stock-length branch in `HtmlReportWriter` has no test.
-- Long-session native memory behaviour across many exports unverified.
-- Occt.NET wrapper license still undeclared; blocks distribution to others.
+- Long-session native memory across many exports unverified.
+- Occt.NET wrapper license still undeclared; blocks distributing to others.
+- The narrow-window (4×2) summary layout is coded but only the 1200 px path is render-verified.
 
 **Reproduce**
 
@@ -531,12 +578,12 @@ dotnet build TPNA_V2.sln -c Release
 dotnet test tests/TPNA_V2.Domain.Tests -c Release
 dotnet test tests/TPNA_V2.Cli.Tests -c Release
 dotnet test tests/TPNA_V2.Recognition.Isolation.Tests -c Release
+dotnet test tests/TPNA_V2.Desktop.Tests -c Release
 dotnet test tests/TPNA_V2.Geometry.IntegrationTests -c Release      # ~31 min
 
-dotnet run --project src/TPNA_V2.Cli -c Release -- nest \
-  --parts "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP" \
-  --cutting-list "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/PartTable 40x40x4.csv" \
-  --stock 6000 --gap 3 --kerf 2 --common-cuts true --out out/sq
-dotnet run --project src/TPNA_V2.Cli -c Release -- export \
-  --plan out/sq/plan.json --out out/sq/stocks
+dotnet run --project src/TPNA_V2.Desktop -c Release -- --selftest
+dotnet run --project src/TPNA_V2.Desktop -c Release -- --smoke \
+  "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP" \
+  "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/PartTable 40x40x4.csv" \
+  out/ui-smoke 6000 3 0 false
 ```
