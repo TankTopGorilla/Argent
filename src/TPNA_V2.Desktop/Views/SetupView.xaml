@@ -25,6 +25,25 @@
             <Setter Property="BorderBrush" Value="#D1D5DB" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
+        <!-- The primary action is disabled until the three folders are set. A local
+             Foreground="White" outranks the button template's disabled trigger, which left a
+             white label on a near-white disabled background; the colour lives in the style so
+             the disabled state can darken it. -->
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#2563EB" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="#2563EB" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#E5E7EB" />
+                    <Setter Property="BorderBrush" Value="#D1D5DB" />
+                    <Setter Property="Foreground" Value="#4B5563" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -145,14 +164,9 @@
             <StackPanel HorizontalAlignment="Right" Margin="0,20,0,0">
                 <Button Content="Run job"
                         Command="{Binding RunCommand}"
+                        Style="{StaticResource PrimaryButton}"
                         HorizontalAlignment="Right"
-                        Padding="26,9"
-                        FontSize="14"
-                        FontWeight="SemiBold"
-                        Background="#2563EB"
-                        Foreground="White"
-                        BorderBrush="#2563EB"
-                        Cursor="Hand" />
+                        Padding="26,9" />
                 <TextBlock Text="{Binding ValidationMessage}"
                            Foreground="#6B7280"
                            FontSize="12"
