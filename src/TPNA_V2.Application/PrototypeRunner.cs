@@ -12,9 +12,16 @@ namespace TPNA_V2.Application;
 /// </summary>
 public static class PrototypeRunner
 {
-    public static async Task<PrototypeResult> RunAsync(PrototypeOptions options, CancellationToken cancellationToken)
+    public static async Task<PrototypeResult> RunAsync(
+        PrototypeOptions options,
+        CancellationToken cancellationToken,
+        IProgress<RunProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(options);
+
+        // Each phase is reported as its work starts, not after it: a host UI that only hears
+        // "recognizing" once recognition has already finished cannot show anything meaningful.
+        progress?.Report(new RunProgress("resolving", options.PartsDirectory));
 
         // Validate the run settings first: a bad --stock must fail in milliseconds, not after the
         // whole recognition batch has already run.
@@ -37,6 +44,8 @@ public static class PrototypeRunner
             rowsByStem[stem] = row;
             inputs.Add((new PartDefinitionId(stem), stem, path));
         }
+
+        progress?.Report(new RunProgress("recognizing", $"{inputs.Count} parts"));
 
         var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
         {
@@ -102,6 +111,8 @@ public static class PrototypeRunner
                 jobDefinitions.Add((definition, row));
         }
 
+        progress?.Report(new RunProgress("grouping", $"{jobDefinitions.Count} definitions"));
+
         GroupingOutcome grouping = CrossSectionGrouper.Group(jobDefinitions.Select(j => j.Definition));
 
         var rowByDefinition = jobDefinitions.ToDictionary(
@@ -156,6 +167,7 @@ public static class PrototypeRunner
                 .ToList();
 
             Job job = Job.Create(jobId, group.Identity, settings, requests);
+            progress?.Report(new RunProgress("nesting", job.Id.Value));
             NestOutcome outcome = Nester.Nest(job, new NestingOptions { Strategy = strategy });
             if (!outcome.IsSuccess)
             {
@@ -178,6 +190,8 @@ public static class PrototypeRunner
 
             jobs.Add(ToReport(job, label, outcome));
         }
+
+        progress?.Report(new RunProgress("writing", options.OutputDirectory));
 
         return new PrototypeResult(runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable());
     }
