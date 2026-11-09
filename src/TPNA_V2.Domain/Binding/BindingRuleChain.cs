@@ -23,6 +23,9 @@ public enum BindingRule
     /// <summary>The axial length was measured.</summary>
     LengthKnown,
 
+    /// <summary>Measured and listed lengths differ by a known unit factor (inch, metre).</summary>
+    LengthUnitSuspect,
+
     /// <summary>Both ends were classified (not REVIEW_REQUIRED).</summary>
     EndsClassified,
 }
@@ -57,6 +60,11 @@ public sealed record BindingDecision(
     /// <summary>Cutting-list agreement tolerance, millimetres. A WARNING threshold only — never a product tolerance.</summary>
     public const double CuttingListWarningToleranceMm = 0.5;
 
+    /// <summary>Relative tolerance for recognising a unit factor — a separate, much tighter gate than the warning.</summary>
+    public const double UnitSuspectRelativeTolerance = 0.005;
+
+    private static readonly double[] UnitFactors = { 25.4, 1000.0 };
+
     public static BindingDecision Evaluate(BindingFacts facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
@@ -88,12 +96,26 @@ public sealed record BindingDecision(
         }
         else if (facts.CuttingListLengthMm is > 0)
         {
-            double delta = Math.Abs(facts.LengthMm.Value - facts.CuttingListLengthMm.Value);
-            if (delta > CuttingListWarningToleranceMm)
+            double measured = facts.LengthMm.Value;
+            double listed = facts.CuttingListLengthMm.Value;
+            double ratio = Math.Max(measured, listed) / Math.Min(measured, listed);
+
+            if (TryUnitFactor(ratio, out double factor))
             {
-                warnings.Add(new BindingWarning(
-                    $"cutting list says {facts.CuttingListLengthMm.Value.ToString("F3", CultureInfo.InvariantCulture)} mm, measurement says " +
-                    $"{facts.LengthMm.Value.ToString("F3", CultureInfo.InvariantCulture)} mm (Δ {delta.ToString("F3", CultureInfo.InvariantCulture)} mm) — measurement is authoritative"));
+                failures.Add(new BindingFailure(
+                    BindingRule.LengthUnitSuspect,
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"measurement {measured:F3} mm vs cutting list {listed:F3} mm — ratio {ratio:F3} is about {factor:0.###}×, a unit mismatch, not a length drift")));
+            }
+            else
+            {
+                double delta = Math.Abs(measured - listed);
+                if (delta > CuttingListWarningToleranceMm)
+                {
+                    warnings.Add(new BindingWarning(
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"cutting list says {listed:F3} mm, measurement says {measured:F3} mm (Δ {delta:F3} mm) — measurement is authoritative")));
+                }
             }
         }
 
@@ -107,6 +129,21 @@ public sealed record BindingDecision(
         }
 
         return new BindingDecision(failures.Count == 0, failures.ToImmutableArray(), warnings.ToImmutableArray());
+    }
+
+    private static bool TryUnitFactor(double ratio, out double factor)
+    {
+        foreach (double candidate in UnitFactors)
+        {
+            if (Math.Abs(ratio - candidate) <= candidate * UnitSuspectRelativeTolerance)
+            {
+                factor = candidate;
+                return true;
+            }
+        }
+
+        factor = 0;
+        return false;
     }
 
     /// <summary>One-line operator summary, e.g. "ready" or "contour, length".</summary>
