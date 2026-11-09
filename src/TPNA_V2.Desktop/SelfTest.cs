@@ -31,7 +31,7 @@ internal static class SelfTest
 
     public static int Run()
     {
-        string artifactDirectory = Path.Combine(LocateRepositoryRoot(), "selftest");
+        string artifactDirectory = Path.Combine(RepoRoot.Locate(), "selftest");
         Directory.CreateDirectory(artifactDirectory);
         string renderPngPath = Path.Combine(artifactDirectory, "render.png");
         string setupPngPath = Path.Combine(artifactDirectory, "setup.png");
@@ -236,22 +236,6 @@ internal static class SelfTest
         }
 
         return nonWhite;
-    }
-
-    private static string LocateRepositoryRoot()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "TPNA_V2.sln")))
-            {
-                return directory.FullName;
-            }
-
-            directory = directory.Parent;
-        }
-
-        return Directory.GetCurrentDirectory();
     }
 
     private readonly record struct RenderResult(long Bytes, int NonWhitePixels, bool Pass);
