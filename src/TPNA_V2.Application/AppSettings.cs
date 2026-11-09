@@ -3,8 +3,19 @@ using System.Text.Json;
 namespace TPNA_V2.Application;
 
 /// <summary>
+/// One remembered run: when it started, what it read and how many stock bars the plan needed.
+/// The stock count is only known once nesting has run, so the entry is appended on completion.
+/// </summary>
+public sealed record RecentJob(
+    DateTimeOffset Timestamp,
+    string PartsDirectory,
+    string CuttingListPath,
+    int StockCount);
+
+/// <summary>
 /// The last run's settings, as a host UI remembers them between sessions. Defaults match the CLI
-/// defaults so a first launch with no settings file behaves like an unflagged run.
+/// defaults so a first launch with no settings file behaves like an unflagged run. The recent-job
+/// history lives in the same record, so one file carries both.
 /// </summary>
 public sealed record AppSettings(
     string PartsDirectory = "",
@@ -18,10 +29,53 @@ public sealed record AppSettings(
     string Strategy = "best-fit",
     bool CommonCuts = false)
 {
+    /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
+    public const int MaxRecentJobs = 5;
+
+    /// <summary>The last runs, oldest first.</summary>
+    public RecentJob[] RecentJobs { get; init; } = Array.Empty<RecentJob>();
+
     public static string DirectoryPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TPNA_V2");
 
     public static string FilePath => Path.Combine(DirectoryPath, "settings.json");
+
+    /// <summary>
+    /// The same settings with <paramref name="job"/> as the newest run. The list never grows past
+    /// <see cref="MaxRecentJobs"/>: the oldest entries are trimmed first.
+    /// </summary>
+    public AppSettings WithRecentJob(RecentJob job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+
+        RecentJob[] trimmed = RecentJobs
+            .Append(job)
+            .Skip(Math.Max(0, RecentJobs.Length + 1 - MaxRecentJobs))
+            .ToArray();
+
+        return this with { RecentJobs = trimmed };
+    }
+
+    /// <summary>
+    /// Value equality including the history. A record compares an array member by reference, so
+    /// without this two settings loaded from the same file would compare unequal.
+    /// </summary>
+    public bool Equals(AppSettings? other) =>
+        other is not null
+        && PartsDirectory == other.PartsDirectory
+        && CuttingListPath == other.CuttingListPath
+        && OutputDirectory == other.OutputDirectory
+        && StockLengthMm.Equals(other.StockLengthMm)
+        && StartGapMm.Equals(other.StartGapMm)
+        && InterPartGapMm.Equals(other.InterPartGapMm)
+        && RightClampDeadzoneMm.Equals(other.RightClampDeadzoneMm)
+        && KerfMm.Equals(other.KerfMm)
+        && Strategy == other.Strategy
+        && CommonCuts == other.CommonCuts
+        && RecentJobs.AsSpan().SequenceEqual(other.RecentJobs);
+
+    public override int GetHashCode() =>
+        HashCode.Combine(PartsDirectory, CuttingListPath, OutputDirectory, StockLengthMm, Strategy, CommonCuts);
 }
 
 /// <summary>
@@ -47,7 +101,14 @@ public static class AppSettingsStore
                 return new AppSettings();
 
             string json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<AppSettings>(json, ReadOptions) ?? new AppSettings();
+            AppSettings settings =
+                JsonSerializer.Deserialize<AppSettings>(json, ReadOptions) ?? new AppSettings();
+
+            // A hand-edited or half-written file can name the history as null; treat it as empty
+            // so callers can append without a null check of their own.
+            return settings.RecentJobs is null
+                ? settings with { RecentJobs = Array.Empty<RecentJob>() }
+                : settings;
         }
         catch (Exception)
         {

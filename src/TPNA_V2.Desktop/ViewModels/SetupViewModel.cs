@@ -16,6 +16,7 @@ public sealed class SetupViewModel : ObservableObject
 
     private readonly Func<string?> _pickFolder;
     private readonly Func<string?> _pickCuttingList;
+    private readonly Action<AppSettings>? _persist;
 
     private string _partsDirectory;
     private string _cuttingListPath;
@@ -28,19 +29,22 @@ public sealed class SetupViewModel : ObservableObject
     private string _strategy;
     private bool _allowCommonCuts;
     private bool _isRunning;
+    private RecentJob[] _recentJobs;
 
     public SetupViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList)
-        : this(pickFolder, pickCuttingList, AppSettingsStore.Load())
+        : this(pickFolder, pickCuttingList, AppSettingsStore.Load(), AppSettingsStore.Save)
     {
     }
 
     public SetupViewModel(
         Func<string?> pickFolder,
         Func<string?> pickCuttingList,
-        AppSettings defaults)
+        AppSettings defaults,
+        Action<AppSettings>? persist = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _pickCuttingList = pickCuttingList ?? throw new ArgumentNullException(nameof(pickCuttingList));
+        _persist = persist;
 
         _partsDirectory = defaults.PartsDirectory;
         _cuttingListPath = defaults.CuttingListPath;
@@ -52,6 +56,7 @@ public sealed class SetupViewModel : ObservableObject
         _kerfMm = defaults.KerfMm;
         _strategy = defaults.Strategy;
         _allowCommonCuts = defaults.CommonCuts;
+        _recentJobs = defaults.RecentJobs;
 
         BrowsePartsCommand = new RelayCommand(BrowseParts);
         BrowseCuttingListCommand = new RelayCommand(BrowseCuttingList);
@@ -248,8 +253,45 @@ public sealed class SetupViewModel : ObservableObject
             return;
         }
 
+        // The run has been accepted: remember the fields that produced it before the worker
+        // starts, so a crash or a cancel still leaves the setup the user typed.
+        _persist?.Invoke(Snapshot());
         RunRequested?.Invoke(this, BuildOptions());
     }
+
+    /// <summary>
+    /// Remembers a completed run. The stock count is only known after nesting, so it is the
+    /// shell that calls this once a run has returned a result.
+    /// </summary>
+    public void RecordCompletedRun(int stockCount)
+    {
+        if (_persist is null)
+        {
+            return;
+        }
+
+        AppSettings next = Snapshot().WithRecentJob(
+            new RecentJob(DateTimeOffset.Now, PartsDirectory, CuttingListPath, stockCount));
+
+        _recentJobs = next.RecentJobs;
+        _persist(next);
+    }
+
+    /// <summary>The settings file view of the fields, carrying the history the session loaded.</summary>
+    private AppSettings Snapshot() => new(
+        PartsDirectory: PartsDirectory,
+        CuttingListPath: CuttingListPath,
+        OutputDirectory: OutputDirectory,
+        StockLengthMm: StockLengthMm,
+        StartGapMm: StartGapMm,
+        InterPartGapMm: InterPartGapMm,
+        RightClampDeadzoneMm: RightClampDeadzoneMm,
+        KerfMm: KerfMm,
+        Strategy: Strategy,
+        CommonCuts: AllowCommonCuts)
+    {
+        RecentJobs = _recentJobs,
+    };
 
     /// <summary>The exact run configuration the fields describe.</summary>
     public PrototypeOptions BuildOptions() => new(

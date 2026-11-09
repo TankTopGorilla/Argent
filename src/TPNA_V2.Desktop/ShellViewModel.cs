@@ -16,6 +16,7 @@ public sealed class ShellViewModel : ObservableObject
 {
     private readonly PrototypeRun _runner;
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
+    private readonly string? _settingsPath;
     private object _current;
     private ExportViewModel _export;
 
@@ -23,11 +24,15 @@ public sealed class ShellViewModel : ObservableObject
         Func<string?> pickFolder,
         Func<string?> pickCuttingList,
         PrototypeRun? runner = null,
-        Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null)
+        Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null,
+        string? settingsPath = null)
     {
         _runner = runner ?? RunWithResolvedWorker;
         _exportRun = exportRun ?? RunExportWithResolvedWorker;
-        Setup = new SetupViewModel(pickFolder, pickCuttingList, AppSettingsStore.Load());
+        _settingsPath = settingsPath;
+
+        AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
+        Setup = new SetupViewModel(pickFolder, pickCuttingList, settings, SaveSettings);
         Results = new ResultsViewModel(null);
         _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
@@ -92,6 +97,7 @@ public sealed class ShellViewModel : ObservableObject
     private void OnRunCompleted(object? sender, PrototypeResult result)
     {
         Setup.IsRunning = false;
+        Setup.RecordCompletedRun(result.TotalStocks);
         Results = new ResultsViewModel(result);
         Export = CreateExport(result);
         Current = Results;
@@ -146,6 +152,11 @@ public sealed class ShellViewModel : ObservableObject
 
     private ExportViewModel CreateExport(PrototypeResult? result) =>
         new(_exportRun, Setup.OutputDirectory, result);
+
+    /// <summary>The settings file this shell remembers through; null means the machine default.</summary>
+    private string SettingsPath => _settingsPath ?? AppSettings.FilePath;
+
+    private void SaveSettings(AppSettings settings) => AppSettingsStore.SaveTo(SettingsPath, settings);
 
     private void RefreshNavigation()
     {
