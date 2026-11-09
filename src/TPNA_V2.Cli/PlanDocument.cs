@@ -12,7 +12,8 @@ public sealed record ExportPlan(
     double InterPartGapMm,
     double RightClampDeadzoneMm,
     ImmutableArray<PlanDefinition> Definitions,
-    ImmutableArray<PlanJob> Jobs);
+    ImmutableArray<PlanJob> Jobs,
+    double KerfMm = 0);
 
 /// <summary>One definition: its identity, its quantity and the CAD file it was measured from.</summary>
 public sealed record PlanDefinition(string Id, string Name, int Quantity, string? SourcePath, bool PlacementReady);
@@ -35,9 +36,10 @@ public sealed record PlanPlacement(string InstanceId, string DefinitionId, doubl
 /// names an unknown definition, a placement-ready definition without a source path (every
 /// plan written before export provenance existed), a non-positive or non-finite length, a
 /// placement that leaves the usable window (the start gap, the stock length or the right
-/// clamp deadzone), two parts closer than the inter-part gap or one instance twice on the
-/// same stock, or a plan with no stock at all. A job with no stocks is not a failure: every
-/// part of it was too long to fit, so it is skipped with a warning.</para>
+/// clamp deadzone), two parts closer than the inter-part gap plus the kerf (or than one kerf
+/// where the cut is shared), a shared-cut partner that is not the left neighbour, one
+/// instance twice on the same stock, or a plan with no stock at all. A job with no stocks is
+/// not a failure: every part of it was too long to fit, so it is skipped with a warning.</para>
 ///
 /// <para>Keys are matched case-insensitively because the writer's key casing is a
 /// serialization detail, not part of the contract.</para>
@@ -99,8 +101,11 @@ public static class PlanDocument
         double startGapMm = ReadGap(settings.StartGapMm, "settings.startGapMm");
         double interPartGapMm = ReadGap(settings.InterPartGapMm, "settings.interPartGapMm");
         double rightClampDeadzoneMm = ReadGap(settings.RightClampDeadzoneMm, "settings.rightClampDeadzoneMm");
+        // A plan written before kerf was recorded has no key at all; zero is the width those
+        // plans were nested with.
+        double kerfMm = ReadGap(settings.KerfMm, "settings.kerfMm");
 
-        var window = new StockWindow(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm);
+        var window = new StockWindow(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm, kerfMm);
 
         ImmutableArray<PlanDefinition> definitions = ReadDefinitions(dto.Definitions);
         ImmutableArray<PlanJob> jobs = ReadJobs(dto.Jobs, definitions, window);
@@ -110,7 +115,7 @@ public static class PlanDocument
 
         return new ExportPlan(
             strategy, format, stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm,
-            definitions, jobs);
+            definitions, jobs, kerfMm);
     }
 
     private static double ReadGap(double? value, string field)
@@ -226,9 +231,11 @@ public static class PlanDocument
 
     /// <summary>
     /// Reads one stock's placements and enforces what an export needs to be physical: no
-    /// instance twice on the same bar, and every part after its predecessor plus the
-    /// inter-part gap. The result is ordered by start, so a hand-edited file cannot put the
-    /// machine's cut sequence out of order.
+    /// instance twice on the same bar, and the separation a real cut leaves behind. Two
+    /// separately cut neighbours need the inter-part gap plus one kerf; a boundary whose cut is
+    /// shared needs one kerf, and its partner must be the placement immediately to its left —
+    /// the plan records a shared cut once, on the right-hand placement. The result is ordered by
+    /// start, so a hand-edited file cannot put the machine's cut sequence out of order.
     /// </summary>
     private static ImmutableArray<PlanPlacement> ReadStockPlacements(
         PlacementDto[] source,
@@ -236,17 +243,21 @@ public static class PlanDocument
         string stockWhere,
         StockWindow window)
     {
-        var placements = ImmutableArray.CreateBuilder<PlanPlacement>(source.Length);
+        var placements = new List<(PlanPlacement Placement, string? CommonCutPartnerId)>(source.Length);
         for (int p = 0; p < source.Length; p++)
-            placements.Add(ReadPlacement(source[p], definitions, stockWhere, p, window));
+        {
+            PlacementDto? dto = source[p];
+            PlanPlacement placement = ReadPlacement(dto, definitions, stockWhere, p, window);
+            // ReadPlacement rejects a null entry, so dto is non-null here.
+            placements.Add((placement, dto!.CommonCutPartnerId));
+        }
 
-        ImmutableArray<PlanPlacement> ordered = placements
-            .ToImmutable()
-            .OrderBy(placement => placement.StartMm)
-            .ToImmutableArray();
+        (PlanPlacement Placement, string? CommonCutPartnerId)[] ordered = placements
+            .OrderBy(entry => entry.Placement.StartMm)
+            .ToArray();
 
         var seenInstances = new HashSet<string>(StringComparer.Ordinal);
-        foreach (PlanPlacement placement in ordered)
+        foreach ((PlanPlacement placement, _) in ordered)
         {
             if (!seenInstances.Add(placement.InstanceId))
             {
@@ -257,22 +268,31 @@ public static class PlanDocument
 
         for (int i = 1; i < ordered.Length; i++)
         {
-            PlanPlacement previous = ordered[i - 1];
-            PlanPlacement current = ordered[i];
-            double previousEndMm = previous.StartMm + previous.LengthMm;
-            double earliestStartMm = previousEndMm + window.InterPartGapMm;
+            PlanPlacement previous = ordered[i - 1].Placement;
+            PlanPlacement current = ordered[i].Placement;
+            string? commonCutPartnerId = ordered[i].CommonCutPartnerId;
 
-            if (current.StartMm < earliestStartMm - ContainmentEpsilonMm)
+            double actual = current.StartMm - (previous.StartMm + previous.LengthMm);
+            double required = commonCutPartnerId is null
+                ? window.InterPartGapMm + window.KerfMm
+                : window.KerfMm;
+
+            if (actual < required - ContainmentEpsilonMm)
             {
                 throw new InvalidDataException(
-                    $"{stockWhere}: placement '{current.InstanceId}' starts at " +
-                    $"{current.StartMm:F6} mm, before placement '{previous.InstanceId}' ends at " +
-                    $"{previousEndMm:F6} mm plus the inter-part gap {window.InterPartGapMm:F6} mm " +
-                    $"(earliest start {earliestStartMm:F6} mm)");
+                    $"{stockWhere}: placement '{current.InstanceId}' starts {actual:F6} mm after the previous part, " +
+                    $"below the required {required:F6} mm");
+            }
+
+            if (commonCutPartnerId is not null && commonCutPartnerId != previous.InstanceId)
+            {
+                throw new InvalidDataException(
+                    $"{stockWhere}: placement '{current.InstanceId}' names shared-cut partner '{commonCutPartnerId}' " +
+                    $"but its left neighbour is '{previous.InstanceId}'");
             }
         }
 
-        return ordered;
+        return ordered.Select(entry => entry.Placement).ToImmutableArray();
     }
 
     private static PlanPlacement ReadPlacement(
@@ -341,13 +361,15 @@ public static class PlanDocument
     /// <summary>
     /// The usable window one stock offers, as the plan records it: the machine cannot use
     /// <c>[0, StartGapMm)</c> nor <c>(StockLengthMm - RightClampDeadzoneMm, StockLengthMm]</c>,
-    /// and two parts on the same stock must be at least <see cref="InterPartGapMm"/> apart.
+    /// and two parts on the same stock must be at least <see cref="InterPartGapMm"/> plus
+    /// <see cref="KerfMm"/> apart — or <see cref="KerfMm"/> apart where one cut is shared.
     /// </summary>
     private readonly record struct StockWindow(
         double StockLengthMm,
         double StartGapMm,
         double InterPartGapMm,
-        double RightClampDeadzoneMm)
+        double RightClampDeadzoneMm,
+        double KerfMm)
     {
         public double UsableEndMm => StockLengthMm - RightClampDeadzoneMm;
     }
@@ -369,6 +391,7 @@ public static class PlanDocument
         public double? StartGapMm { get; set; }
         public double? InterPartGapMm { get; set; }
         public double? RightClampDeadzoneMm { get; set; }
+        public double? KerfMm { get; set; }
     }
 
     private sealed class DefinitionDto
@@ -398,5 +421,8 @@ public static class PlanDocument
         public string? DefinitionId { get; set; }
         public double? LengthMm { get; set; }
         public double? StartMm { get; set; }
+
+        /// <summary>The left neighbour this boundary shares its cut with, when the nester merged it.</summary>
+        public string? CommonCutPartnerId { get; set; }
     }
 }

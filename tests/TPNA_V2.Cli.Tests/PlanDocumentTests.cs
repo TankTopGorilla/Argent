@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using TPNA_V2.Cli;
 
@@ -260,7 +260,7 @@ public class PlanDocumentTests
 
         InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
         Assert.Contains("A#2", ex.Message);
-        Assert.Contains("inter-part gap", ex.Message);
+        Assert.Contains("starts -500.000000 mm after the previous part", ex.Message);
     }
 
     [Fact]
@@ -313,6 +313,89 @@ public class PlanDocumentTests
         Assert.Equal("A#1", stock.Placements[0].InstanceId);
         Assert.Equal(10, stock.Placements[0].StartMm);
         Assert.Equal("A#2", stock.Placements[1].InstanceId);
+    }
+
+    [Fact]
+    public void A_separation_of_gap_plus_kerf_loads()
+    {
+        // gap 3 + kerf 2 = 5 mm between two separately cut neighbours.
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1005, "endMm": 2005 }
+            """,
+            extraSettings: """ , "interPartGapMm": 3, "kerfMm": 2"""));
+
+        ExportPlan plan = PlanDocument.Load(path);
+
+        Assert.Equal(2, plan.KerfMm);
+        Assert.Equal(2, Assert.Single(Assert.Single(plan.Jobs).Stocks).Placements.Length);
+    }
+
+    [Fact]
+    public void A_separation_below_gap_plus_kerf_is_rejected()
+    {
+        // 3 mm where the settings require one gap plus one kerf: 5 mm.
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1003, "endMm": 2003 }
+            """,
+            extraSettings: """ , "interPartGapMm": 3, "kerfMm": 2"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#2", ex.Message);
+        Assert.Contains("below the required 5.000000 mm", ex.Message);
+    }
+
+    [Fact]
+    public void A_shared_cut_needs_only_one_kerf()
+    {
+        // 2 mm is below gap + kerf, but one cut serves both neighbours, so one kerf is enough.
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1002, "endMm": 2002,
+              "commonCutPartnerId": "A#1" }
+            """,
+            extraSettings: """ , "interPartGapMm": 3, "kerfMm": 2"""));
+
+        ExportPlan plan = PlanDocument.Load(path);
+
+        Assert.Equal(2, Assert.Single(Assert.Single(plan.Jobs).Stocks).Placements.Length);
+    }
+
+    [Fact]
+    public void A_shared_cut_closer_than_one_kerf_is_rejected()
+    {
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1001, "endMm": 2001,
+              "commonCutPartnerId": "A#1" }
+            """,
+            extraSettings: """ , "interPartGapMm": 3, "kerfMm": 2"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#2", ex.Message);
+        Assert.Contains("below the required 2.000000 mm", ex.Message);
+    }
+
+    [Fact]
+    public void A_plan_without_kerf_still_loads_when_the_separations_equal_the_gap()
+    {
+        // An artefact written before kerf was recorded: no kerfMm key at all.
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 1000, "startMm": 1003, "endMm": 2003 }
+            """,
+            extraSettings: """ , "interPartGapMm": 3"""));
+
+        ExportPlan plan = PlanDocument.Load(path);
+
+        Assert.Equal(0, plan.KerfMm);
+        Assert.Equal(2, Assert.Single(Assert.Single(plan.Jobs).Stocks).Placements.Length);
     }
 
     /// <summary>
