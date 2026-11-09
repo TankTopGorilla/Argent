@@ -1,3 +1,4 @@
+using TPNA_V2.Application;
 using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Cli.Tests;
@@ -27,7 +28,7 @@ public class ExportRecordTests
         var response = new ExportResponse(
             ExportProtocol.ProtocolVersion, "abc123", new[] { Failed(0, "job-a") });
 
-        string json = ExportCommand.BuildRecordJson(response);
+        string json = ExportService.BuildRecordJson(response);
 
         Assert.DoesNotContain("NaN", json, StringComparison.Ordinal);
         Assert.Contains("\"bBoxXMin\": null", json, StringComparison.Ordinal);
@@ -41,7 +42,7 @@ public class ExportRecordTests
         var response = new ExportResponse(
             ExportProtocol.ProtocolVersion, "abc123", new[] { Written(0, "job-a") });
 
-        string json = ExportCommand.BuildRecordJson(response);
+        string json = ExportService.BuildRecordJson(response);
 
         Assert.Contains("\"bBoxXMin\": -1.5", json, StringComparison.Ordinal);
         Assert.Contains("\"bBoxXMax\": 259.5", json, StringComparison.Ordinal);
@@ -60,7 +61,7 @@ public class ExportRecordTests
             ExportProtocol.ProtocolVersion, "abc123",
             new[] { Written(0, "job-a"), Failed(1, "job-b") });
 
-        string json = ExportCommand.BuildRecordJson(response);
+        string json = ExportService.BuildRecordJson(response);
 
         Assert.Contains($"\"protocolVersion\": \"{ExportProtocol.ProtocolVersion}\"", json, StringComparison.Ordinal);
         Assert.Contains("\"correlationId\": \"abc123\"", json, StringComparison.Ordinal);

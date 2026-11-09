@@ -1,0 +1,169 @@
+using System.Text;
+using System.Text.Json;
+using TPNA_V2.Recognition.Isolation.Export;
+
+namespace TPNA_V2.Application;
+
+/// <summary>What one export produced: the worker's response and the record written beside the files.</summary>
+public sealed record ExportRunResult(ExportResponse Response, string RecordPath);
+
+/// <summary>
+/// One export, host-agnostic: project the plan onto the export wire, run one isolated worker
+/// exchange, write the machine-readable record beside the stock files.
+///
+/// <para><b>No re-recognition, no re-nesting.</b> The plan carries every definition's source
+/// path and every placement's definition, station and planned length, so export is a
+/// projection of the plan: build the request, run one exchange, report what it wrote. The
+/// parent never loads the CAD runtime.</para>
+///
+/// <para><b>No exit codes.</b> The host decides what a partial batch means; this service only
+/// reports the response, so the CLI and the desktop cannot disagree about the export itself.</para>
+/// </summary>
+public static class ExportService
+{
+    /// <summary>The machine-readable record of one export, written beside the stock files.</summary>
+    public const string RecordFileName = "export.json";
+
+    private static readonly JsonSerializerOptions RecordOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    /// <summary>Loads the plan, exports every stock, writes export.json, returns the response.</summary>
+    public static async Task<ExportRunResult> RunAsync(
+        string planPath,
+        string outputDirectory,
+        string workerPath,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        // A record from an earlier run must never be mistaken for this run's output: if the
+        // exchange below dies, no export.json may be left behind claiming a result set.
+        DeleteStaleRecord(outputDirectory);
+
+        ExportPlan plan = PlanDocument.Load(planPath);
+        ExportRequest request = BuildRequest(plan, outputDirectory);
+
+        var exporter = new IsolatedExporter(new ExportOptions
+        {
+            WorkerPath = workerPath,
+            Timeout = timeout,
+        });
+
+        IReadOnlyList<ExportStockResultDto> results =
+            await exporter.ExportAsync(request, cancellationToken).ConfigureAwait(false);
+
+        var response = new ExportResponse(
+            ExportProtocol.ProtocolVersion, request.CorrelationId, results.ToArray());
+        string recordPath = Path.Combine(outputDirectory, RecordFileName);
+        WriteRecordBestEffort(recordPath, response);
+        return new ExportRunResult(response, recordPath);
+    }
+
+    /// <summary>
+    /// Projects the plan onto the export wire. The plan reader has already proven every
+    /// placement names a definition with an absolute source path, so the lookups here are
+    /// total; a missing one would be a reader bug, not user input.
+    /// </summary>
+    internal static ExportRequest BuildRequest(ExportPlan plan, string outputDirectory)
+    {
+        var byDefinition = plan.Definitions.ToDictionary(d => d.Id, StringComparer.Ordinal);
+
+        ExportStockDto[] stocks = plan.Jobs
+            .SelectMany(job => job.Stocks.Select(stock => new ExportStockDto(
+                stock.Index,
+                job.Id,
+                plan.StockLengthMm,
+                stock.Placements.Select(p => new ExportItemDto(
+                    p.InstanceId,
+                    byDefinition[p.DefinitionId].SourcePath!,
+                    p.StartMm,
+                    p.LengthMm)).ToArray())))
+            .ToArray();
+
+        return new ExportRequest(
+            ExportProtocol.ProtocolVersion,
+            Guid.NewGuid().ToString("N"),
+            outputDirectory,
+            stocks);
+    }
+
+    /// <summary>
+    /// Deletes a record left by an earlier run before the exchange starts, so a run that dies
+    /// mid-flight cannot leave a stale <c>export.json</c> looking like its result.
+    /// </summary>
+    private static void DeleteStaleRecord(string outputDirectory)
+    {
+        string path = Path.Combine(outputDirectory, RecordFileName);
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Deleting is best-effort; the write below still overwrites the file in place.
+            Console.Error.WriteLine("warning: could not remove stale export.json: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Writes the record beside the stock files. The record is a convenience; failing to write
+    /// it is a warning, never a failed batch, so it must not fail the export.
+    /// </summary>
+    private static void WriteRecordBestEffort(string recordPath, ExportResponse response)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(recordPath)!);
+
+            File.WriteAllText(
+                recordPath,
+                BuildRecordJson(response),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("warning: could not write export.json: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The record projection of one stock. Bounds are nullable because a failed stock carries
+    /// <c>double.NaN</c> on the wire (the fail-closed sentinel), and a record that refuses to
+    /// serialize would erase the "a stock failed, reason printed" contract.
+    /// </summary>
+    private sealed record RecordStock(
+        int Index, string JobId, string Status, string? FailureReason, string? Path,
+        int PlacedCount, int SolidCount,
+        double? BBoxXMin, double? BBoxXMax, double? BBoxYMin,
+        double? BBoxYMax, double? BBoxZMin, double? BBoxZMax,
+        string[] Warnings);
+
+    /// <summary>
+    /// Serializes the record with the same top-level shape as the wire response, but with
+    /// <c>null</c> bounds for every stock that was not written.
+    /// </summary>
+    internal static string BuildRecordJson(ExportResponse response)
+    {
+        RecordStock[] stocks = response.Results.Select(r => new RecordStock(
+            r.Index, r.JobId, r.Status, r.FailureReason, r.Path,
+            r.PlacedCount, r.SolidCount,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxXMin : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxXMax : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxYMin : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxYMax : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxZMin : null,
+            r.Status == ExportProtocol.WrittenStatus ? r.BBoxZMax : null,
+            r.Warnings)).ToArray();
+
+        return JsonSerializer.Serialize(
+            new
+            {
+                protocolVersion = response.ProtocolVersion,
+                correlationId = response.CorrelationId,
+                results = stocks,
+            },
+            RecordOptions);
+    }
+}
