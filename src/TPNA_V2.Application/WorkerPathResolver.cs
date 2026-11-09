@@ -1,13 +1,19 @@
 namespace TPNA_V2.Application;
 
 /// <summary>
-/// Locates the isolated recognition worker. Explicit path wins; otherwise the repo root is
-/// found by walking up to <c>TPNA_V2.sln</c> and the Release worker is used. A missing
-/// worker is a hard error with the build command in the message — never a silent fallback.
+/// Locates the isolated recognition worker. Explicit path wins; then the publish layout
+/// (<c>&lt;app&gt;/worker</c>, then <c>&lt;app&gt;/../worker</c>), so a copied publish folder runs
+/// without the repo; finally the repo root found by walking up to <c>TPNA_V2.sln</c> for
+/// <c>dotnet run</c>. A missing worker is a hard error with the build command in the message —
+/// never a silent fallback.
 /// </summary>
 public static class WorkerPathResolver
 {
-    public static string Resolve(string? explicitPath)
+    private const string WorkerExeName = "TPNA_V2.Recognition.Worker.exe";
+
+    public static string Resolve(string? explicitPath) => Resolve(explicitPath, AppContext.BaseDirectory);
+
+    internal static string Resolve(string? explicitPath, string baseDirectory)
     {
         if (!string.IsNullOrWhiteSpace(explicitPath))
         {
@@ -17,13 +23,19 @@ public static class WorkerPathResolver
             return full;
         }
 
-        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        foreach (string candidate in PublishedCandidates(baseDirectory))
+        {
+            if (File.Exists(candidate)) return candidate;
+        }
+
+        DirectoryInfo? dir = new(Path.GetFullPath(baseDirectory));
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "TPNA_V2.sln")))
             dir = dir.Parent;
 
         if (dir is null)
             throw new InvalidOperationException(
-                "TPNA_V2.sln not found above the CLI output directory; pass --worker <path>");
+                $"recognition worker not found beside the application ('{Path.Combine(Path.GetFullPath(baseDirectory), "worker")}') " +
+                "and TPNA_V2.sln not found above it; pass --worker <path>");
 
         foreach (string configuration in new[] { "Release", "Debug" })
         {
@@ -35,5 +47,17 @@ public static class WorkerPathResolver
 
         throw new FileNotFoundException(
             "recognition worker not built; run 'dotnet build TPNA_V2.sln -c Release' or pass --worker <path>");
+    }
+
+    /// <summary>
+    /// The two worker locations a published app uses, in order: the worker folder shipped beside
+    /// the desktop exe (<c>publish/worker</c>), then a launcher-style layout one level up
+    /// (<c>app/../worker</c>). Neither has a solution file to walk to.
+    /// </summary>
+    internal static IEnumerable<string> PublishedCandidates(string baseDirectory)
+    {
+        string applicationDirectory = Path.GetFullPath(baseDirectory);
+        yield return Path.Combine(applicationDirectory, "worker", WorkerExeName);
+        yield return Path.GetFullPath(Path.Combine(applicationDirectory, "..", "worker", WorkerExeName));
     }
 }

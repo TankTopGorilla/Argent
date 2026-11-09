@@ -27,4 +27,17 @@
     <ProjectReference Include="..\TPNA_V2.Recognition.Isolation\TPNA_V2.Recognition.Isolation.csproj" />
   </ItemGroup>
 
+  <!-- Occt.NET's own targets copy the native tree into the BUILD output only; publish has no
+       item for it, so a published worker would start and then fail at the first OCCT call.
+       Reuse the package's own file list and place it at worker/occt/x64, the layout the build
+       output already has and the worker probes next to itself. -->
+  <Target Name="PublishOcctInteropFiles" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(OcctInteropFilesX64)">
+        <RelativePath>occt\x64\%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>

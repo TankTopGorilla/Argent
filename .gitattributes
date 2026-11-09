@@ -2,3 +2,6 @@
 /TestFiles/**/naming/**/*.step  binary
 /TestFiles/**/naming/**/*.igs   binary
 /TestFiles/**/naming/**/*.csv   -text
+
+# Shell scripts must stay LF even on a core.autocrlf=true checkout; a CRLF shebang will not run.
+*.sh text eol=lf
