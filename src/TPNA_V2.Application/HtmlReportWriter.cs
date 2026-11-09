@@ -16,9 +16,6 @@ public static class HtmlReportWriter
     private const int BarTop = 8;
     private const int BarHeight = 30;
 
-    // A 50 mm offcut on a 6 m bar is 8 px wide; anything below this would disappear.
-    private const double MinPartWidth = 2;
-
     private static readonly string[] PartFills =
     {
         "#4f7cac", "#5b9e8f", "#b07aa1", "#c98b3e", "#7a8f4a", "#8d7fb5",
@@ -158,18 +155,21 @@ public static class HtmlReportWriter
                 $"<title>Right clamp {Mm(settings.RightClampDeadzoneMm)} mm</title></rect>");
         }
 
-        for (int i = 0; i < rows.Length; i++)
+        // Part rects share their scaling with the desktop UI; only the drawing lives here.
+        var segments = StockBarGeometry.Build(
+            rows.Select(r => (r.InstanceId, r.StartMm, r.LengthMm, SharedCutBefore: false)),
+            stockLength,
+            ViewBoxWidth);
+
+        for (int i = 0; i < segments.Length; i++)
         {
-            PlacedRow row = rows[i];
-            double x = Math.Max(0, row.StartMm / stockLength * ViewBoxWidth);
-            // Narrow parts keep a visible sliver: a 2 px minimum, never a zero-width rect.
-            double width = Math.Max(MinPartWidth, row.LengthMm / stockLength * ViewBoxWidth);
-            string end = Mm(row.StartMm + row.LengthMm);
+            StockBarSegment segment = segments[i];
+            string end = Mm(segment.StartMm + segment.LengthMm);
 
             El(sb,
-                $"<rect class=\"part p{Int(i % PartFills.Length)}\" x=\"{Mm(x)}\" y=\"{BarTop}\" " +
-                $"width=\"{Mm(width)}\" height=\"{BarHeight}\">" +
-                $"<title>{Escape(row.InstanceId)} · {Mm(row.LengthMm)} mm · {Mm(row.StartMm)}–{end}</title></rect>");
+                $"<rect class=\"part p{Int(i % PartFills.Length)}\" x=\"{Mm(segment.X)}\" y=\"{BarTop}\" " +
+                $"width=\"{Mm(segment.Width)}\" height=\"{BarHeight}\">" +
+                $"<title>{Escape(segment.InstanceId)} · {Mm(segment.LengthMm)} mm · {Mm(segment.StartMm)}–{end}</title></rect>");
         }
 
         El(sb, "</svg>");
