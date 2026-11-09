@@ -26,18 +26,29 @@ public sealed record JobSettings
     /// <summary>Job-wide opt-in: valid mating cuts may touch at 0 mm (PRD §4).</summary>
     public bool AllowCommonCuts { get; }
 
+    /// <summary>Cut width removed at every cut (mm). Zero means kerf is not modelled.</summary>
+    public double KerfMm { get; }
+
+    /// <summary>
+    /// Separation required between two separately-cut neighbouring parts: the requested
+    /// clearance plus the material the cut removes before the next part begins.
+    /// </summary>
+    public double SeparationMm => InterPartGapMm + KerfMm;
+
     public JobSettings(
         double stockLengthMm,
         double startGapMm,
         double interPartGapMm,
         double rightClampDeadzoneMm,
-        bool allowCommonCuts = false)
+        bool allowCommonCuts = false,
+        double kerfMm = 0)
     {
         if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
             throw new ArgumentException("Stock length must be finite and positive.", nameof(stockLengthMm));
         ValidateNonNegative(startGapMm, nameof(startGapMm));
         ValidateNonNegative(interPartGapMm, nameof(interPartGapMm));
         ValidateNonNegative(rightClampDeadzoneMm, nameof(rightClampDeadzoneMm));
+        ValidateNonNegative(kerfMm, nameof(kerfMm));
         if (startGapMm + rightClampDeadzoneMm >= stockLengthMm)
         {
             throw new ArgumentException(
@@ -50,6 +61,7 @@ public sealed record JobSettings
         InterPartGapMm = interPartGapMm;
         RightClampDeadzoneMm = rightClampDeadzoneMm;
         AllowCommonCuts = allowCommonCuts;
+        KerfMm = kerfMm;
     }
 
     /// <summary>X where the right clamp exclusion starts: [RightClampStartMm, StockLengthMm].</summary>

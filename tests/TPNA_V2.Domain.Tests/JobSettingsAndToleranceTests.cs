@@ -131,4 +131,20 @@ public class JobSettingsAndToleranceTests
         Assert.False(complex.TryGetMiterAngleDeg(out _));
         Assert.False(review.TryGetMiterAngleDeg(out _));
     }
+
+    [Fact]
+    public void Kerf_is_included_in_the_neighbour_separation()
+    {
+        var settings = new JobSettings(6000, 0, 3, 0, kerfMm: 2);
+        Assert.Equal(2, settings.KerfMm);
+        Assert.Equal(5, settings.SeparationMm);
+    }
+
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    public void Kerf_must_be_finite_and_non_negative(double kerf)
+    {
+        Assert.Throws<ArgumentException>(() => new JobSettings(6000, 0, 0, 0, kerfMm: kerf));
+    }
 }
