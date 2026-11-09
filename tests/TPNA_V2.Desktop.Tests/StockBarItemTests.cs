@@ -50,4 +50,22 @@ public sealed class StockBarItemTests
 
         Assert.Equal("P1 · 999.3 mm · 12.5–1011.8 mm", StockBarItem.FormatLabel(segment));
     }
+
+    [Fact]
+    public void Shared_cut_mark_is_centred_on_the_boundary_and_never_off_the_bar()
+    {
+        var segments = StockBarGeometry.Build(
+            new[]
+            {
+                ("A", 0.0, 1000.0, true),
+                ("B", 1000.0, 500.0, true),
+            },
+            stockLengthMm: 6000,
+            viewWidth: 800);
+
+        var items = StockBarItem.FromSegments(segments);
+
+        Assert.Equal(0, items[0].CutMarkX);
+        Assert.Equal(items[1].X - 1, items[1].CutMarkX);
+    }
 }

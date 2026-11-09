@@ -51,15 +51,16 @@ internal static class SelfTest
             var resultsView = new ResultsView { DataContext = new ResultsViewModel(CreateResultsFixture()) };
             RenderResult resultsRender = Render(resultsView, resultsPngPath);
             int stockBars = Descendants<StockBar>(resultsView).Count();
-            int partRects = Descendants<StockBar>(resultsView)
-                .Sum(bar => Descendants<Rectangle>(bar).Count());
+            int partRects = CountTagged<Rectangle>(resultsView, "part");
+            int trackRects = CountTagged<Rectangle>(resultsView, "track");
+            int sharedCutMarks = CountTagged<Rectangle>(resultsView, "cut-mark");
 
             var export = new ExportViewModel(
                 (_, _) => throw new InvalidOperationException("selftest never exports"),
                 string.Empty);
             RenderResult exportRender = Render(new ExportView { DataContext = export }, exportPngPath);
 
-            bool countsMatch = stockBars == 4 && partRects == 19;
+            bool countsMatch = stockBars == 4 && partRects == 19 && trackRects == 4 && sharedCutMarks == 1;
             bool pass = render.Pass && setupRender.Pass && resultsRender.Pass && exportRender.Pass && countsMatch;
             lines.Add(pass ? "selftest: PASS" : "selftest: FAIL");
             lines.Add($"size: {Width}x{Height}");
@@ -69,6 +70,8 @@ internal static class SelfTest
             AddArtifact(lines, "export", exportPngPath, exportRender);
             lines.Add($"results-stock-bars: {stockBars.ToString(CultureInfo.InvariantCulture)} (expected 4)");
             lines.Add($"results-part-rects: {partRects.ToString(CultureInfo.InvariantCulture)} (expected 19)");
+            lines.Add($"results-track-rects: {trackRects.ToString(CultureInfo.InvariantCulture)} (expected 4)");
+            lines.Add($"results-shared-cut-marks: {sharedCutMarks.ToString(CultureInfo.InvariantCulture)} (expected 1)");
             if (pass)
             {
                 exitCode = 0;
@@ -205,6 +208,16 @@ internal static class SelfTest
             }
         }
     }
+
+    /// <summary>
+    /// Counts only the elements the bar template tags: the capacity track, the part rectangles
+    /// and the shared-cut marks share one visual tree, so the tag is what tells them apart.
+    /// </summary>
+    private static int CountTagged<T>(ResultsView resultsView, string tag)
+        where T : FrameworkElement =>
+        Descendants<StockBar>(resultsView)
+            .SelectMany(bar => Descendants<T>(bar))
+            .Count(element => string.Equals(element.Tag as string, tag, StringComparison.Ordinal));
 
     private static int CountNonWhitePixels(RenderTargetBitmap bitmap)
     {

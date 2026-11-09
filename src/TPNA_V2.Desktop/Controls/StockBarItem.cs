@@ -29,6 +29,9 @@ public sealed record StockBarItem(
 
     public double EndMm => StartMm + LengthMm;
 
+    /// <summary>The left edge of a 2 px shared-cut line, centred on the boundary and never off-bar.</summary>
+    public double CutMarkX => Math.Max(0, X - 1);
+
     /// <summary>Maps geometry segments to drawable items, alternating the fill by position.</summary>
     public static ImmutableArray<StockBarItem> FromSegments(IEnumerable<StockBarSegment> segments)
     {
