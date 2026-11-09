@@ -11,13 +11,14 @@ TPNA_V2 nests profile/tube parts into stock lengths. Input: a folder of STEP/IGE
 PartTable cutting list. Output: a nesting plan (per-stock placement), and one STEP file per stock
 containing the **transformed original part solids** — never a boolean-cut stock.
 
-**Status at `v0.5-desktop` (2026-11-09):** working prototype with a desktop app, end-to-end on real
-CAD — every tube fixture nests, exports and renders a plan in seconds, and the same pipeline runs
-through the WPF UI (headless-verified and published).
+**Status at `v0.5-desktop` + import robustness (2026-11-09):** working prototype with a desktop app,
+end-to-end on real CAD — every tube fixture nests, exports and renders a plan in seconds, and the same
+pipeline runs through the WPF UI (headless-verified and published). Imports are now guarded: a
+multi-solid file is refused by name, and a 25.4×/1000× length mismatch is blocked as a unit error.
 
 | Area | State |
 |---|---|
-| CAD import + recognition | Working. Parametric face read for prismatic tubes (round/square/rect); a coped pipe measures in ~1 ms; sigma rejected by design (not a tube). Ray scan kept as fallback and sigma gate. |
+| CAD import + recognition | Working. Parametric face read for prismatic tubes (round/square/rect); a coped pipe measures in ~1 ms; sigma rejected by design (not a tube). Multi-solid files are refused by name (never body-picked); inch STEP/IGES conversion is done by OCCT and pinned by tests. |
 | Cross-section grouping | Working, with explicit review outcomes; never silently merges. |
 | Nesting (axial length) | Working: interval model, 1e-6 epsilon, 3 strategies, independent validator, **kerf** (`gap + kerf` per boundary), **common cuts** (square/square, one kerf at the shared boundary). |
 | Binding / repair | Working: ordered rule chain over measured facts; repair refused when it contradicts the solid. |
@@ -242,7 +243,8 @@ RECT stock re-imports and measures `4298.227 mm`, same as the source part.
 4. The 0.1 mm contour threshold is a working rule, not an equivalence proof.
 5. Filenames and cutting lists are **expectations**, never recognition answers.
 6. Every instance is placed, unplaced, or **blocked with a reason** — never silently dropped.
-7. `AllowCommonCuts = true` returns a visible Unsupported.
+7. `AllowCommonCuts = true` merges square/square ends into one cut; an incompatible end pair is left
+   as a normal gap — never a silent merge.
 8. A plan that fails `NestPlanValidator` is never returned.
 9. Never weaken a test or a tolerance to make a fixture pass.
 
@@ -252,9 +254,10 @@ RECT stock re-imports and measures `4298.227 mm`, same as the source part.
 
 | Suite | Count | Runtime | Notes |
 |---|---:|---:|---|
-| `TPNA_V2.Domain.Tests` | 129 | <1 s | pure rules: intervals, kernel, validator, kerf, common cuts, binding, repair, frame math |
+| `TPNA_V2.Domain.Tests` | 132 | <1 s | pure rules: intervals, kernel, validator, kerf, common cuts, binding, repair, frame math |
 | `TPNA_V2.Cli.Tests` | 51 | <1 s | cutting list, resolver, report, plan reader, export record, worker resolution |
 | `TPNA_V2.Desktop.Tests` | 37 | <1 s | MVVM, setup validation, run progress/cancel, results, export, settings |
+| `TPNA_V2.Geometry.ImportTests` | 4 | ~2 s | generated inch STEP/IGES, single-solid control, multi-solid refusal (no fixtures) |
 | `TPNA_V2.Recognition.Isolation.Tests` | 63 | ~7 s | protocol + process isolation with a synthetic worker |
 | `TPNA_V2.Geometry.IntegrationTests` | 102 | ~33–40 min | real fixtures through the production worker; run at acceptance |
 
@@ -395,6 +398,24 @@ test (two-part tests pass even with the bug).
 - Publishing needed a `ResolveFileToPublish` target for the Occt natives; the app resolves
   `<base>/worker/` first, proven by renaming it (fails with a clear message, no repo fallback).
 
+### 2026-11-09 — import robustness (A/B/C)
+
+Commits `f85fffa`, `ab1f3d8`, `e05caf5`, `81925ac`.
+
+- **Probe first:** OCCT already converts inch STEP (25.4 mm written as `INCH` re-reads 25.400) and inch
+  IGES (Global unit flag 1 re-reads 645.16 = 25.4 × 25.4). No scaling layer was added.
+- **New fast suite** `TPNA_V2.Geometry.ImportTests` (4 tests, ~2 s): STEP/IGES inch pins, single-solid
+  control, and a two-solid refusal.
+- **Multi-solid:** `CadImporter` now refuses `solids > 1` before the sewing ladder, with
+  `2 solids in the file — one part per file is expected; split the file or export a single body`.
+- **Unit mismatch:** `BindingRule.LengthUnitSuspect` blocks placement when measured/list ratio is
+  within 0.5 % of 25.4 or 1000 (either direction). No auto-scaling, no generic warning. Domain 132.
+- **Acceptance:** SQ `plan.json` byte-identical to `out/sq-kerf0` (`6ee485e3…`), RECT 10 stocks,
+  PIPE 1 stock; multi-solid CLI exit 1, `review=1`, the reason in report §1/§3.
+- **Two traps found:** `write.step.unit` is rejected until a `STEPControl_Writer` exists (the test
+  helper set it too early); and the CLI runs the **worker with its own `Geometry.dll`**, so a green
+  in-process test printed the old message until the worker was rebuilt.
+
 ## 12. Backlog
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
@@ -511,6 +532,11 @@ UI before real-job validation (you validate through it).
   disabled label stays legible; the offscreen render caught white-on-pale text.
 - **`FormattableString.Invariant` rejects a concatenation of interpolated strings** (`CS1503`);
   use `string.Create(CultureInfo.InvariantCulture, $"...")` with a single literal.
+- **`Interface_Static.SetCVal("write.step.unit", …)` is rejected until the STEP controller has loaded** —
+  construct `STEPControl_Writer` first; relying on another test having warmed it up is order-luck.
+- **A green in-process geometry test does not prove the worker binary is current** — the CLI executes
+  `TPNA_V2.Recognition.Worker` with its own `TPNA_V2.Geometry.dll`. Rebuild the worker after any
+  Geometry change, then verify the operator-facing message in a real report.
 
 ## 14. Where things live
 
@@ -533,12 +559,12 @@ UI before real-job validation (you validate through it).
 
 ---
 
-## 15. Session handoff — 2026-11-09 (v0.5)
+## 15. Session handoff — 2026-11-09 (v0.5 + import robustness)
 
-**HEAD:** tag `v0.5-desktop` · **tree clean**.
+**HEAD:** `81925ac` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
-**Suites:** Domain **129** · CLI **51** · Isolation **63** · Desktop **37** · Geometry 102/102
-(unchanged since v0.3 — no geometry code was touched).
+**Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **4** ·
+Geometry 102/102 (re-run after the import change).
 
 **What works end-to-end**
 
@@ -552,9 +578,11 @@ UI before real-job validation (you validate through it).
   export `written=4`, ~3 s.
 - `bash tools/publish-desktop.sh` → `publish/` with `worker/` and 104 Occt natives; the copied folder
   passes both commands from `%TEMP%`.
+- Import guards: a multi-solid file is refused with a named reason; a 25.4×/1000× length mismatch is
+  blocked as a unit error instead of producing a plausible wrong-length part.
 
-**Next task — Phase 4: import robustness** (multi-solid/compound files, inch units), then real shop
-jobs through the UI, then handedness, then an installer.
+**Next task — Phase 4 remainder:** two or three real shop jobs through the UI, then handedness
+(Left/Right → axis), then an installer. Import robustness is done.
 
 **Open decisions**
 
