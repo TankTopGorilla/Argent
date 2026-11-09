@@ -166,4 +166,45 @@ public class NestPlanValidatorTests
 
         Assert.DoesNotContain(NestPlanValidator.Validate(job, result), v => v.Contains("placement station"));
     }
+
+    [Fact]
+    public void A_shared_cut_below_kerf_is_reported()
+    {
+        Job job = TestSupport.LengthJobWithKerf(1000, interPartGapMm: 3, kerfMm: 2,
+            allowCommonCuts: true, ("A", 400, 1), ("B", 400, 1));
+        PartInstanceId a = job.Instances[0].Id;
+        PartInstanceId b = job.Instances[1].Id;
+
+        var stock = new StockResult(1, new[]
+        {
+            new Placement(a, PlacementTransform.StockFrame(0), startXMm: 0),
+            new Placement(b, PlacementTransform.StockFrame(401),
+                new CommonCutPair(a, PartEnd.Left, PartEnd.Right), startXMm: 401),
+        });
+        var result = new NestResult(job.Id, new[] { stock });
+
+        Assert.Contains(NestPlanValidator.Validate(job, result),
+            v => v.Contains("below the required 2.000"));
+    }
+
+    [Fact]
+    public void A_shared_cut_must_name_the_left_neighbour()
+    {
+        Job job = TestSupport.LengthJobWithKerf(1000, interPartGapMm: 3, kerfMm: 2,
+            allowCommonCuts: true, ("A", 400, 1), ("B", 400, 1), ("C", 100, 1));
+        PartInstanceId[] ids = job.Instances.Select(i => i.Id).ToArray();
+
+        var stock = new StockResult(1, new[]
+        {
+            new Placement(ids[0], PlacementTransform.StockFrame(0), startXMm: 0),
+            new Placement(ids[1], PlacementTransform.StockFrame(402),
+                new CommonCutPair(ids[0], PartEnd.Left, PartEnd.Right), startXMm: 402),
+            new Placement(ids[2], PlacementTransform.StockFrame(504),
+                new CommonCutPair(ids[0], PartEnd.Left, PartEnd.Right), startXMm: 504),
+        });
+        var result = new NestResult(job.Id, new[] { stock });
+
+        Assert.Contains(NestPlanValidator.Validate(job, result),
+            v => v.Contains("left neighbour"));
+    }
 }

@@ -140,6 +140,15 @@ internal static class TestSupport
         params (string Id, double? Length, int Qty)[] parts) =>
         BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts: true, parts);
 
+    /// <summary>Same as <see cref="LengthJob"/> with an explicit cut kerf.</summary>
+    public static Job LengthJobWithKerf(
+        double stockLengthMm,
+        double interPartGapMm,
+        double kerfMm,
+        bool allowCommonCuts,
+        params (string Id, double? Length, int Qty)[] parts) =>
+        BuildLengthJob(stockLengthMm, interPartGapMm, allowCommonCuts, parts, kerfMm);
+
     /// <summary>A length job whose usable window is the real stock frame [startGap, L − clamp].</summary>
     public static Job LengthJobInWindow(
         double stockLengthMm,
@@ -162,7 +171,8 @@ internal static class TestSupport
         double stockLengthMm,
         double interPartGapMm,
         bool allowCommonCuts,
-        (string Id, double? Length, int Qty)[] parts)
+        (string Id, double? Length, int Qty)[] parts,
+        double kerfMm = 0)
     {
         ProfileData profile = Verified(SectionShape.RectangularTube, 40, 40, 4);
         return Job.Create(
@@ -174,7 +184,8 @@ internal static class TestSupport
                 startGapMm: 0,
                 interPartGapMm: interPartGapMm,
                 rightClampDeadzoneMm: 0,
-                allowCommonCuts: allowCommonCuts),
+                allowCommonCuts: allowCommonCuts,
+                kerfMm: kerfMm),
             parts.Select(p => new PartRequest(
                 Def(p.Id, p.Id, profile, contour: SqContour, lengthMm: p.Length),
                 p.Qty)));

@@ -57,6 +57,11 @@ public sealed record RigidTransform3D
 /// decision)"). Data only: whether the cut ends actually mate is decided and
 /// validated by TPNA_V2.Geometry — equal angle values alone never prove a valid
 /// mating cut (PRD §4).
+///
+/// <para>One shared-cut link, recorded once per boundary on the RIGHT-hand placement:
+/// <see cref="ThisEnd"/> is that placement's Left end and <see cref="PartnerEnd"/> is the
+/// partner's Right end. A part in the middle of a run shares two cuts and therefore carries
+/// only the link for its own left boundary; the next part carries the other.</para>
 /// </summary>
 public sealed record CommonCutPair
 {

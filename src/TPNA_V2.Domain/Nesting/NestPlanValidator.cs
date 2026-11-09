@@ -70,12 +70,41 @@ public static class NestPlanValidator
                         $"{job.Settings.RightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
-                if (i > 0 && !LengthMath.GreaterEquals(start, previousEnd + job.Settings.InterPartGapMm))
+                if (i > 0)
                 {
-                    violations.Add(
-                        $"stock {stock.Index}: gap violation between '{ordered[i - 1].InstanceId}' and " +
-                        $"'{placement.InstanceId}' ({(start - previousEnd).ToString("F3", CultureInfo.InvariantCulture)} mm < " +
-                        $"{job.Settings.InterPartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm)");
+                    double actual = start - previousEnd;
+                    double required = placement.CommonCut is not null
+                        ? job.Settings.KerfMm
+                        : job.Settings.SeparationMm;
+
+                    if (!LengthMath.GreaterEquals(actual, required))
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: gap violation — separation between '{ordered[i - 1].InstanceId}' and " +
+                            $"'{placement.InstanceId}' is {actual.ToString("F3", CultureInfo.InvariantCulture)} mm, " +
+                            $"below the required {required.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                    }
+                }
+
+                if (placement.CommonCut is CommonCutPair pair)
+                {
+                    if (i == 0)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: '{placement.InstanceId}' records a shared cut but is first on the stock");
+                    }
+                    else if (ordered[i - 1].InstanceId != pair.PartnerId)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: '{placement.InstanceId}' names shared-cut partner " +
+                            $"'{pair.PartnerId}' but its left neighbour is '{ordered[i - 1].InstanceId}'");
+                    }
+                    else if (pair.ThisEnd != PartEnd.Left || pair.PartnerEnd != PartEnd.Right)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: '{placement.InstanceId}' shared cut must record " +
+                            "ThisEnd = Left and PartnerEnd = Right");
+                    }
                 }
 
                 previousEnd = start + length;
