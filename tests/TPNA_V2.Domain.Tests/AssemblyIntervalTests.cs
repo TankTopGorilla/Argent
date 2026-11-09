@@ -113,4 +113,28 @@ public class AssemblyIntervalTests
 
         Assert.Throws<InvalidOperationException>(() => tube.Add(0, 100));
     }
+
+    [Fact]
+    public void Kerf_increases_the_separation_between_parts()
+    {
+        var tube = new TubePlan(0, 1000, interPartGapMm: 3, kerfMm: 2);
+        Assert.True(tube.TryFindStart(400, FitMode.FirstFit, out double first, out _));
+        Assert.Equal(0, first);
+        tube.Add(first, 400);
+
+        Assert.True(tube.TryFindStart(400, FitMode.FirstFit, out double second, out _));
+        Assert.Equal(405, second);
+        tube.Add(second, 400);
+
+        Assert.Equal(195, tube.WasteMm);
+    }
+
+    [Fact]
+    public void Two_400_mm_parts_do_not_fit_a_804_mm_span_with_5_mm_separation()
+    {
+        var tube = new TubePlan(0, 804, interPartGapMm: 3, kerfMm: 2);
+        Assert.True(tube.TryFindStart(400, FitMode.FirstFit, out double first, out _));
+        tube.Add(first, 400);
+        Assert.False(tube.TryFindStart(400, FitMode.FirstFit, out _, out _));
+    }
 }

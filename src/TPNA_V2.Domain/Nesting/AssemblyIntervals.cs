@@ -57,7 +57,7 @@ public sealed class TubePlan
 {
     private readonly List<PlacedSlot> slots = new();
 
-    public TubePlan(double usableStartMm, double usableEndMm, double interPartGapMm)
+    public TubePlan(double usableStartMm, double usableEndMm, double interPartGapMm, double kerfMm = 0)
     {
         if (!double.IsFinite(usableStartMm) || usableStartMm < 0)
             throw new ArgumentException("Usable start must be finite and non-negative.", nameof(usableStartMm));
@@ -65,10 +65,13 @@ public sealed class TubePlan
             throw new ArgumentException("Usable end must be finite and greater than the start.", nameof(usableEndMm));
         if (!double.IsFinite(interPartGapMm) || interPartGapMm < 0)
             throw new ArgumentException("Inter-part gap must be finite and non-negative.", nameof(interPartGapMm));
+        if (!double.IsFinite(kerfMm) || kerfMm < 0)
+            throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
 
         UsableStartMm = usableStartMm;
         UsableEndMm = usableEndMm;
         InterPartGapMm = interPartGapMm;
+        KerfMm = kerfMm;
     }
 
     public double UsableStartMm { get; }
@@ -79,6 +82,11 @@ public sealed class TubePlan
     public double UsableLengthMm => UsableEndMm - UsableStartMm;
 
     public double InterPartGapMm { get; }
+
+    public double KerfMm { get; }
+
+    /// <summary>Separation paid at every boundary between two separately-cut parts.</summary>
+    public double SeparationMm => InterPartGapMm + KerfMm;
 
     public IReadOnlyList<PlacedSlot> Slots => slots;
 
@@ -116,8 +124,8 @@ public sealed class TubePlan
 
         foreach (FreeGap gap in FreeGaps())
         {
-            double candidateStart = gap.LowerEdgeMm + (gap.HasLeftNeighbour ? InterPartGapMm : 0);
-            double consumedEnd = candidateStart + partLengthMm + (gap.HasRightNeighbour ? InterPartGapMm : 0);
+            double candidateStart = gap.LowerEdgeMm + (gap.HasLeftNeighbour ? SeparationMm : 0);
+            double consumedEnd = candidateStart + partLengthMm + (gap.HasRightNeighbour ? SeparationMm : 0);
             if (!LengthMath.LessEquals(consumedEnd, gap.UpperEdgeMm))
                 continue;
 
@@ -173,7 +181,7 @@ public sealed class TubePlan
         get
         {
             if (slots.Count == 0) return UsableLengthMm;
-            double used = slots.Sum(s => s.LengthMm) + InterPartGapMm * (slots.Count - 1);
+            double used = slots.Sum(s => s.LengthMm) + SeparationMm * (slots.Count - 1);
             return Math.Max(0, UsableLengthMm - used);
         }
     }
@@ -185,7 +193,7 @@ public sealed class TubePlan
         {
             if (slot.StartMm < UsableStartMm - LengthMath.EpsilonMm) return false;
             if (!LengthMath.LessEquals(slot.EndMm, UsableEndMm)) return false;
-            if (previousEnd > double.NegativeInfinity && !LengthMath.GreaterEquals(slot.StartMm, previousEnd + InterPartGapMm))
+            if (previousEnd > double.NegativeInfinity && !LengthMath.GreaterEquals(slot.StartMm, previousEnd + SeparationMm))
                 return false;
             previousEnd = slot.EndMm;
         }
