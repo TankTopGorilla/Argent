@@ -15,8 +15,8 @@ containing the **transformed original part solids** — never a boolean-cut stoc
 end-to-end on real CAD — every tube fixture nests, exports and renders a plan in seconds, and the same
 pipeline runs through the WPF UI (headless-verified and published). Imports are now guarded: a
 multi-solid file is refused by name, and a 25.4×/1000× length mismatch is blocked as a unit error.
-All four repo fixtures nest; three export end-to-end, while mitered parts are refused at export
-until the miter overhang is modelled (PIPE demonstrates it).
+All four repo fixtures nest and export end-to-end; PIPE's mitered/coped stock re-imports as
+5 solids with **zero pairwise intersection volume**.
 
 | Area | State |
 |---|---|
@@ -25,7 +25,7 @@ until the miter overhang is modelled (PIPE demonstrates it).
 | Nesting (axial length) | Working: interval model, 1e-6 epsilon, 3 strategies, independent validator, **kerf** (`gap + kerf` per boundary), **common cuts** (square/square, one kerf at the shared boundary). |
 | Binding / repair | Working: ordered rule chain over measured facts; repair refused when it contradicts the solid. |
 | Prototype CLI | Working: `nest` and `export` commands, Markdown + JSON reports. |
-| STEP export | Working: one file per stock, canonical stock frame, orientation verified on a 60×40 section. Round pipes use the parametric section; **mitered parts are refused** while their bbox exceeds the planned length (miter overhang not modelled). |
+| STEP export | Working: one file per stock, canonical stock frame, orientation verified on a 60×40 section. Round pipes use the parametric section. Every placement/stock check uses **edge-sampled true stations**, never `Bnd_Box` (P1's 45° faces make the box report 695.576 for a 682.000 part). |
 | Visual plan | Working: `report.html` beside the Markdown — one inline-SVG bar per stock, parts to scale, gap/clamp/waste shaded, review reasons listed. |
 | Desktop app | Working: WPF setup → run (phase progress, cancel) → results (native bars, capacity, waste, red shared-cut marker) → export. `--selftest` renders every screen; a published copy runs with the worker beside the exe. |
 | MCP parity | Not started. |
@@ -259,9 +259,9 @@ RECT stock re-imports and measures `4298.227 mm`, same as the source part.
 | `TPNA_V2.Domain.Tests` | 132 | <1 s | pure rules: intervals, kernel, validator, kerf, common cuts, binding, repair, frame math |
 | `TPNA_V2.Cli.Tests` | 51 | <1 s | cutting list, resolver, report, plan reader, export record, worker resolution |
 | `TPNA_V2.Desktop.Tests` | 37 | <1 s | MVVM, setup validation, run progress/cancel, results, export, settings |
-| `TPNA_V2.Geometry.ImportTests` | 4 | ~2 s | generated inch STEP/IGES, single-solid control, multi-solid refusal (no fixtures) |
+| `TPNA_V2.Geometry.ImportTests` | 9 | ~2 s | generated inch STEP/IGES, multi-solid refusal, end-profile builder (no fixtures) |
 | `TPNA_V2.Recognition.Isolation.Tests` | 63 | ~7 s | protocol + process isolation with a synthetic worker |
-| `TPNA_V2.Geometry.IntegrationTests` | 103 | ~40 min | real fixtures through the production worker; run at acceptance |
+| `TPNA_V2.Geometry.IntegrationTests` | 105 | ~40 min | real fixtures through the production worker; P1 profile and mitered/coped export added (full gate pending after Phase A) |
 
 Real-job timings (SQ, 7 definitions / 19 instances): **~2.5 s** since the parametric face read (A6);
 the 360-ray scan is now only a fallback. Desktop `--smoke` end-to-end including export: ~3 s.
@@ -436,10 +436,13 @@ All four repo fixtures through the **published** desktop worker (copied to a tem
   for square/rect, where the angle orients the frame. Regression test
   `The_worker_exports_a_coped_round_pipe_without_a_ray_scan_timeout`: RED at 60 s, GREEN in ~1 s.
   Export tests 7/7 · Domain 132 · CLI 51.
-- **Found, not papered over:** PIPE's mitered P1 (682 mm) fails the export length gate with
-  `placed X extent 695.576 mm differs from the planned length 682.000 mm`. The measured station span
-  excludes the miter flare, so the physical bbox is 13.576 mm longer; exporting at 682 stations would
-  overlap neighbours. This needs an overhang-aware length model (backlog 12b), not a looser check.
+- **Corrected 2026-11-10 — the 695.576 "extent" was a `Bnd_Box` artifact.** Dense edge sampling
+  (9,624 points) gives z ∈ [−341, +341] = **682.000**, and the volume (122,515.158 / 188.4956 =
+  649.96 mean length) agrees. The box followed the untrimmed UV rectangle of the two trimmed 45°
+  faces and added 2 × 6.788. Phase A measured the true end profiles: left 0…32, right −32…0
+  (both inward), so the station span was already the true extent and the export gate was the only
+  bbox user. Fixed in `d56df92`: every placement/stock check now uses edge-sampled stations.
+  PIPE exports 1 stock / 5 solids; all pairwise `BRepAlgoAPI_Common` volumes are 0.000000.
 
 ## 12. Backlog
 
@@ -448,8 +451,9 @@ All four repo fixtures through the **published** desktop worker (copied to a tem
 **Phase 1: DONE** — kerf + square/square common cuts (`v0.4-kerf-common-cuts`).
 **Phase 2: DONE** — `TPNA_V2.Application` extracted, parity proven.
 **Phase 3: DONE** — WPF app, published (`v0.5-desktop`).
-**Phase 4: PARTIAL** — import robustness DONE; fixture validation DONE for SQ/RECT/SQ45; PIPE nests
-but its mitered parts cannot export yet (12b); real shop jobs still to run. Then Phase 5.
+**Phase 4: DONE for the repo fixtures** — import robustness DONE; SQ, RECT, SQ45 and PIPE all nest
+and export end-to-end through the published app. Profile-aware kernel validation (12b) and real
+customer jobs remain. Then Phase 5.
 **Implementation plan:** `.hermes/plans/2026-11-09_202211-application-and-desktop.md` (E1–E7 extraction,
 U1–U10 desktop, with the offscreen-render and published-worker risks handled as named tasks).
 
@@ -493,12 +497,14 @@ U1–U10 desktop, with the offscreen-render and published-worker risks handled a
 11. **Import robustness** — **DONE 2026-11-09** (`f85fffa`…`81925ac`): multi-solid files refused by
     name before sewing; inch STEP/IGES conversion pinned by tests; a 25.4×/1000× length mismatch
     blocked as `LengthUnitSuspect`.
-12. **Real job validation** — **DONE for the repo fixtures (2026-11-10)**: SQ, RECT and SQ45 export
-    end-to-end through the published app; PIPE nests but blocked by 12b. Customer jobs still open.
-12b. **Miter overhang** (0.5–1 d) — a mitered part's measured station span excludes the cut flare
-    (P1: 682 mm stations vs 695.576 mm bbox), so the export length gate refuses it. Decide whether
-    the blank length is the bbox extent or the stations plus a symmetric overhang, then feed that
-    into nesting clearances and the frame. Without it, mitered frames cannot be exported.
+12. **Real job validation** — **DONE for the repo fixtures (2026-11-10)**: all four fixtures nest and
+    export end-to-end through the published app; PIPE is 5 solids with zero pairwise intersection
+    volume. Customer jobs still open.
+12b. **Profile-aware kernel validation** (0.5–1 d) — the placement span is already the true extent
+    (the measured end profiles are inward), but the Domain does not yet check
+    `advance ≥ required` at all 360 θ samples. Wire `EndProfile`/`RequiredAdvance` into the validator
+    and plan schema (true-geometry plan Phase B/C). Export already proves it per stock with boolean
+    intersection checks.
 
 **Phase 5 — distribution (1–1.5 d)**
 
@@ -573,9 +579,10 @@ UI before real-job validation (you validate through it).
 - **Export re-measures the section, so it inherited the ray scan recognition had shed.** A coped round
   pipe costs ~0.8 s/ray; taking the parametric ROUND section makes it ~1 s. Do not use the scan for a
   round section: its angle cannot carry information.
-- **Mitered parts have a bbox longer than their measured station span.** P1: 682 mm measured vs
-  695.576 mm bbox. The export post-check compares bbox to planned length and refuses them — correct
-  for clearance, so do not relax it without modelling the overhang in the length/clearance model.
+- **`Bnd_Box` is not the solid.** P1's 45° cut faces make `BRepBndLib` report 695.576 for a 682.000
+  part: it follows the untrimmed UV rectangle of the trimmed faces (2 × 6.788). Never use a box in a
+  placement/export decision; measure edge-sampled stations (and end profiles). Dense edge sampling
+  plus the volume is the oracle. True profiles are inward: left 0…32, right −32…0.
 
 ## 14. Where things live
 
@@ -600,10 +607,11 @@ UI before real-job validation (you validate through it).
 
 ## 15. Session handoff — 2026-11-10 (v0.5 + import robustness + fixture validation)
 
-**HEAD:** `f0d8a6c` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
+**HEAD:** `d56df92` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
-**Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **4** ·
-Geometry 103/103 (full run after the export change; export subset 7/7).
+**Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **9** ·
+Geometry **105** total (103/103 full gate passed before Phase A; the P1 profile and miter/coped
+export tests are green; the full post-Phase-A gate is pending).
 
 **What works end-to-end**
 
@@ -619,12 +627,13 @@ Geometry 103/103 (full run after the export change; export subset 7/7).
   passes both commands from `%TEMP%`.
 - Import guards: a multi-solid file is refused with a named reason; a 25.4×/1000× length mismatch is
   blocked as a unit error instead of producing a plausible wrong-length part.
-- Fixture validation on the published app: SQ 4/4 (19 solids), RECT 10/10 (12), SQ45 1/1 (4);
-  SQ with kerf 2 + common cuts → 5 shared cuts; PIPE nests but mitered P1 parts are refused at export.
+- Fixture validation on the published app: SQ 4/4 (19 solids), RECT 10/10 (12), SQ45 1/1 (4),
+  PIPE 1/1 (5 solids, zero pairwise intersection volume); SQ with kerf 2 + common cuts → 5 shared
+  cuts. SQ `plan.json` is byte-identical to the v0.4 baseline (`6ee485e3…`).
 
-**Next task — miter overhang (12b):** PIPE cannot export until a mitered part's blank length and
-clearance are modelled. Then handedness, then real customer jobs through the UI, then an installer.
-Import robustness and fixture validation are done.
+**Next task — profile-aware kernel validation (12b):** wire the measured end profiles into the
+Domain validator and plan schema (true-geometry plan Phase B/C). Then handedness, then real customer
+jobs through the UI, then an installer. Import robustness and fixture validation are done.
 
 **Open decisions**
 
@@ -636,8 +645,9 @@ Import robustness and fixture validation are done.
 
 - No end-trim kerf; stock ends are assumed square.
 - No re-fill of space recovered by merging (it becomes waste).
-- Miter and cope shared cuts are not modelled; mitered parts are **refused at export** because their
-  bbox exceeds the planned station length (PIPE P1: 695.576 vs 682).
+- Miter and cope shared cuts are not modelled (square/square only); mitered parts now export at
+  their true stations. The kernel's per-θ profile validation is still Phase B (export proves each
+  shipped stock with boolean intersections).
 - Long-session native memory across many exports unverified.
 - Occt.NET wrapper license still undeclared; blocks distributing to others.
 - The narrow-window (4×2) summary layout is coded but only the 1200 px path is render-verified.
