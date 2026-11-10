@@ -610,8 +610,7 @@ UI before real-job validation (you validate through it).
 **HEAD:** `d56df92` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
 **Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **9** ·
-Geometry **105** total (103/103 full gate passed before Phase A; the P1 profile and miter/coped
-export tests are green; the full post-Phase-A gate is pending).
+Geometry **105/105** (26m29s, full gate after Phase A and the export fix).
 
 **What works end-to-end**
 
