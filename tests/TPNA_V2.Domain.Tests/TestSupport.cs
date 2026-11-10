@@ -64,7 +64,9 @@ internal static class TestSupport
         EndCut? left = null,
         EndCut? right = null,
         ContourIdentity? contour = null,
-        double? lengthMm = null) =>
+        double? lengthMm = null,
+        EndProfile? leftProfile = null,
+        EndProfile? rightProfile = null) =>
         new(new PartDefinitionId(id),
             name,
             sourceFileName: name + ".step",
@@ -72,7 +74,43 @@ internal static class TestSupport
             left ?? new SquareEndCut(),
             right ?? new SquareEndCut(),
             contour,
-            lengthMm);
+            lengthMm,
+            leftProfile,
+            rightProfile);
+
+    /// <summary>
+    /// A length job whose definitions carry explicit end profiles (one instance per definition).
+    /// Placement arithmetic stays independent of CAD measurement, so a profile-aware plan can be
+    /// asserted to the micrometre. Stock left is X = 0.
+    /// </summary>
+    public static Job ProfiledJob(
+        double stockLengthMm,
+        double interPartGapMm,
+        params (string Id, double Length, EndProfile Left, EndProfile Right)[] parts) =>
+        ProfiledJob(stockLengthMm, interPartGapMm, startGapMm: 0, parts);
+
+    /// <inheritdoc cref="ProfiledJob(double, double, (string, double, EndProfile, EndProfile)[])"/>
+    public static Job ProfiledJob(
+        double stockLengthMm,
+        double interPartGapMm,
+        double startGapMm,
+        params (string Id, double Length, EndProfile Left, EndProfile Right)[] parts)
+    {
+        ProfileData profile = Verified(SectionShape.RectangularTube, 40, 40, 4);
+        return Job.Create(
+            new JobId("PROF"),
+            new CrossSectionIdentity(
+                SectionShape.RectangularTube, new TubeProfileDimensions(40, 40, 4), SqContour),
+            new JobSettings(
+                stockLengthMm: stockLengthMm,
+                startGapMm: startGapMm,
+                interPartGapMm: interPartGapMm,
+                rightClampDeadzoneMm: 0),
+            parts.Select(p => new PartRequest(
+                Def(p.Id, p.Id, profile, contour: SqContour, lengthMm: p.Length,
+                    leftProfile: p.Left, rightProfile: p.Right),
+                1)));
+    }
 
     /// <summary>SQ list: profile 40x40x4 — P1×2, P2×2, P3×4, P4×2, P5×4, P6×1, P7×4 = 19.</summary>
     public static List<PartRequest> SqRequests()

@@ -11,6 +11,13 @@ namespace TPNA_V2.Domain;
 /// <para>Checks: every instance placed exactly once or explicitly unplaced; per stock,
 /// sorted non-overlapping stations with the inter-part gap; usable-span containment;
 /// rigid (orthonormal, det +1) transforms; result job id.</para>
+///
+/// <para><b>True end geometry.</b> Every boundary is checked against the parts' own end
+/// profiles — material offsets relative to each datum, never a bounding box. Stock starts use
+/// <c>start + left.Min</c>, stock ends use <c>start + span + right.Max</c>, and a boundary
+/// between parts requires <c>max_θ [right(θ) − left(θ)]</c> on top of the clearance policy.
+/// Constant profiles make all three terms 0, so square-ended jobs are validated exactly as
+/// before.</para>
 /// </summary>
 public static class NestPlanValidator
 {
@@ -25,12 +32,12 @@ public static class NestPlanValidator
             violations.Add($"result job id '{result.Job}' does not match job '{job.Id}'");
 
         var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
-        var lengths = new Dictionary<PartInstanceId, double>();
+        var placeable = new Dictionary<PartInstanceId, ImportedPartDefinition>();
         foreach (PartInstance instance in job.Instances)
         {
-            double? measured = definitions[instance.DefinitionId].LengthMm;
-            if (measured is double length && length > 0)
-                lengths[instance.Id] = length;
+            ImportedPartDefinition definition = definitions[instance.DefinitionId];
+            if (definition.LengthMm is double measured && measured > 0)
+                placeable[instance.Id] = definition;
         }
 
         var placedIds = new HashSet<PartInstanceId>();
@@ -38,6 +45,7 @@ public static class NestPlanValidator
         {
             List<Placement> ordered = stock.Placements.OrderBy(p => p.StartXMm).ToList();
             double previousEnd = double.NegativeInfinity;
+            ImportedPartDefinition? previousDefinition = null;
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -47,42 +55,76 @@ public static class NestPlanValidator
 
                 ValidateTransform(stock.Index, placement, violations);
 
-                if (!lengths.TryGetValue(placement.InstanceId, out double length))
+                if (!placeable.TryGetValue(placement.InstanceId, out ImportedPartDefinition? definition))
                 {
                     violations.Add($"stock {stock.Index}: instance '{placement.InstanceId}' has no measured length");
                     continue;
                 }
 
+                double length = definition.LengthMm!.Value;
                 double start = placement.StartXMm;
-                if (start < job.Settings.StartGapMm - LengthMath.EpsilonMm)
+                double leftMaterial = start + EndProfileMath.LeftStockClearance(definition.LeftProfile);
+                if (leftMaterial < job.Settings.StartGapMm - LengthMath.EpsilonMm)
                 {
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' starts at " +
-                        $"{start.ToString("F3", CultureInfo.InvariantCulture)} mm, before the start clearance " +
+                        $"{start.ToString("F3", CultureInfo.InvariantCulture)} mm" +
+                        DescribeProfileOffset(definition.LeftProfile.Min, "left end-profile") +
+                        $", before the start clearance " +
                         $"{job.Settings.StartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
-                if (!LengthMath.LessEquals(start + length, job.Settings.RightClampStartMm))
+                double rightMaterial = start + length + EndProfileMath.RightStockOvershoot(definition.RightProfile);
+                if (!LengthMath.LessEquals(rightMaterial, job.Settings.RightClampStartMm))
                 {
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' ends at " +
-                        $"{(start + length).ToString("F3", CultureInfo.InvariantCulture)} mm, beyond the right clamp boundary " +
+                        $"{rightMaterial.ToString("F3", CultureInfo.InvariantCulture)} mm" +
+                        DescribeProfileOffset(definition.RightProfile.Max, "right end-profile") +
+                        $", beyond the right clamp boundary " +
                         $"{job.Settings.RightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
                 if (i > 0)
                 {
                     double actual = start - previousEnd;
-                    double required = placement.CommonCut is not null
-                        ? job.Settings.KerfMm
-                        : job.Settings.SeparationMm;
 
-                    if (!LengthMath.GreaterEquals(actual, required))
+                    // Profiles with different θ bases cannot be compared; a malformed job must
+                    // surface as a violation (the plan is uncertifiable), never as an exception
+                    // escaping the validator.
+                    double profileAdvance = 0;
+                    string? profileProblem = null;
+                    try
+                    {
+                        profileAdvance = EndProfileMath.RequiredProfileAdvance(
+                            previousDefinition?.RightProfile ?? EndProfile.Constant,
+                            definition.LeftProfile);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        profileProblem = ex.Message;
+                    }
+
+                    if (profileProblem is not null)
                     {
                         violations.Add(
-                            $"stock {stock.Index}: gap violation — separation between '{ordered[i - 1].InstanceId}' and " +
-                            $"'{placement.InstanceId}' is {actual.ToString("F3", CultureInfo.InvariantCulture)} mm, " +
-                            $"below the required {required.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                            $"stock {stock.Index}: '{placement.InstanceId}' cannot be certified against " +
+                            $"'{ordered[i - 1].InstanceId}' — {profileProblem}");
+                    }
+                    else
+                    {
+                        double required = profileAdvance + (placement.CommonCut is not null
+                            ? job.Settings.KerfMm
+                            : job.Settings.SeparationMm);
+
+                        if (!LengthMath.GreaterEquals(actual, required))
+                        {
+                            violations.Add(
+                                $"stock {stock.Index}: gap violation — separation between '{ordered[i - 1].InstanceId}' and " +
+                                $"'{placement.InstanceId}' is {actual.ToString("F3", CultureInfo.InvariantCulture)} mm, " +
+                                $"below the required {required.ToString("F3", CultureInfo.InvariantCulture)} mm" +
+                                DescribeProfileAdvance(profileAdvance));
+                        }
                     }
                 }
 
@@ -107,6 +149,7 @@ public static class NestPlanValidator
                     }
                 }
 
+                previousDefinition = definition;
                 previousEnd = start + length;
             }
         }
@@ -129,6 +172,26 @@ public static class NestPlanValidator
 
         return violations.ToImmutableArray();
     }
+
+    /// <summary>
+    /// Names a non-zero end-profile offset in a violation message, so a profile-driven failure
+    /// cannot be mistaken for a station arithmetic error. Empty for a square end.
+    /// </summary>
+    private static string DescribeProfileOffset(double offsetMm, string label) =>
+        offsetMm == 0
+            ? string.Empty
+            : $" (station plus {offsetMm.ToString("F3", CultureInfo.InvariantCulture)} mm of {label})";
+
+    /// <summary>
+    /// Names the profile term of a boundary requirement when it is non-zero (the datum span and
+    /// the clearance policy are already reported separately).
+    /// </summary>
+    private static string DescribeProfileAdvance(double advanceMm) =>
+        advanceMm == 0
+            ? string.Empty
+            : advanceMm > 0
+                ? $" plus {advanceMm.ToString("F3", CultureInfo.InvariantCulture)} mm of end-profile advance"
+                : $" less {(-advanceMm).ToString("F3", CultureInfo.InvariantCulture)} mm of end-profile advance";
 
     private static void ValidateTransform(int stockIndex, Placement placement, List<string> violations)
     {

@@ -32,6 +32,18 @@ public sealed record ImportedPartDefinition
     /// </summary>
     public double? LengthMm { get; }
 
+    /// <summary>
+    /// True shape of the left end as material offsets relative to <see cref="LengthMm"/>'s
+    /// datum (normally ≥ 0, i.e. trimmed inside the datum). Never a bounding box and never a
+    /// reserved blank length; <see cref="EndProfile.Constant"/> means a square or unmeasured end.
+    /// </summary>
+    public EndProfile LeftProfile { get; }
+
+    /// <summary>
+    /// True shape of the right end as material offsets relative to its datum (normally ≤ 0).
+    /// </summary>
+    public EndProfile RightProfile { get; }
+
     public ImportedPartDefinition(
         PartDefinitionId id,
         string name,
@@ -40,7 +52,9 @@ public sealed record ImportedPartDefinition
         EndCut leftEnd,
         EndCut rightEnd,
         ContourIdentity? contour,
-        double? lengthMm = null)
+        double? lengthMm = null,
+        EndProfile? leftProfile = null,
+        EndProfile? rightProfile = null)
     {
         Id = id ?? throw new ArgumentException("Definition id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(name))
@@ -60,6 +74,8 @@ public sealed record ImportedPartDefinition
         SourceFileName = sourceFileName;
         Contour = contour;
         LengthMm = lengthMm;
+        LeftProfile = leftProfile ?? EndProfile.Constant;
+        RightProfile = rightProfile ?? EndProfile.Constant;
     }
 
     /// <summary>
@@ -78,10 +94,11 @@ public sealed record ImportedPartDefinition
 
     /// <summary>
     /// Replaces the descriptive profile only (the repair path). Identity, source file,
-    /// ends, contour evidence and measured length are preserved.
+    /// ends, contour evidence, measured length and both end profiles are preserved.
     /// </summary>
     public ImportedPartDefinition WithProfile(ProfileData profile) =>
-        new(Id, Name, SourceFileName, profile, LeftEnd, RightEnd, Contour, LengthMm);
+        new(Id, Name, SourceFileName, profile, LeftEnd, RightEnd, Contour, LengthMm,
+            LeftProfile, RightProfile);
 }
 
 /// <summary>

@@ -207,4 +207,134 @@ public class NestPlanValidatorTests
         Assert.Contains(NestPlanValidator.Validate(job, result),
             v => v.Contains("left neighbour"));
     }
+
+    // ---- End profiles: material offsets, never a bounding box -------------------------
+
+    /// <summary>A saw-cut profile: <c>amplitude · (1 − cos θ)</c>, 0 at θ = 0.</summary>
+    private static EndProfile Saw(double amplitude, int count = 360)
+    {
+        var values = new double[count];
+        for (int i = 0; i < count; i++)
+            values[i] = amplitude * (1 - Math.Cos(i * Math.PI / 180.0));
+
+        return EndProfile.FromSamples(values);
+    }
+
+    /// <summary>A 0.06 mm wobble — sampled, but close enough to square not to dominate a term.</summary>
+    private static EndProfile Wobble() =>
+        EndProfile.FromSamples(Enumerable.Range(0, 360).Select(i => i % 2 == 0 ? 0.0 : 0.06));
+
+    private static NestResult Plan(Job job, params double[] starts)
+    {
+        var placements = new List<Placement>(starts.Length);
+        for (int i = 0; i < starts.Length; i++)
+            placements.Add(new Placement(
+                job.Instances[i].Id, PlacementTransform.StockFrame(starts[i]), startXMm: starts[i]));
+
+        return new NestResult(job.Id, new[] { new StockResult(1, placements) });
+    }
+
+    [Fact]
+    public void Constant_profiles_reproduce_the_constant_separation()
+    {
+        Job job = TestSupport.ProfiledJob(6000, 5,
+            ("A", 1000, EndProfile.Constant, EndProfile.Constant),
+            ("B", 1000, EndProfile.Constant, EndProfile.Constant));
+
+        Assert.Empty(NestPlanValidator.Validate(job, Plan(job, 0, 1005)));
+        Assert.Contains(NestPlanValidator.Validate(job, Plan(job, 0, 1004.999)),
+            v => v.Contains("gap violation"));
+    }
+
+    [Fact]
+    public void A_definition_without_profiles_behaves_as_constant()
+    {
+        Job job = TestSupport.LengthJob(6000, interPartGapMm: 5, ("A", 1000, 1), ("B", 1000, 1));
+
+        Assert.Empty(NestPlanValidator.Validate(job, Plan(job, 0, 1005)));
+        Assert.Contains(NestPlanValidator.Validate(job, Plan(job, 0, 1004.999)),
+            v => v.Contains("gap violation"));
+    }
+
+    [Fact]
+    public void Inward_miter_profiles_pass_at_span_plus_gap()
+    {
+        // A's right end and B's left end are trimmed inside their datums (R ≤ 0, L ≥ 0) and
+        // meet at the datum plane, so the profile term is 0 — the datum spacing is enough.
+        Job job = TestSupport.ProfiledJob(6000, 5,
+            ("A", 1000, EndProfile.Constant, Saw(-16)),
+            ("B", 1000, Saw(16), EndProfile.Constant));
+
+        Assert.Empty(NestPlanValidator.Validate(job, Plan(job, 0, 1005)));
+    }
+
+    [Fact]
+    public void One_thousandth_of_a_millimetre_inside_the_gap_is_rejected()
+    {
+        Job job = TestSupport.ProfiledJob(6000, 5,
+            ("A", 1000, EndProfile.Constant, Saw(-16)),
+            ("B", 1000, Saw(16), EndProfile.Constant));
+
+        string violation = Assert.Single(
+            NestPlanValidator.Validate(job, Plan(job, 0, 1004.999)),
+            v => v.Contains("gap violation"));
+
+        Assert.DoesNotContain("end-profile advance", violation);
+    }
+
+    [Fact]
+    public void An_outward_right_profile_requires_its_positive_advance()
+    {
+        // A's right profile protrudes 5 mm past its datum, so B must advance 5 mm more.
+        Job job = TestSupport.ProfiledJob(6000, 5,
+            ("A", 1000, EndProfile.Constant, Saw(2.5)),
+            ("B", 1000, Wobble(), EndProfile.Constant));
+
+        string violation = Assert.Single(
+            NestPlanValidator.Validate(job, Plan(job, 0, 1005)),
+            v => v.Contains("gap violation"));
+
+        Assert.Contains("of end-profile advance", violation);
+        Assert.Contains("10.000", violation);
+        Assert.Empty(NestPlanValidator.Validate(job, Plan(job, 0, 1010)));
+    }
+
+    [Fact]
+    public void A_left_profile_left_of_its_datum_requires_that_much_start_clearance()
+    {
+        // A's left profile reaches 2 mm left of its datum: at station 0 the material would sit
+        // 2 mm before the stock start.
+        Job job = TestSupport.ProfiledJob(6000, interPartGapMm: 0, startGapMm: 0,
+            ("A", 1000, Saw(-1), EndProfile.Constant));
+
+        string violation = Assert.Single(
+            NestPlanValidator.Validate(job, Plan(job, 0)),
+            v => v.Contains("before the start clearance"));
+
+        Assert.Contains("left end-profile", violation);
+        Assert.Empty(NestPlanValidator.Validate(job, Plan(job, 2)));
+    }
+
+    [Fact]
+    public void Profiles_on_different_theta_bases_are_reported_not_thrown()
+    {
+        Job job = TestSupport.ProfiledJob(6000, 5,
+            ("A", 1000, EndProfile.Constant, Saw(-16)),
+            ("B", 1000, Saw(16, count: 359), EndProfile.Constant));
+
+        ImmutableArray<string> violations = NestPlanValidator.Validate(job, Plan(job, 0, 1005));
+
+        Assert.Contains(violations, v => v.Contains("cannot be certified"));
+    }
+
+    [Fact]
+    public void A_right_profile_past_the_clamp_is_reported()
+    {
+        Job job = TestSupport.ProfiledJob(6000, interPartGapMm: 0,
+            ("A", 1000, EndProfile.Constant, Saw(2.5)));
+
+        Assert.Contains(NestPlanValidator.Validate(job, Plan(job, 4999)),
+            v => v.Contains("beyond the right clamp"));
+        Assert.Empty(NestPlanValidator.Validate(job, Plan(job, 4995)));
+    }
 }

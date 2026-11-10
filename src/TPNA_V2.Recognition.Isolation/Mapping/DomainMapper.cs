@@ -63,14 +63,42 @@ public static class DomainMapper
         ContourIdentity? contour = observation.Contour?.Identity;
         // Length is the measured axial span, never a cutting-list value. A missing length
         // stays null: the part is groupable but not placeable, and the nester says so.
+        // The end profiles are material offsets relative to each end's datum — never a bbox.
+        EndProfile leftProfile = MapProfile(observation.EndA);
+        EndProfile rightProfile = MapProfile(observation.EndB);
         var definition = new ImportedPartDefinition(
-            id, name, observation.SourcePath, profile, left, right, contour, observation.LengthMm);
+            id, name, observation.SourcePath, profile, left, right, contour, observation.LengthMm,
+            leftProfile, rightProfile);
 
         string? review = contour is null
             ? "contour equivalence not established (" + (observation.Contour?.Reason ?? "no evidence") + ") — do not group"
             : null;
 
         return new RecognitionOutcome(observation, definition, review);
+    }
+
+    /// <summary>
+    /// Maps one end's measured axial profile to the domain. Only a genuinely sampled PLANAR end
+    /// becomes a sampled <see cref="EndProfile"/>; CONSTANT, UNMEASURED, absent and any other
+    /// kind map to <see cref="EndProfile.Constant"/>.
+    ///
+    /// <para><b>Why constant is the conservative fallback.</b> It places material exactly at the
+    /// end datum — the maximum material extent — so a square-ended assumption can never
+    /// under-reserve an advance, while a true saw trim (which removes material inside the datum)
+    /// can only free space. A bounding box is never substituted for a missing profile.</para>
+    /// </summary>
+    private static EndProfile MapProfile(EndObservation? end)
+    {
+        if (end is null)
+            return EndProfile.Constant;
+
+        if (!string.Equals(end.ProfileKind, "PLANAR", StringComparison.Ordinal) ||
+            end.ProfileMm.IsDefaultOrEmpty)
+        {
+            return EndProfile.Constant;
+        }
+
+        return EndProfile.FromSamples(end.ProfileMm);
     }
 
     private static EndCut MapEnd(EndObservation? end, string label)
