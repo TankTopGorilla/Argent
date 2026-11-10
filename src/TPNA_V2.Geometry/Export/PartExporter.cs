@@ -243,23 +243,68 @@ public static class PartExporter
                 FormattableString.Invariant($"measured span is not positive/finite ({span:F3} mm)"));
         }
 
-        var props = new GProp_GProps();
-        BRepGProp.VolumeProperties(shape, out props, true);
-        var com = props.CentreOfMass;
-        double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
         double station = tMin + 0.5 * span;
-        var comLine = new gp_Pnt(
-            com.X + axis.X * (station - tCom),
-            com.Y + axis.Y * (station - tCom),
-            com.Z + axis.Z * (station - tCom));
-        var off = SolidMeasurement.CentreOffset(shape, comLine, axis);
-        var origin = new gp_Pnt(comLine.X + off.X, comLine.Y + off.Y, comLine.Z + off.Z);
-        var scan = SolidMeasurement.ScanSection(shape, origin, axis, station);
-        SectionObservation section = SolidMeasurement.ClassifySection(scan);
         var (u, v) = SolidMeasurement.SectionBasis(axis);
+
+        // A round pipe's section is rotation-invariant, so the ray scan's ONLY additional
+        // output — the profile angle — carries no information, while the 360-ray classifier
+        // costs minutes on a coped body (~0.8 s per ray). Take the parametric section the
+        // recognition path already trusts; square/rect keep the scan because there the angle
+        // orients the profile in the stock frame.
+        SectionObservation? parametric = ParametricRoundSection(shape, station);
+        SectionObservation section;
+        if (parametric is not null)
+        {
+            section = parametric;
+        }
+        else
+        {
+            var props = new GProp_GProps();
+            BRepGProp.VolumeProperties(shape, out props, true);
+            var com = props.CentreOfMass;
+            double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
+            var comLine = new gp_Pnt(
+                com.X + axis.X * (station - tCom),
+                com.Y + axis.Y * (station - tCom),
+                com.Z + axis.Z * (station - tCom));
+            var off = SolidMeasurement.CentreOffset(shape, comLine, axis);
+            var origin = new gp_Pnt(comLine.X + off.X, comLine.Y + off.Y, comLine.Z + off.Z);
+            var scan = SolidMeasurement.ScanSection(shape, origin, axis, station);
+            section = SolidMeasurement.ClassifySection(scan);
+        }
 
         GC.KeepAlive(solid);
         return new MeasuredPart(solid, axis, tMin, span, section, u, v, null);
+    }
+
+    /// <summary>
+    /// The parametric ROUND section, or null when the part is not a round pipe or the reader
+    /// cannot describe it. Never throws for geometry reasons: any failure degrades to the
+    /// established ray path instead of failing an export that would otherwise succeed.
+    /// </summary>
+    private static SectionObservation? ParametricRoundSection(TopoDS_Shape shape, double station)
+    {
+        try
+        {
+            if (!ParametricSectionReader.TryRead(shape, out ParametricSection? p, out _) ||
+                p is null ||
+                !string.Equals(p.Family, "RoundPipe", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return new SectionObservation(
+                "ROUND", p.D1Mm, p.D2Mm, p.Wall1Mm, p.Wall2Mm,
+                ProfileAngleDeg: 0, p.OuterWidthsMm, p.InnerWidthsMm, StationMm: station);
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw; // environment failure is never a geometry verdict
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>

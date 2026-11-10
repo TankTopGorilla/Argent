@@ -155,7 +155,66 @@ public class ExportWorkerRealTests
         }
     }
 
-    private static ExportResponse RunWorker(string dir, ExportRequest request, string resp)
+    [Fact]
+    public void The_worker_exports_a_coped_round_pipe_without_a_ray_scan_timeout()
+    {
+        // The PIPE fixture's P3 is a coped round pipe. Its recognition is parametric and
+        // fast, but export used to re-measure the section with the 360-ray classifier:
+        // ~0.8 s per ray on this solid, so a stock never finished inside a reasonable
+        // budget. A round section is rotation-invariant, so the scan's only extra output
+        // (the profile angle) is meaningless — export must take the parametric section.
+        Assert.True(File.Exists(WorkerPath),
+            $"production worker not built — expected '{WorkerPath}' (build TPNA_V2.sln -c Release first)");
+        string part = Path.Combine(
+            TestPaths.TestFilesDir, "32x2TubeProfileFrame", "naming", "STEP", "P3-32x2-TubeProfile.step");
+        Assert.True(File.Exists(part), $"approved fixture missing: '{part}'");
+
+        string dir = Path.Combine(Path.GetTempPath(), "tpna-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string resp = Path.Combine(dir, "response.json");
+            string outDir = Path.Combine(dir, "stocks");
+            Directory.CreateDirectory(outDir);
+
+            // One placement of the 790.569 mm coped body. The 60 s bound is far above the
+            // parametric cost (~1 s) and far below the old scan (>5 min).
+            var request = new ExportRequest(ExportProtocol.ProtocolVersion, "corr-pipe", outDir, new[]
+            {
+                new ExportStockDto(1, "PIPE", 6000, new[]
+                {
+                    new ExportItemDto("P3#1", part, 0, 790.569),
+                }),
+            });
+
+            ExportResponse response = RunWorker(dir, request, resp, timeoutMs: 60_000);
+            var stock = Assert.Single(response.Results);
+
+            Assert.Equal(ExportProtocol.WrittenStatus, stock.Status);
+            Assert.Null(stock.FailureReason);
+            Assert.Equal(1, stock.SolidCount);
+            Assert.InRange(stock.BBoxXMax - stock.BBoxXMin, 789.569, 791.569);
+
+            // Round section: the exported body is centred on the stock axis. (Its bbox is
+            // wider than the nominal 32 mm OD because the cope patches belong to the solid;
+            // the section SHAPE is not what this regression pins.)
+            Assert.Equal(0, stock.BBoxYMin + stock.BBoxYMax, 0.5);
+            Assert.Equal(0, stock.BBoxZMin + stock.BBoxZMax, 0.5);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Diagnostic temp contents only.
+            }
+        }
+    }
+
+    private static ExportResponse RunWorker(string dir, ExportRequest request, string resp, int timeoutMs = 120_000)
     {
         string req = Path.Combine(dir, "request.json");
         File.WriteAllBytes(req, JsonSerializer.SerializeToUtf8Bytes(request, RecognitionProtocol.SharedOptions));
@@ -167,7 +226,22 @@ public class ExportWorkerRealTests
         psi.ArgumentList.Add(resp);
 
         using var p = Process.Start(psi)!;
-        Assert.True(p.WaitForExit(120_000), "worker did not exit");
+        bool exited = p.WaitForExit(timeoutMs);
+        if (!exited)
+        {
+            try
+            {
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit(10_000);
+            }
+            catch (InvalidOperationException)
+            {
+                // Already gone between the timeout and the kill.
+            }
+
+            Assert.Fail($"worker did not exit within {timeoutMs} ms — export is still scanning");
+        }
+
         Assert.Equal(0, p.ExitCode);
 
         return JsonSerializer.Deserialize<ExportResponse>(
