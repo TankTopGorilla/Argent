@@ -256,11 +256,11 @@ RECT stock re-imports and measures `4298.227 mm`, same as the source part.
 
 | Suite | Count | Runtime | Notes |
 |---|---:|---:|---|
-| `TPNA_V2.Domain.Tests` | 132 | <1 s | pure rules: intervals, kernel, validator, kerf, common cuts, binding, repair, frame math |
+| `TPNA_V2.Domain.Tests` | 151 | <1 s | pure rules: intervals, kernel, validator, kerf, common cuts, binding, repair, frame math |
 | `TPNA_V2.Cli.Tests` | 51 | <1 s | cutting list, resolver, report, plan reader, export record, worker resolution |
 | `TPNA_V2.Desktop.Tests` | 37 | <1 s | MVVM, setup validation, run progress/cancel, results, export, settings |
 | `TPNA_V2.Geometry.ImportTests` | 9 | ~2 s | generated inch STEP/IGES, multi-solid refusal, end-profile builder (no fixtures) |
-| `TPNA_V2.Recognition.Isolation.Tests` | 63 | ~7 s | protocol + process isolation with a synthetic worker |
+| `TPNA_V2.Recognition.Isolation.Tests` | 68 | ~7 s | protocol + process isolation with a synthetic worker |
 | `TPNA_V2.Geometry.IntegrationTests` | 105 | ~40 min | real fixtures through the production worker; P1 profile and mitered/coped export added (full gate pending after Phase A) |
 
 Real-job timings (SQ, 7 definitions / 19 instances): **~2.5 s** since the parametric face read (A6);
@@ -444,6 +444,19 @@ All four repo fixtures through the **published** desktop worker (copied to a tem
   bbox user. Fixed in `d56df92`: every placement/stock check now uses edge-sampled stations.
   PIPE exports 1 stock / 5 solids; all pairwise `BRepAlgoAPI_Common` volumes are 0.000000.
 
+### 2026-11-10 — profile-aware validation (Phase B)
+
+Commits `e00d5d2`, `ef63756`.
+
+- `EndProfile` + `EndProfileMath` are pure Domain; profiles ride on `ImportedPartDefinition`; the
+  mapper takes PLANAR samples and treats `CONSTANT`/`UNMEASURED` as Constant (the datum plane is the
+  maximum material extent, so that fallback can never under-reserve).
+- `NestPlanValidator` now checks the stock ends (`start + L.Min`, `start + span + R.Max`) and every
+  boundary (`max(R_A − L_B) + (kerf | gap + kerf)`) at all 360 samples.
+- **Found and fixed a real hole in the first cut:** a constant side zeroed the term even when the
+  other profile protruded. Exact math: `max(0 − L) = −L.Min`, `max(R − 0) = R.Max`. Domain 151.
+- Real plans unchanged with the validator live: PIPE `963be33…` and SQ `6ee485e3…` byte-identical.
+
 ## 12. Backlog
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
@@ -451,9 +464,9 @@ All four repo fixtures through the **published** desktop worker (copied to a tem
 **Phase 1: DONE** — kerf + square/square common cuts (`v0.4-kerf-common-cuts`).
 **Phase 2: DONE** — `TPNA_V2.Application` extracted, parity proven.
 **Phase 3: DONE** — WPF app, published (`v0.5-desktop`).
-**Phase 4: DONE for the repo fixtures** — import robustness DONE; SQ, RECT, SQ45 and PIPE all nest
-and export end-to-end through the published app. Profile-aware kernel validation (12b) and real
-customer jobs remain. Then Phase 5.
+**Phase 4: DONE for the repo fixtures** — import robustness, all four fixtures end-to-end, and
+profile-aware kernel validation (12b) are DONE. Remaining: cope profile sampling / shared-cut planes
+(12c) and real customer jobs. Then Phase 5.
 **Implementation plan:** `.hermes/plans/2026-11-09_202211-application-and-desktop.md` (E1–E7 extraction,
 U1–U10 desktop, with the offscreen-render and published-worker risks handled as named tasks).
 
@@ -500,11 +513,12 @@ U1–U10 desktop, with the offscreen-render and published-worker risks handled a
 12. **Real job validation** — **DONE for the repo fixtures (2026-11-10)**: all four fixtures nest and
     export end-to-end through the published app; PIPE is 5 solids with zero pairwise intersection
     volume. Customer jobs still open.
-12b. **Profile-aware kernel validation** (0.5–1 d) — the placement span is already the true extent
-    (the measured end profiles are inward), but the Domain does not yet check
-    `advance ≥ required` at all 360 θ samples. Wire `EndProfile`/`RequiredAdvance` into the validator
-    and plan schema (true-geometry plan Phase B/C). Export already proves it per stock with boolean
-    intersection checks.
+12b. **Profile-aware kernel validation** — **DONE 2026-11-10** (`e00d5d2`, `ef63756`): `EndProfile`
+    in the Domain, profiles on every definition, validator checks both stock ends and every boundary
+    at all 360 samples. Real plans byte-identical.
+12c. **Cope profile sampling / shared-cut planes** (0.5–1 d) — P3's cope ends are still
+    `UNMEASURED` and validate as Constant (conservative). Sample the saddle boundary per θ, then use
+    coincident planes for miter/cope shared cuts (square/square only today).
 
 **Phase 5 — distribution (1–1.5 d)**
 
@@ -607,9 +621,9 @@ UI before real-job validation (you validate through it).
 
 ## 15. Session handoff — 2026-11-10 (v0.5 + import robustness + fixture validation)
 
-**HEAD:** `d56df92` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
+**HEAD:** `ef63756` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
-**Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **9** ·
+**Suites:** Domain **151** · CLI **51** · Isolation **68** · Desktop **37** · Import **9** ·
 Geometry **105/105** (26m29s, full gate after Phase A and the export fix).
 
 **What works end-to-end**
@@ -630,9 +644,10 @@ Geometry **105/105** (26m29s, full gate after Phase A and the export fix).
   PIPE 1/1 (5 solids, zero pairwise intersection volume); SQ with kerf 2 + common cuts → 5 shared
   cuts. SQ `plan.json` is byte-identical to the v0.4 baseline (`6ee485e3…`).
 
-**Next task — profile-aware kernel validation (12b):** wire the measured end profiles into the
-Domain validator and plan schema (true-geometry plan Phase B/C). Then handedness, then real customer
-jobs through the UI, then an installer. Import robustness and fixture validation are done.
+**Next task — cope profiles + shared-cut planes (12c):** sample P3's cope saddles and generalise
+common cuts from square/square to coincident cut planes. Then handedness, then real customer jobs
+through the UI, then an installer. Import robustness, fixture validation and profile validation are
+done.
 
 **Open decisions**
 
