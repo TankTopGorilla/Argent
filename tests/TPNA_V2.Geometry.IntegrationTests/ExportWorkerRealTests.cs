@@ -214,6 +214,58 @@ public class ExportWorkerRealTests
         }
     }
 
+    [Fact]
+    public void The_worker_exports_a_mitered_pipe_at_its_measured_span()
+    {
+        // P1 is a 45/45 mitered Ø32 pipe: measured span 682.000. BRepBndLib reports
+        // 695.576 because it follows the untrimmed UV rectangle of the two trimmed cut
+        // faces (an OCCT/wrapper artifact — dense edge sampling and the volume both say
+        // 682). The exporter must validate the TRUE stations, never the box.
+        Assert.True(File.Exists(WorkerPath),
+            $"production worker not built — expected '{WorkerPath}' (build TPNA_V2.sln -c Release first)");
+        string part = Path.Combine(
+            TestPaths.TestFilesDir, "32x2TubeProfileFrame", "naming", "STEP", "P1-32x2-TubeProfile.step");
+        Assert.True(File.Exists(part), $"approved fixture missing: '{part}'");
+
+        string dir = Path.Combine(Path.GetTempPath(), "tpna-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string resp = Path.Combine(dir, "response.json");
+            string outDir = Path.Combine(dir, "stocks");
+            Directory.CreateDirectory(outDir);
+
+            var request = new ExportRequest(ExportProtocol.ProtocolVersion, "corr-miter", outDir, new[]
+            {
+                new ExportStockDto(1, "PIPE", 6000, new[]
+                {
+                    new ExportItemDto("P1#1", part, 0, 682.000),
+                }),
+            });
+
+            ExportResponse response = RunWorker(dir, request, resp, timeoutMs: 60_000);
+            var stock = Assert.Single(response.Results);
+
+            Assert.Equal(ExportProtocol.WrittenStatus, stock.Status);
+            Assert.Null(stock.FailureReason);
+            Assert.Equal(1, stock.SolidCount);
+            // True axial stations, not the bbox artifact.
+            Assert.InRange(stock.BBoxXMax - stock.BBoxXMin, 681.9, 682.1);
+            Assert.InRange(stock.BBoxXMin, -0.1, 0.1);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Diagnostic temp contents only.
+            }
+        }
+    }
+
     private static ExportResponse RunWorker(string dir, ExportRequest request, string resp, int timeoutMs = 120_000)
     {
         string req = Path.Combine(dir, "request.json");

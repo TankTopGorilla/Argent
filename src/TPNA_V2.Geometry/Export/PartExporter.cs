@@ -138,7 +138,11 @@ public static class PartExporter
         foreach (ExportPartOutcome outcome in outcomes)
             builder.Add(compound, outcome.Shape!);
 
-        var (x0, x1, y0, y1, z0, z1) = BBox(compound);
+        // True station extents on the compound — Bnd_Box would follow untrimmed cut-face
+        // patches and report a longer stock than the solids actually occupy.
+        var (x0, x1) = SolidMeasurement.Stations(compound, (1, 0, 0));
+        var (y0, y1) = SolidMeasurement.Stations(compound, (0, 1, 0));
+        var (z0, z1) = SolidMeasurement.Stations(compound, (0, 0, 1));
         int solids = CountSolids(compound);
         if (solids != items.Count)
         {
@@ -358,14 +362,19 @@ public static class PartExporter
 
         var moved = new BRepBuilderAPI_Transform(meas.Solid.Shape, trsf, true).Shape;
 
-        // ---- Centre the section on the stock axis: Y/Z only (X is the stock station set
-        // by the frame's translation).
-        var (_, _, y0, y1, z0, z1) = BBox(moved);
+        // ---- Centre the section on the stock axis using TRUE station extents, never a
+        // Bnd_Box. OCCT's box follows the untrimmed UV rectangle of a trimmed cut face:
+        // P1's 45° miter reports 695.576 for a 682.000 mm solid (dense edge sampling and
+        // the volume both say 682). A box here would mis-centre and reject a correct part.
+        var (sy0, sy1) = SolidMeasurement.Stations(moved, (0, 1, 0));
+        var (sz0, sz1) = SolidMeasurement.Stations(moved, (0, 0, 1));
         var centre = new gp_Trsf();
-        centre.SetTranslation(new gp_Vec(0, -(y0 + y1) / 2, -(z0 + z1) / 2));
+        centre.SetTranslation(new gp_Vec(0, -(sy0 + sy1) / 2, -(sz0 + sz1) / 2));
         var centred = new BRepBuilderAPI_Transform(moved, centre, true).Shape;
 
-        var (cx0, cx1, cy0, cy1, cz0, cz1) = BBox(centred);
+        var (cx0, cx1) = SolidMeasurement.Stations(centred, (1, 0, 0));
+        var (cy0, cy1) = SolidMeasurement.Stations(centred, (0, 1, 0));
+        var (cz0, cz1) = SolidMeasurement.Stations(centred, (0, 0, 1));
         double placedSpan = cx1 - cx0;
         double placedMin = cx0;
 
