@@ -111,6 +111,29 @@ public class EndProfileTests
     }
 
     [Fact]
+    public void A_protruding_left_profile_against_a_square_end_demands_its_negative_minimum()
+    {
+        // A cut that leaves material BEYOND the left datum (Min < 0) must reserve that
+        // material against a square neighbour: max(0 − L) = −Min. The old constant
+        // shortcut returned 0 here and would have certified an overlapping plan.
+        EndProfile left = EndProfile.FromSamples(
+            Enumerable.Range(0, Samples).Select(i => i % 2 == 0 ? -2.0 : 0.0));
+
+        Assert.Equal(-2, left.Min, 9);
+        Assert.Equal(2, EndProfileMath.RequiredProfileAdvance(EndProfile.Constant, left), 9);
+    }
+
+    [Fact]
+    public void A_protruding_right_profile_against_a_square_end_demands_its_positive_maximum()
+    {
+        EndProfile right = EndProfile.FromSamples(
+            Enumerable.Range(0, Samples).Select(i => i % 2 == 0 ? 5.0 : 0.0));
+
+        Assert.Equal(5, right.Max, 9);
+        Assert.Equal(5, EndProfileMath.RequiredProfileAdvance(right, EndProfile.Constant), 9);
+    }
+
+    [Fact]
     public void Sample_counts_must_agree_when_both_ends_are_sampled()
     {
         EndProfile right = EndProfile.FromSamples(Miter(-16).Take(180));

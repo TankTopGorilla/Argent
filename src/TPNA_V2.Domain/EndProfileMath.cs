@@ -12,9 +12,10 @@ public static class EndProfileMath
     /// no clearance added. This is the exact non-overlap condition: the next part may start
     /// <c>span</c> plus this term after the previous one, and the clearance policy is on top.
     ///
-    /// <para>A constant end on either side contributes 0: the datum plane is the maximum
-    /// material extent, so a square × mitered boundary pays no profile term at all rather than
-    /// a negative one.</para>
+    /// <para>A constant side contributes 0 at every θ, so the term is the OTHER profile's
+    /// extreme: <c>max(0 − L) = −L.Min</c> against a square neighbour, and
+    /// <c>max(R − 0) = R.Max</c> when the next end is square. Both are 0 for the usual
+    /// inward profiles; a protruding cut (L.Min &lt; 0 or R.Max &gt; 0) demands its overhang.</para>
     /// </summary>
     /// <param name="leftNeighbourRight">The right end profile of the part on the left.</param>
     /// <param name="nextLeft">The left end profile of the next part to the right.</param>
@@ -23,8 +24,12 @@ public static class EndProfileMath
         ArgumentNullException.ThrowIfNull(leftNeighbourRight);
         ArgumentNullException.ThrowIfNull(nextLeft);
 
-        if (leftNeighbourRight.IsConstant || nextLeft.IsConstant)
+        if (leftNeighbourRight.IsConstant && nextLeft.IsConstant)
             return 0;
+        if (leftNeighbourRight.IsConstant)
+            return -nextLeft.Min;
+        if (nextLeft.IsConstant)
+            return leftNeighbourRight.Max;
 
         if (leftNeighbourRight.Count != nextLeft.Count)
         {
