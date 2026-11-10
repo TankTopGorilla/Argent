@@ -422,8 +422,9 @@ Commits `f85fffa`, `ab1f3d8`, `e05caf5`, `81925ac`.
 
 **Phase 1: DONE** — kerf + square/square common cuts (`v0.4-kerf-common-cuts`).
 **Phase 2: DONE** — `TPNA_V2.Application` extracted, parity proven.
-**Phase 3: DONE** — WPF app, published (`v0.5-desktop`). Next: Phase 4 (robustness) → Phase 5
-(distribution).
+**Phase 3: DONE** — WPF app, published (`v0.5-desktop`).
+**Phase 4: PARTIAL** — import robustness DONE (multi-solid refusal, unit-mismatch block); real shop
+jobs still to run. Then Phase 5 (distribution).
 **Implementation plan:** `.hermes/plans/2026-11-09_202211-application-and-desktop.md` (E1–E7 extraction,
 U1–U10 desktop, with the offscreen-render and published-worker risks handled as named tasks).
 
@@ -464,7 +465,9 @@ U1–U10 desktop, with the offscreen-render and published-worker risks handled a
 
 **Phase 4 — robustness (1.5 d)**
 
-11. **Import robustness** (1 d) — multi-solid/compound files (split or named refusal), inch units.
+11. **Import robustness** — **DONE 2026-11-09** (`f85fffa`…`81925ac`): multi-solid files refused by
+    name before sewing; inch STEP/IGES conversion pinned by tests; a 25.4×/1000× length mismatch
+    blocked as `LengthUnitSuspect`.
 12. **Real job validation** (0.5 d) — two or three shop jobs end-to-end through the UI.
 
 **Phase 5 — distribution (1–1.5 d)**
@@ -491,7 +494,7 @@ UI before real-job validation (you validate through it).
 ### Explicitly not doing
 
 - D2C licensing, `config.ini` strategy override, Delphi idioms (A10).
-- BCMP byte format — content model only. Parametric profile library (A6) has no consumer yet.
+- BCMP byte format — content model only.
 
 ---
 
@@ -561,7 +564,7 @@ UI before real-job validation (you validate through it).
 
 ## 15. Session handoff — 2026-11-09 (v0.5 + import robustness)
 
-**HEAD:** `030487b` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
+**HEAD:** `12fa77a` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
 **Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **4** ·
 Geometry 102/102 (re-run after the import change).
