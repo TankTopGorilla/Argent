@@ -619,9 +619,9 @@ UI before real-job validation (you validate through it).
 
 ---
 
-## 15. Session handoff — 2026-11-10 (v0.5 + import robustness + fixture validation)
+## 15. Session handoff — 2026-11-10 (v0.5 + import robustness + true end geometry)
 
-**HEAD:** `ef63756` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
+**HEAD:** `df40525` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
 **Suites:** Domain **151** · CLI **51** · Isolation **68** · Desktop **37** · Import **9** ·
 Geometry **105/105** (26m29s, full gate after Phase A and the export fix).
@@ -660,8 +660,8 @@ done.
 - No end-trim kerf; stock ends are assumed square.
 - No re-fill of space recovered by merging (it becomes waste).
 - Miter and cope shared cuts are not modelled (square/square only); mitered parts now export at
-  their true stations. The kernel's per-θ profile validation is still Phase B (export proves each
-  shipped stock with boolean intersections).
+  their true stations. Per-θ profile validation is DONE (Domain 151); cope ends still validate as
+  Constant (conservative) until 12c samples their saddles.
 - Long-session native memory across many exports unverified.
 - Occt.NET wrapper license still undeclared; blocks distributing to others.
 - The narrow-window (4×2) summary layout is coded but only the 1200 px path is render-verified.
