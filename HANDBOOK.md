@@ -561,7 +561,7 @@ UI before real-job validation (you validate through it).
 
 ## 15. Session handoff — 2026-11-09 (v0.5 + import robustness)
 
-**HEAD:** `81925ac` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
+**HEAD:** `030487b` (tag `v0.5-desktop` at `dc33678`) · **tree clean**.
 
 **Suites:** Domain **132** · CLI **51** · Isolation **63** · Desktop **37** · Import **4** ·
 Geometry 102/102 (re-run after the import change).
