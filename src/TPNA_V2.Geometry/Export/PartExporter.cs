@@ -470,15 +470,6 @@ public static class PartExporter
         new(index, jobId, null, ExportStockOutcome.Failed, reason,
             0, 0, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, warnings);
 
-    private static (double XMin, double XMax, double YMin, double YMax, double ZMin, double ZMax) BBox(
-        TopoDS_Shape shape)
-    {
-        var box = new Bnd_Box();
-        BRepBndLib.Add(shape, box);
-        box.Get(out double xMin, out double yMin, out double zMin,
-                out double xMax, out double yMax, out double zMax);
-        return (xMin, xMax, yMin, yMax, zMin, zMax);
-    }
 
     /// <summary>
     /// Re-opens a just-written STEP file and counts the solids that are actually on disk.
