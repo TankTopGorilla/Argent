@@ -95,6 +95,21 @@ public sealed record SectionWireDto(
     double StationMm);
 
 /// <summary>One end of a part, primitive form of <see cref="EndObservation"/>.</summary>
+/// <param name="Kind">"SQUARE" | "MITER" | "COMPLEX" | "REVIEW_REQUIRED".</param>
+/// <param name="NormalAngleDeg">Normal-vs-axis degrees; set for MITER only.</param>
+/// <param name="Regions">Per distinct plane cluster (complex ends).</param>
+/// <param name="Note">Review evidence.</param>
+/// <param name="PlaneNormalX">Winning cut-plane unit normal (zero when no single plane applies).</param>
+/// <param name="PlaneNormalY">See <paramref name="PlaneNormalX"/>.</param>
+/// <param name="PlaneNormalZ">See <paramref name="PlaneNormalX"/>.</param>
+/// <param name="PlaneOffsetMm">Plane offset <c>d</c> in <c>n·x = d</c>, mm.</param>
+/// <param name="ProfileMm">360 axial samples relative to the end's datum, in the section's θ
+/// basis; empty unless <paramref name="ProfileKind"/> is "PLANAR".</param>
+/// <param name="ProfileKind">"CONSTANT" | "PLANAR" | "UNMEASURED".</param>
+/// <remarks>
+/// The trailing parameters are OPTIONAL so older payloads (no plane, no profile) keep
+/// deserializing: a missing property is not a protocol failure, it is "profile not measured".
+/// </remarks>
 public sealed record EndWireDto(
     /// <summary>"SQUARE" | "MITER" | "COMPLEX" | "REVIEW_REQUIRED".</summary>
     string Kind,
@@ -103,7 +118,13 @@ public sealed record EndWireDto(
     /// <summary>Per distinct plane cluster (complex ends).</summary>
     CutFaceRegionWireDto[] Regions,
     /// <summary>Review evidence.</summary>
-    string Note);
+    string Note,
+    double PlaneNormalX = 0,
+    double PlaneNormalY = 0,
+    double PlaneNormalZ = 0,
+    double PlaneOffsetMm = 0,
+    double[]? ProfileMm = null,
+    string ProfileKind = "UNMEASURED");
 
 /// <summary>One planar region of a complex end (area in mm², normal-vs-axis angle), primitive form.</summary>
 public sealed record CutFaceRegionWireDto(

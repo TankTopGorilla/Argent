@@ -86,11 +86,20 @@ public static class WireObservations
     private static EndObservation ToEnd(EndWireDto e)
     {
         CutFaceRegionWireDto[] regions = e.Regions ?? Array.Empty<CutFaceRegionWireDto>();
+        // An absent profile (older payload) and an empty one (constant/unmeasured end) are the
+        // same statement: no 360-sample contour was solved for this end.
+        ImmutableArray<double> profile = e.ProfileMm is { Length: > 0 }
+            ? ImmutableArray.CreateRange(e.ProfileMm)
+            : default;
         return new EndObservation(
             e.Kind ?? "REVIEW_REQUIRED",
             e.NormalAngleDeg,
             ImmutableArray.CreateRange(
                 regions.Select(r => new CutFaceRegion(r.NormalAngleDeg, r.AreaMm2))),
-            e.Note ?? string.Empty);
+            e.Note ?? string.Empty,
+            e.PlaneNormalX, e.PlaneNormalY, e.PlaneNormalZ,
+            e.PlaneOffsetMm,
+            profile,
+            string.IsNullOrEmpty(e.ProfileKind) ? "UNMEASURED" : e.ProfileKind);
     }
 }

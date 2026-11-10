@@ -214,10 +214,13 @@ public static class PartRecognizer
                 evidence.Add(TransitionEvidence("check", scanCheck));
 
                 tStage = Phase2ADiag.Ts();
-                var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+                // The end profiles are solved against the SECTION's own contour (its 360 support
+                // widths), so the cut planes and the section can never disagree about the basis.
+                var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax, section.OuterWidths);
                 Phase2ADiag.Leaf("m.AnalyzeEnds", tStage);
                 Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
                 evidence.Add($"ends: A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
+                evidence.Add($"endProfiles: A={EndProfileEvidence(endA)} B={EndProfileEvidence(endB)}");
                 evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
                     $"edgeSampled={span:F3}; part length is evidence only — not a domain concept yet)");
 
@@ -284,7 +287,9 @@ public static class PartRecognizer
         Console.Error.WriteLine($"[phase] stations done {phase.ElapsedMilliseconds}ms (parametric)");
 
         tStage = Phase2ADiag.Ts();
-        var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+        // Parametric path: the section contour comes from the analytic face profile, so the end
+        // profiles are solved against THAT contour (never a re-derived one).
+        var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax, parametric.OuterWidthsMm);
         Phase2ADiag.Leaf("m.AnalyzeEnds", tStage);
         Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
 
@@ -301,6 +306,7 @@ public static class PartRecognizer
                      $"rawDoubles=({parametric.D1Mm:R},{parametric.D2Mm:R},{parametric.Wall1Mm:R},{parametric.Wall2Mm:R})");
         evidence.Add($"prismaticBetweenStations=True method=parametricBodyCoverage coverage={coverage:P1} (no ray scan)");
         evidence.Add($"ends: A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
+        evidence.Add($"endProfiles: A={EndProfileEvidence(endA)} B={EndProfileEvidence(endB)}");
         evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
                      $"edgeSampled={span:F3}; part length is evidence only — not a domain concept yet)");
 
@@ -395,6 +401,19 @@ public static class PartRecognizer
     private static string AngleText(EndObservation end) =>
         end.NormalAngleDeg is { } a ? $"({a:F3}°)" :
         end.Regions.Length > 0 ? $"({string.Join("+", end.Regions.Select(r => r.NormalAngleDeg.ToString("F3")))}°)" : string.Empty;
+
+    /// <summary>
+    /// One line of end-profile evidence: kind, profile kind, the sample statistics and the cut
+    /// plane. A square/constant end has no samples (its profile IS the datum plane), and an
+    /// UNMEASURED one never gets a number invented for it.
+    /// </summary>
+    private static string EndProfileEvidence(EndObservation end)
+    {
+        string plane = $"n=({end.PlaneNormalX:F6},{end.PlaneNormalY:F6},{end.PlaneNormalZ:F6}) d={end.PlaneOffsetMm:F4}";
+        if (end.ProfileKind == "PLANAR" && !end.ProfileMm.IsDefaultOrEmpty)
+            return $"PLANAR samples={end.ProfileMm.Length} min={end.ProfileMm.Min():F4} max={end.ProfileMm.Max():F4} {plane}";
+        return $"{end.ProfileKind} {plane}";
+    }
 
     private static gp_Pnt StationPoint((double X, double Y, double Z) axis, gp_Pnt com, double tCom, double t)
         => new(com.X + axis.X * (t - tCom), com.Y + axis.Y * (t - tCom), com.Z + axis.Z * (t - tCom));

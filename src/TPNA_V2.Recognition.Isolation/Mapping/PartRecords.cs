@@ -69,11 +69,27 @@ public static class DomainValue
 /// <param name="NormalAngleDeg">Normal-vs-stock-axis degrees; set for MITER only.</param>
 /// <param name="Regions">Per distinct plane cluster (normal angle, summed face area) — complex ends.</param>
 /// <param name="Note">Review evidence.</param>
+/// <param name="PlaneNormalX">Winning cut-plane unit normal (the largest-area face of the winning
+/// cluster). Zero when the end is complex/review — several or no planes fit one scalar plane.</param>
+/// <param name="PlaneNormalY">See <paramref name="PlaneNormalX"/>.</param>
+/// <param name="PlaneNormalZ">See <paramref name="PlaneNormalX"/>.</param>
+/// <param name="PlaneOffsetMm">Plane offset <c>d</c> in <c>n·x = d</c> (mm, absolute station frame —
+/// the normal and the offset are one object; a flipped normal carries a flipped offset).</param>
+/// <param name="ProfileMm">360 axial samples of the end surface relative to the end's datum
+/// (tMin for A, tMax for B), in the section's θ basis. Empty unless <paramref name="ProfileKind"/>
+/// is "PLANAR".</param>
+/// <param name="ProfileKind">"CONSTANT" (square end, profile is the datum plane) |
+/// "PLANAR" (solved from the cut plane and the measured contour) | "UNMEASURED" (complex, cope,
+/// review, or no trustworthy section contour — never faked).</param>
 public sealed record EndObservation(
     string Kind,
     double? NormalAngleDeg,
     ImmutableArray<CutFaceRegion> Regions,
-    string Note);
+    string Note,
+    double PlaneNormalX = 0, double PlaneNormalY = 0, double PlaneNormalZ = 0,
+    double PlaneOffsetMm = 0,
+    ImmutableArray<double> ProfileMm = default,
+    string ProfileKind = "UNMEASURED");
 
 /// <summary>Measured section at one station, with the raw ray-scan evidence.</summary>
 /// <param name="Family">"SQUARE" | "RECT" | "ROUND" (sigma recognition is deferred — no fixture exists).</param>

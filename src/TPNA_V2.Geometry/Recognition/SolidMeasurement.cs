@@ -310,13 +310,24 @@ public static class SolidMeasurement
             wOut, wIn, scan.StationMm);
     }
 
-    /// <summary>End-cut analysis: cut faces in the end regions, then per-end classification.</summary>
+    /// <summary>
+    /// End-cut analysis: cut faces in the end regions, then per-end classification.
+    /// <para>Each candidate carries its fitted plane <b>as a plane</b> — the face normal and the
+    /// plane offset <c>d = n·centroid</c> — so the winning cluster's cut plane can be solved
+    /// against the measured section contour (<see cref="EndProfileBuilder"/>) instead of being
+    /// discarded after the angle is computed.</para>
+    /// </summary>
+    /// <param name="sectionOuterWidths">The measured section's 360 outer support WIDTHS
+    /// (<c>SectionObservation.OuterWidths</c> / <c>ParametricSection.OuterWidthsMm</c>). They are
+    /// converted once to support radii here; a null/short/malformed array is not repaired — the
+    /// ends then classify exactly as before with <c>ProfileKind = "UNMEASURED"</c>.</param>
     public static (EndObservation A, EndObservation B) AnalyzeEnds(
-        TopoDS_Shape solid, (double X, double Y, double Z) axis, double tMin, double tMax)
+        TopoDS_Shape solid, (double X, double Y, double Z) axis, double tMin, double tMax,
+        IReadOnlyList<double>? sectionOuterWidths = null)
     {
         double span = tMax - tMin;
-        var facesA = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual)>();
-        var facesB = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual)>();
+        var facesA = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm)>();
+        var facesB = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm)>();
 
         FaceCtx = "ends";
         long endFaces = 0, endCandidates = 0;
@@ -360,7 +371,12 @@ public static class SolidMeasurement
                     if (dot >= 0.05) // not parallel to the axis -> cut-face candidate
                     {
                         double ang = Math.Acos(Math.Min(1, dot)) * 180 / Math.PI;
-                        var cf = (n, ang, area, surfacePlane || res < 1e-3, res);
+                        var centroid = (c.X, c.Y, c.Z);
+                        // d = n·c is the plane's offset THROUGH the face's own centroid: the
+                        // fitted plane and the fitted normal are one object (a flipped normal
+                        // flips d with it, so the solved t(θ) is sign-invariant).
+                        var cf = (n, ang, area, surfacePlane || res < 1e-3, res, centroid,
+                                  n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z);
                         if (nearA && !nearB) facesA.Add(cf);
                         else if (nearB && !nearA) facesB.Add(cf);
                         else if (t - tMin <= tMax - t) facesA.Add(cf);
@@ -374,12 +390,40 @@ public static class SolidMeasurement
 
         Phase2ADiag.Count("ends.faces", endFaces);
         Phase2ADiag.Count("ends.nearEndFacesTried", endCandidates);
-        return (ClassifyEnd(facesA, axis), ClassifyEnd(facesB, axis));
+        double[]? outerRadii = ToSupportRadii(sectionOuterWidths);
+        return (ClassifyEnd(facesA, axis, outerRadii, tMin), ClassifyEnd(facesB, axis, outerRadii, tMax));
+    }
+
+    /// <summary>
+    /// The section scan stores support WIDTHS — <c>w(θ) = ρ(θ) + ρ(θ+180°)</c>, a Ø32 tube measures
+    /// 32 (see <c>ParametricSection.BuildProfile</c> / <c>ScanSection</c>). The cut-plane solve needs
+    /// the support RADIUS ρ(θ), and for a centrally symmetric tube/pipe section (round, square,
+    /// rect — every family this measurement accepts) w = 2ρ, so the conversion is one halving,
+    /// done here and nowhere else.
+    /// <para>Returns null (no profile, classification unchanged) when the array cannot be trusted:
+    /// absence is evidence, not something to patch with a guessed contour.</para>
+    /// </summary>
+    private static double[]? ToSupportRadii(IReadOnlyList<double>? sectionOuterWidths)
+    {
+        if (sectionOuterWidths is null || sectionOuterWidths.Count != EndProfileBuilder.Samples)
+            return null;
+
+        var radii = new double[sectionOuterWidths.Count];
+        for (int i = 0; i < radii.Length; i++)
+        {
+            double width = sectionOuterWidths[i];
+            if (!double.IsFinite(width) || width <= 0) return null;
+            radii[i] = width / 2;
+        }
+
+        return radii;
     }
 
     private static EndObservation ClassifyEnd(
-        List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual)> faces,
-        (double X, double Y, double Z) axis)
+        List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm)> faces,
+        (double X, double Y, double Z) axis,
+        double[]? outerRadii,
+        double datumMm)
     {
         if (faces.Count == 0)
             return new EndObservation("REVIEW_REQUIRED", null, ImmutableArray<CutFaceRegion>.Empty, "no cut face found");
@@ -395,6 +439,14 @@ public static class SolidMeasurement
         // cluster planar normals (0.5°)
         var clusters = new List<(double X, double Y, double Z)>();
         var clusterAreas = new List<double>();
+        // The plane of each cluster is carried separately from its angle key. The angle keeps
+        // using the cluster's FIRST normal (so every existing classification stays bit-identical);
+        // the plane is the LARGEST-AREA face's fit, which is what the profile is solved against.
+        // Both the world-referenced offset (n·centroid, for the wire/export frame) and the face
+        // centroid are kept: the profile needs the plane's AXIAL station (centroid·axis), not the
+        // global offset — see EndProfileBuilder on why d alone is not enough.
+        var clusterPlanes = new List<((double X, double Y, double Z) Normal, double OffsetMm, (double X, double Y, double Z) Centroid)>();
+        var clusterLargestArea = new List<double>();
         foreach (var f in planar)
         {
             int best = -1;
@@ -409,10 +461,17 @@ public static class SolidMeasurement
             {
                 clusters.Add(f.Normal);
                 clusterAreas.Add(f.Area);
+                clusterPlanes.Add((f.Normal, f.OffsetMm, f.Centroid));
+                clusterLargestArea.Add(f.Area);
             }
             else
             {
                 clusterAreas[best] += f.Area;
+                if (f.Area > clusterLargestArea[best])
+                {
+                    clusterLargestArea[best] = f.Area;
+                    clusterPlanes[best] = (f.Normal, f.OffsetMm, f.Centroid);
+                }
             }
         }
 
@@ -426,9 +485,31 @@ public static class SolidMeasurement
         if (clusters.Count == 1)
         {
             double a = angles[0];
+            var plane = clusterPlanes[0];
+            double planeStationMm = plane.Centroid.X * axis.X + plane.Centroid.Y * axis.Y + plane.Centroid.Z * axis.Z;
             if (a < 0.5)
-                return new EndObservation("SQUARE", null, ImmutableArray<CutFaceRegion>.Empty, note);
-            return new EndObservation("MITER", a, ImmutableArray<CutFaceRegion>.Empty, note);
+            {
+                // Square end: the plane is the datum plane. The profile is CONSTANT (the samples
+                // are all 0 by definition), so no 360-sample array is carried.
+                return new EndObservation("SQUARE", null, ImmutableArray<CutFaceRegion>.Empty, note,
+                    plane.Normal.X, plane.Normal.Y, plane.Normal.Z, plane.OffsetMm,
+                    ProfileKind: "CONSTANT");
+            }
+
+            if (TryBuildProfile(plane.Normal, planeStationMm, outerRadii, axis, datumMm,
+                                out BuiltEndProfile profile, out string? profileFailure))
+            {
+                return new EndObservation("MITER", a, ImmutableArray<CutFaceRegion>.Empty, note,
+                    plane.Normal.X, plane.Normal.Y, plane.Normal.Z, plane.OffsetMm,
+                    ImmutableArray.CreateRange(profile.Samples), "PLANAR");
+            }
+
+            // A single plane whose profile cannot be solved is NOT a miter we may approximate:
+            // the kind stays MITER (that is what the faces prove) and the profile fails closed.
+            return new EndObservation("MITER", a, ImmutableArray<CutFaceRegion>.Empty,
+                note.Length > 0 ? note + "; " + profileFailure : profileFailure!,
+                plane.Normal.X, plane.Normal.Y, plane.Normal.Z, plane.OffsetMm,
+                ProfileKind: "UNMEASURED");
         }
 
         var regions = clusters
@@ -436,9 +517,47 @@ public static class SolidMeasurement
             .OrderBy(r => r.Angle)
             .Select(r => new CutFaceRegion(r.Angle, r.Area))
             .ToImmutableArray();
+        // Several plane orientations = a cope/complex end. Its profile is a boundary-sampled
+        // contour (Phase A3), never a single plane solved over the section — so the profile is
+        // explicitly UNMEASURED here rather than faked from one of the planes.
         return new EndObservation("COMPLEX", null, regions,
             $"{clusters.Count} distinct plane orientations ({planar.Count} planar faces)" +
-            (note.Length > 0 ? "; " + note : string.Empty));
+            (note.Length > 0 ? "; " + note : string.Empty),
+            ProfileKind: "UNMEASURED");
+    }
+
+    /// <summary>
+    /// Solves the end's 360-sample axial profile from its cut plane and the measured section
+    /// contour. Failure never changes the end's KIND — it only withholds the profile, with the
+    /// reason as evidence (never a substituted bbox, nominal angle or invented contour).
+    /// </summary>
+    private static bool TryBuildProfile(
+        (double X, double Y, double Z) planeNormal,
+        double planeStationMm,
+        double[]? outerRadii,
+        (double X, double Y, double Z) axis,
+        double datumMm,
+        out BuiltEndProfile profile,
+        out string? failure)
+    {
+        profile = default;
+        if (outerRadii is null)
+        {
+            failure = "no measured 360-sample section contour was supplied — end profile UNMEASURED";
+            return false;
+        }
+
+        try
+        {
+            profile = EndProfileBuilder.Build(planeNormal, planeStationMm, outerRadii, axis, datumMm);
+            failure = null;
+            return true;
+        }
+        catch (ArgumentException ex)
+        {
+            failure = "end profile not solvable (" + ex.Message + ") — UNMEASURED";
+            return false;
+        }
     }
 
     private static List<double> RayTransitions(BRepClass3d_SolidClassifier cls, gp_Pnt ctr,

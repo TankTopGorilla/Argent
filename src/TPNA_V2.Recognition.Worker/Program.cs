@@ -213,6 +213,11 @@ internal static class Program
         CutFaceRegionWireDto[] regions = e.Regions.IsDefault
             ? Array.Empty<CutFaceRegionWireDto>()
             : e.Regions.Select(r => new CutFaceRegionWireDto(r.NormalAngleDeg, r.AreaMm2)).ToArray();
-        return new EndWireDto(e.Kind, e.NormalAngleDeg, regions, e.Note);
+        // The profile is a plain double[] on the wire: 360 samples for a solved planar end,
+        // an empty array for a constant/unmeasured one (an absent profile is never an error).
+        double[] profile = e.ProfileMm.IsDefault ? Array.Empty<double>() : e.ProfileMm.ToArray();
+        return new EndWireDto(e.Kind, e.NormalAngleDeg, regions, e.Note,
+            e.PlaneNormalX, e.PlaneNormalY, e.PlaneNormalZ, e.PlaneOffsetMm,
+            profile, e.ProfileKind);
     }
 }

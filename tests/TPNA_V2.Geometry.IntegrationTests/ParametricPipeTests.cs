@@ -115,6 +115,83 @@ public class ParametricPipeTests
     }
 
     [Fact]
+    public async Task The_45_miter_carries_its_true_plane_and_profile()
+    {
+        RecognitionOutcome o = await Measure("32x2TubeProfileFrame", "P1", TimeSpan.FromSeconds(60));
+        PartObservation obs = o.Observation;
+        Assert.Equal(RecognitionStatus.Observed, obs.Status);
+
+        EndObservation left = obs.EndA!;   // end at the MINIMUM station
+        EndObservation right = obs.EndB!;  // end at the MAXIMUM station
+
+        // Both ends are ONE 45° plane, and that plane was solved into a profile.
+        Assert.Equal("MITER", left.Kind);
+        Assert.Equal("MITER", right.Kind);
+        Assert.Equal("PLANAR", left.ProfileKind);
+        Assert.Equal("PLANAR", right.ProfileKind);
+        Assert.Equal(360, left.ProfileMm.Length);
+        Assert.Equal(360, right.ProfileMm.Length);
+        Assert.All(left.ProfileMm, v => Assert.True(double.IsFinite(v), "every left sample is a measured number"));
+        Assert.All(right.ProfileMm, v => Assert.True(double.IsFinite(v), "every right sample is a measured number"));
+
+        double span = obs.LengthMm!.Value;
+        double minL = left.ProfileMm.Min(), maxL = left.ProfileMm.Max(), meanL = left.ProfileMm.Average();
+        double minR = right.ProfileMm.Min(), maxR = right.ProfileMm.Max(), meanR = right.ProfileMm.Average();
+
+        output.WriteLine($"span = {span:F4} mm");
+        output.WriteLine($"LEFT  profile: min={minL:F4} max={maxL:F4} mean={meanL:F4} samples={left.ProfileMm.Length} " +
+                         $"n=({left.PlaneNormalX:F6},{left.PlaneNormalY:F6},{left.PlaneNormalZ:F6}) " +
+                         $"d={left.PlaneOffsetMm:F4} angle={left.NormalAngleDeg:F3}°");
+        output.WriteLine($"RIGHT profile: min={minR:F4} max={maxR:F4} mean={meanR:F4} samples={right.ProfileMm.Length} " +
+                         $"n=({right.PlaneNormalX:F6},{right.PlaneNormalY:F6},{right.PlaneNormalZ:F6}) " +
+                         $"d={right.PlaneOffsetMm:F4} angle={right.NormalAngleDeg:F3}°");
+        output.WriteLine($"extent (span + maxR - minL) = {span + maxR - minL:F4} mm");
+        output.WriteLine($"mean length (span + meanR - meanL) = {span + meanR - meanL:F4} mm  (tube centreline, V/A = 650.0)");
+
+        // 45° to the stock axis on both ends. A Ø32 tube (ρ = 16) mitered at 45° flares
+        // ρ·tan45 = 16 mm per side, so about its OWN datum a left sample spans 0..+32 and a
+        // right sample spans −32..0 (both may cross 0 — that is the point of the profile).
+        Assert.Equal(45.0, left.NormalAngleDeg!.Value, 0.2);
+        Assert.Equal(45.0, right.NormalAngleDeg!.Value, 0.2);
+        Assert.Equal(0.0, minL, 0.2);
+        Assert.Equal(32.0, maxL, 0.2);
+        Assert.Equal(-32.0, minR, 0.2);
+        Assert.Equal(0.0, maxR, 0.2);
+
+        // The two cut planes are mirror images about the datum planes, so the profiles are
+        // exact negatives SAMPLE BY SAMPLE — this is what "the faces mate at the datum plane"
+        // means in Phase B, and it only holds if the profile used the section's own θ basis.
+        for (int i = 0; i < 360; i++)
+            Assert.Equal(-left.ProfileMm[i], right.ProfileMm[i], 0.05);
+
+        // Independent oracle #1 — the tube's OWN centreline length. The volume of the step is
+        // 122515.158 mm³ and the wall section π(16²−14²) = 188.496 mm², i.e. 650.0 mm of tube.
+        // For a 45/45 pair the flares cancel in the mean, so span + meanR − meanL must be 650.
+        Assert.Equal(650.0, span + meanR - meanL, 0.5);
+
+        // Independent oracle #2 — the physical axial extent.
+        //
+        // The plan's 695.576 is the fixture's Bnd_Box Z extent, and that box is NOT this solid's
+        // extent. Measured here (scratch/endprobe, 9624 edge samples on all 24 edges):
+        //   - every TRIMMED face lies inside z = ±341.000  → extent 682.000
+        //   - Bnd_Box reports z = ±347.788              → extent 695.576
+        //   - the two 45° plane patches expose a UV rectangle u ∈ ±45.255, v ∈ ±16, i.e. an
+        //     untrimmed patch box of 32 × 64 × 64 instead of the real 32 mm annulus ellipse;
+        //     the box follows that rectangle and inflates Y and Z by 2 × 6.788 exactly
+        //     (32.000 + 13.576 = 45.576, 682.000 + 13.576 = 695.576).
+        //   - volume 122515.158 mm³ / wall section 188.4956 mm² = 649.963 mm mean length, and
+        //     682 − 2·16 = 650: the 45° flare (±16 = ρ·tan45) lives INSIDE the station span.
+        // So `span + maxR − minL` MUST reproduce 682.000 here. Reproducing 695.576 would mean
+        // the profile had invented a 22.788 mm half-flare that no plane on this part has
+        // (that would need ρ = 22.788 at 45°, or 55° at ρ = 16 — neither is the geometry).
+        // This is the same rule the nesting contract states: a bbox is never a decision input.
+        Assert.Equal(682.0, span + maxR - minL, 0.1);
+        // The station span and the profile's extent are the SAME length: the flare lives
+        // inside the measured span, so the profile adds no phantom material.
+        Assert.Equal(span, span + maxR - minL, 0.1);
+    }
+
+    [Fact]
     public async Task The_square_tube_still_measures_40x40x4()
     {
         RecognitionOutcome o = await Measure("40x40x4SquareTubeWorkbenchChasisParts", "P1", TimeSpan.FromSeconds(120));
