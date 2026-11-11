@@ -7,7 +7,7 @@
        observation/mapping records shared by both sides of the pipe (they are Occt-free),
        and the process-isolated entry point (IsolatedPartRecognizer). -->
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>TPNA_V2.Recognition.Isolation</RootNamespace>

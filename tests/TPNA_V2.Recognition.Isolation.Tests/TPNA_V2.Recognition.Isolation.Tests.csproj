@@ -6,7 +6,7 @@
        must never load the CAD runtime; real-CAD coverage lives in
        TPNA_V2.Geometry.IntegrationTests. -->
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
