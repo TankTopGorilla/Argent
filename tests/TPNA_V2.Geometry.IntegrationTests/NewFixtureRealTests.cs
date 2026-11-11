@@ -17,7 +17,7 @@ public class NewFixtureRealTests
 
     private static string WorkerPath => Path.Combine(
         TestPaths.RepoRoot, "src", "TPNA_V2.Recognition.Worker", "bin", "Release",
-        "net8.0-windows7.0", "TPNA_V2.Recognition.Worker.exe");
+        "net10.0-windows", "TPNA_V2.Recognition.Worker.exe");
 
     private static IsolatedPartRecognizer Recognizer() =>
         new(new IsolatedRecognitionOptions { WorkerPath = WorkerPath, Timeout = TimeSpan.FromMinutes(3) });
