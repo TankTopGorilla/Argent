@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using Occt;
+using OcctSharp;
 using TPNA_V2.Domain;
 using TPNA_V2.Geometry.Cad;
 using TPNA_V2.Geometry.Diagnostics;
@@ -29,12 +29,6 @@ public static class PartRecognizer
     public static IReadOnlyList<RecognitionOutcome> RecognizeBatch(
         IReadOnlyList<(PartDefinitionId Id, string Name, string Path)> parts)
     {
-        // MUST run before Observe — the first method whose body touches Occt types — is
-        // JITted: loading the mixed-mode Occt.NET.dll resolves its native dependencies
-        // against the process DLL search path, which this registers (verified pitfall,
-        // same reason the spike keeps Occt usage out of Main's JIT path).
-        NativeLoader.Configure();
-
         var observations = new List<PartObservation>();
         foreach (var (id, name, path) in parts)
         {
@@ -61,13 +55,6 @@ public static class PartRecognizer
     public static IReadOnlyList<PartObservation> ObserveBatch(
         IReadOnlyList<(PartDefinitionId Id, string Name, string Path)> parts)
     {
-        // MUST run before Observe — the first method whose body touches Occt types — is
-        // JITted (mixed-mode assembly resolves its native deps at load time).
-        long tCfg = Phase2ADiag.Ts();
-        NativeLoader.Configure();
-        Phase2ADiag.Leaf("p.NativeLoader.Configure", tCfg);
-        Phase2ADiag.Mark("observebatch-after-configure");
-
         var observations = new List<PartObservation>(parts.Count);
         foreach (var (id, name, path) in parts)
         {
@@ -155,10 +142,9 @@ public static class PartRecognizer
                 double span = tMax - tMin;
 
                 tStage = Phase2ADiag.Ts();
-                var props = new GProp_GProps();
-                BRepGProp.VolumeProperties(shape, out props, true);
-                var com = props.CentreOfMass;
-                Phase2ADiag.Leaf("m.VolumeProperties+CentreOfMass", tStage);
+                ShapeInspectionProperties props = shape.InspectProperties(InspectionPropertyKind.Volume);
+                GpPoint com = props.CenterOfMass;
+                Phase2ADiag.Leaf("m.InspectProperties(Volume)+CenterOfMass", tStage);
                 double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
                 Console.Error.WriteLine($"[phase] com done {phase.ElapsedMilliseconds}ms");
 
@@ -270,7 +256,7 @@ public static class PartRecognizer
     private static PartObservation ObserveParametric(
         string path,
         string format,
-        TopoDS_Shape shape,
+        Shape shape,
         ParametricSection parametric,
         ImmutableArray<string>.Builder evidence,
         System.Diagnostics.Stopwatch phase)
@@ -395,7 +381,7 @@ public static class PartRecognizer
         return null;
     }
 
-    private static gp_Pnt Shift(gp_Pnt p, (double X, double Y, double Z) d)
+    private static GpPoint Shift(GpPoint p, (double X, double Y, double Z) d)
         => new(p.X + d.X, p.Y + d.Y, p.Z + d.Z);
 
     private static string AngleText(EndObservation end) =>
@@ -415,7 +401,7 @@ public static class PartRecognizer
         return $"{end.ProfileKind} {plane}";
     }
 
-    private static gp_Pnt StationPoint((double X, double Y, double Z) axis, gp_Pnt com, double tCom, double t)
+    private static GpPoint StationPoint((double X, double Y, double Z) axis, GpPoint com, double tCom, double t)
         => new(com.X + axis.X * (t - tCom), com.Y + axis.Y * (t - tCom), com.Z + axis.Z * (t - tCom));
 
     private static bool Prismatic(SectionScan a, SectionScan b, out double maxDeviation)

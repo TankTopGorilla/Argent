@@ -23,11 +23,9 @@ namespace TPNA_V2.Recognition.Worker;
 /// <item>Any other exit: abnormal fault — NO response file.</item>
 /// </list>
 ///
-/// <para><b>JIT-order rule.</b> <see cref="Run"/> itself touches no Occt type: it parses,
-/// validates, calls <see cref="NativeLoader.Configure"/>, and only then calls
-/// <see cref="RunStocks"/>, whose body is the first thing in this call path that references
-/// Occt-bearing code. Loading the mixed-mode Occt.NET assembly resolves its native
-/// dependencies against the process DLL search path, which Configure registers.</para>
+/// <para><b>Native runtime.</b> OcctSharp's own build targets place its 62 native DLLs in
+/// <c>occt/</c> next to this executable, and the wrapper resolves them itself - there is no
+/// hand-written native loader and no DLL directory registration in this process any more.</para>
 /// </summary>
 internal static class ExportEntry
 {
@@ -65,10 +63,6 @@ internal static class ExportEntry
                                     string.Join("; ", violations));
             return 2;
         }
-
-        // Native runtime registration MUST precede the first JIT of any method whose body
-        // touches Occt types — RunStocks below is that method (never inline OCCT work here).
-        NativeLoader.Configure();
 
         ExportResponse response = RunStocks(request!);
 

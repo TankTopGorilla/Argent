@@ -2,18 +2,19 @@
 
   <!-- CAD-bound slice of the architecture (§2/§7): STEP/IGES import, cross-section
        recognition and mapping into TPNA_V2.Domain types. One working vertical slice
-       first (architecture §2). TFM is net10.0-windows since the P1 retarget;
-       the Occt.NET -> OcctSharp package swap is a later phase. -->
+       first (architecture §2). TFM is net10.0-windows since the P1 retarget; the CAD
+       kernel is OcctSharp 8.0.1 (MIT wrapper, OCCT 8.0.1) since P2 — the package's own
+       buildTransitive target copies its natives into occt/, so no manual native loader
+       exists here (and none may: OCCT 7.9 and 8.0.1 share DLL names). -->
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PlatformTarget>x64</PlatformTarget>
-    <NoWarn>$(NoWarn);SYSLIB0044</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Occt.NET" Version="7.9.0" />
+    <PackageReference Include="OcctSharp" Version="8.0.1-preview.85" />
   </ItemGroup>
 
   <ItemGroup>

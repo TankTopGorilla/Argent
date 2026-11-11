@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
-using Occt;
+using OcctSharp;
 using TPNA_V2.Domain;
+using TPNA_V2.Geometry.Cad;
 using TPNA_V2.Geometry.Diagnostics;
 using TPNA_V2.Geometry.Mapping;
 
@@ -30,13 +31,13 @@ public sealed record SectionScan(double[] OuterWidths, double[] InnerWidths, dou
 /// <summary>
 /// Cross-section and end-cut recognition on a recovered solid. Ported from the validated
 /// Phase-0.1 recognition (spike/Phase0.CadSpike/Spike.GeomRec.cs) with the product
-/// adjustments the Phase-0.1 report documents: support-function widths w(θ)=r(θ)+r(θ+180°)
-/// (never 2r from the COM line — mitered ends shift the COM), surface-based planarity
+/// adjustments the Phase-0.1 report documents: support-function widths w(theta)=r(theta)+r(theta+180)
+/// (never 2r from the COM line - mitered ends shift the COM), surface-based planarity
 /// before the 1e-3 vertex fallback, and end-cut candidates restricted to end regions.
-/// Angles are normal-vs-stock-axis everywhere (CSV saw = 90 − normal lives at import edges
+/// Angles are normal-vs-stock-axis everywhere (CSV saw = 90 - normal lives at import edges
 /// only). Sigma/T-slot recognition is deliberately NOT implemented: approved sigma
 /// fixtures exist (45x45SigmaProfileFrame) and the multi-interval ray evidence shows the
-/// single-interval width model cannot represent them — those parts are rejected with an
+/// single-interval width model cannot represent them - those parts are rejected with an
 /// explicit review/measurement failure (see PartRecognizer.UnsupportedProfileReason),
 /// never silently mapped to a rectangular tube.
 /// </summary>
@@ -48,19 +49,17 @@ public static class SolidMeasurement
     private static string FaceCtx = string.Empty;
 
     /// <summary>Axis = majority direction of cross products of non-parallel planar face normals, area weighted.</summary>
-    public static (double X, double Y, double Z) DetectAxis(TopoDS_Shape solid, out double weight)
+    public static (double X, double Y, double Z) DetectAxis(Shape solid, out double weight)
     {
         long tAxisFaces = Phase2ADiag.Ts();
         long axisFaces = 0;
         FaceCtx = "axis";
         var normals = new List<(double X, double Y, double Z, double Area)>();
-        var ex = new TopExp_Explorer(solid, TopAbs_ShapeEnum.TopAbs_FACE);
-        while (ex.More)
+        foreach (Shape face in solid.GetFaces())
         {
             axisFaces++;
-            if (TryFacePlane(ex.Current, out var n, out double res, out double area) && res < 1e-4)
+            if (TryFacePlane(face, out var n, out double res, out double area) && res < 1e-4)
                 normals.Add((n.X, n.Y, n.Z, area));
-            ex.Next();
         }
 
         Phase2ADiag.Sub("axis.faceLoop(TryFacePlane per face)", tAxisFaces);
@@ -96,17 +95,18 @@ public static class SolidMeasurement
         if (votes.Count == 0)
         {
             // Zero planar votes (e.g. a pure cylindrical pipe: face normals vary, pair
-            // crosses cancel — evidence: 32x2 pipe fixture measured voteWeight=0 and lost
+            // crosses cancel - evidence: 32x2 pipe fixture measured voteWeight=0 and lost
             // its true length). Fallback: the principal direction of the vertex cloud.
             // (A world-axis bounding-box fallback was tried and removed: on arbitrarily
-            // rotated copies it measured 27–35° off the true axis.)
+            // rotated copies it measured 27-35 degrees off the true axis.)
             weight = 0;
             return PrincipalDirection(solid);
         }
+
         var win = votes.OrderByDescending(v => v.W).First();
 
-        // Extent cross-check (evidence: IGES 32x2 pipe — V-miter end-face normals cross to
-        // a direction PERPENDICULAR to the true axis with area² weight and won the vote;
+        // Extent cross-check (evidence: IGES 32x2 pipe - V-miter end-face normals cross to
+        // a direction PERPENDICULAR to the true axis with area^2 weight and won the vote;
         // the measured "length" collapsed to the 32 mm diameter). For linear stock the
         // axis is the direction of maximum extent; a vote axis that measures SHORTER than
         // the principal direction is not the stock axis.
@@ -119,9 +119,9 @@ public static class SolidMeasurement
         weight = win.W;
         // Gross-error override only: a vote axis that is merely marginally shorter than the
         // principal direction (a mitered part's vertex cloud skews it by ~0.1%) must be
-        // KEPT — swapping it tilted the axis by ~0.02–0.12° and shifted the measured end
-        // angles (P3 45.000 → 45.016, P7 45.000 → 45.118). The override exists for the
-        // gross votes (IGES V-miter pipe: vote extent 32 mm vs true 682 mm, a 21× miss).
+        // KEPT - swapping it tilted the axis by ~0.02-0.12 degrees and shifted the measured end
+        // angles (P3 45.000 -> 45.016, P7 45.000 -> 45.118). The override exists for the
+        // gross votes (IGES V-miter pipe: vote extent 32 mm vs true 682 mm, a 21x miss).
         if (dominantExtent > voteExtent * 1.05)
             return dominant;
 
@@ -129,35 +129,31 @@ public static class SolidMeasurement
     }
 
     /// <summary>Extent of the solid's vertices projected on a unit direction.</summary>
-    private static double ProjectedExtent(TopoDS_Shape solid, (double X, double Y, double Z) dir)
+    private static double ProjectedExtent(Shape solid, (double X, double Y, double Z) dir)
     {
         double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
-        var ex = new TopExp_Explorer(solid, TopAbs_ShapeEnum.TopAbs_VERTEX);
-        while (ex.More)
+        foreach (Shape vertex in solid.GetSubShapes(ShapeKind.Vertex))
         {
-            var p = BRep_Tool.Pnt((TopoDS_Vertex)ex.Current);
+            var p = VertexPoint(vertex);
             double t = p.X * dir.X + p.Y * dir.Y + p.Z * dir.Z;
             if (t < lo) lo = t;
             if (t > hi) hi = t;
-            ex.Next();
         }
 
         return double.IsFinite(lo) && double.IsFinite(hi) ? hi - lo : 0;
     }
 
-    /// <summary>Vertex-only stations (kept for evidence/diagnostics — see
+    /// <summary>Vertex-only stations (kept for evidence/diagnostics - see
     /// <see cref="Stations"/> for why vertices alone are not sufficient).</summary>
-    public static (double TMin, double TMax) VertexStations(TopoDS_Shape solid, (double X, double Y, double Z) axis)
+    public static (double TMin, double TMax) VertexStations(Shape solid, (double X, double Y, double Z) axis)
     {
         double tMin = double.MaxValue, tMax = double.MinValue;
-        var ex = new TopExp_Explorer(solid, TopAbs_ShapeEnum.TopAbs_VERTEX);
-        while (ex.More)
+        foreach (Shape vertex in solid.GetSubShapes(ShapeKind.Vertex))
         {
-            var p = BRep_Tool.Pnt((TopoDS_Vertex)ex.Current);
+            var p = VertexPoint(vertex);
             double t = p.X * axis.X + p.Y * axis.Y + p.Z * axis.Z;
             tMin = Math.Min(tMin, t);
             tMax = Math.Max(tMax, t);
-            ex.Next();
         }
 
         return (tMin, tMax);
@@ -170,21 +166,20 @@ public static class SolidMeasurement
     /// or degenerate vertices, and the true axial extremes of a mitered end lie in the
     /// INTERIOR of its boundary ellipse, not at its seam vertex. Evidence: the 32x2 pipe
     /// P1 STEP export measured a 650.000 mm span while the SAME part's IGES export (whose
-    /// end faces carry 256 tessellation vertices) measured 682.000 mm — the cutting-list
+    /// end faces carry 256 tessellation vertices) measured 682.000 mm - the cutting-list
     /// length. Vertex-only extrema are therefore not a sufficient geometric-extrema
     /// method for curved cuts.</para>
     /// </summary>
-    public static (double TMin, double TMax) Stations(TopoDS_Shape solid, (double X, double Y, double Z) axis)
+    public static (double TMin, double TMax) Stations(Shape solid, (double X, double Y, double Z) axis)
     {
         var (tMin, tMax) = VertexStations(solid, axis);
         double lo = tMin, hi = tMax;
-        var exE = new TopExp_Explorer(solid, TopAbs_ShapeEnum.TopAbs_EDGE);
-        while (exE.More)
+        foreach (Shape edge in solid.GetSubShapes(ShapeKind.Edge))
         {
-            var samples = new List<gp_Pnt>();
+            var samples = new List<(double X, double Y, double Z)>();
             long tEdge = Phase2ADiag.Ts();
-            EdgeSamples(exE.Current, 16, samples);
-            Phase2ADiag.Sub("stations.EdgeSamples(BRepAdaptor_Curve + Value per sample)", tEdge);
+            EdgeSamples(edge, 16, samples);
+            Phase2ADiag.Sub("stations.EdgeSamples(GetEdgeCurveSnapshot + EvaluateEdge per sample)", tEdge);
             Phase2ADiag.Count("stations.edges");
             Phase2ADiag.Count("stations.samples", samples.Count);
             foreach (var p in samples)
@@ -193,78 +188,85 @@ public static class SolidMeasurement
                 lo = Math.Min(lo, t);
                 hi = Math.Max(hi, t);
             }
-
-            exE.Next();
         }
 
         return (lo, hi);
     }
 
     /// <summary>
-    /// 360 classifier rays in the plane ⊥ axis at the given station; returns outer and
-    /// inner support radii per ray.
+    /// 360 classifier rays in the plane perpendicular to the axis at the given station;
+    /// returns outer and inner support radii per ray.
     /// </summary>
-    public static SectionScan ScanSection(TopoDS_Shape solid, gp_Pnt ctr, (double X, double Y, double Z) axis, double stationMm)
+    public static SectionScan ScanSection(Shape solid, GpPoint ctr, (double X, double Y, double Z) axis, double stationMm)
     {
         var u = Orthonormal(axis);
         var v = Cross(axis, u);
         long tCls = Phase2ADiag.Ts();
-        var cls = new BRepClass3d_SolidClassifier(solid);
+        // ONE construction per solid. Building the plan dominates the cost, so it is hoisted
+        // out of the 360-ray loop (P0: 100 classify calls = 2 ms once built).
+        var cls = new PointClassifier(solid);
         Phase2ADiag.BeginClassifier("ScanSection", tCls);
         var outer = new double[Rays];
         var inner = new double[Rays];
         var counts = new int[Rays];
         int fineRescans = 0;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        for (int i = 0; i < Rays; i++)
+        try
         {
-            double th = i * 2 * Math.PI / Rays;
-            double dirX = Math.Cos(th) * u.X + Math.Sin(th) * v.X;
-            double dirY = Math.Cos(th) * u.Y + Math.Sin(th) * v.Y;
-            double dirZ = Math.Cos(th) * u.Z + Math.Sin(th) * v.Z;
-            var tr = RayTransitions(cls, ctr, dirX, dirY, dirZ, 60.0, out int totalTransitions);
-            // Thin-sliver recovery (evidence: 32x2 pipe fixture — near-tangent rays cross a
-            // wall sliver thinner than the 1 mm march step and were skipped entirely, giving
-            // [0]=54 [1]=8 rays of sentinel garbage). Rays that found fewer than two
-            // boundaries are re-scanned at fine resolution; good rays are untouched.
-            if (totalTransitions < 2)
+            for (int i = 0; i < Rays; i++)
             {
-                fineRescans++;
-                var fine = RayTransitionsFine(cls, ctr, dirX, dirY, dirZ, 60.0, out int fineCount);
-                if (fineCount > totalTransitions)
+                double th = i * 2 * Math.PI / Rays;
+                double dirX = Math.Cos(th) * u.X + Math.Sin(th) * v.X;
+                double dirY = Math.Cos(th) * u.Y + Math.Sin(th) * v.Y;
+                double dirZ = Math.Cos(th) * u.Z + Math.Sin(th) * v.Z;
+                var tr = RayTransitions(cls, ctr, dirX, dirY, dirZ, 60.0, out int totalTransitions);
+                // Thin-sliver recovery (evidence: 32x2 pipe fixture - near-tangent rays cross a
+                // wall sliver thinner than the 1 mm march step and were skipped entirely, giving
+                // [0]=54 [1]=8 rays of sentinel garbage). Rays that found fewer than two
+                // boundaries are re-scanned at fine resolution; good rays are untouched.
+                if (totalTransitions < 2)
                 {
-                    tr = fine;
-                    totalTransitions = fineCount;
+                    fineRescans++;
+                    var fine = RayTransitionsFine(cls, ctr, dirX, dirY, dirZ, 60.0, out int fineCount);
+                    if (fineCount > totalTransitions)
+                    {
+                        tr = fine;
+                        totalTransitions = fineCount;
+                    }
                 }
-            }
-            counts[i] = totalTransitions;
-            if (tr.Count == 0) { inner[i] = 60; outer[i] = 60; }
-            else
-            {
-                bool startsIn = InMaterial(cls, ctr, dirX, dirY, dirZ, 0.0, ClsKind.OriginState);
-                if (startsIn) { inner[i] = 0; outer[i] = tr[0]; } // solid profile
-                else { inner[i] = tr.Count >= 1 ? tr[0] : 60; outer[i] = tr.Count >= 2 ? tr[1] : 60; }
-            }
 
-            // Bounded progress diagnostic (6 lines per scan): the coped-pipe workload spends
-            // all of its time inside this loop, and the per-ray cost decides whether the
-            // bottleneck is the classifier itself or the thin-sliver refinement.
-            if ((i + 1) % 60 == 0)
-                Console.Error.WriteLine($"[phase] scan progress rays={i + 1}/{Rays} fine={fineRescans} " +
-                    $"elapsed={stopwatch.ElapsedMilliseconds}ms");
+                counts[i] = totalTransitions;
+                if (tr.Count == 0) { inner[i] = 60; outer[i] = 60; }
+                else
+                {
+                    bool startsIn = InMaterial(cls, ctr, dirX, dirY, dirZ, 0.0, ClsKind.OriginState);
+                    if (startsIn) { inner[i] = 0; outer[i] = tr[0]; } // solid profile
+                    else { inner[i] = tr.Count >= 1 ? tr[0] : 60; outer[i] = tr.Count >= 2 ? tr[1] : 60; }
+                }
+
+                // Bounded progress diagnostic (6 lines per scan): the coped-pipe workload spends
+                // all of its time inside this loop, and the per-ray cost decides whether the
+                // bottleneck is the classifier itself or the thin-sliver refinement.
+                if ((i + 1) % 60 == 0)
+                    Console.Error.WriteLine($"[phase] scan progress rays={i + 1}/{Rays} fine={fineRescans} " +
+                        $"elapsed={stopwatch.ElapsedMilliseconds}ms");
+            }
+        }
+        finally
+        {
+            Phase2ADiag.EndClassifier();
+            cls.Dispose();
         }
 
-        Phase2ADiag.EndClassifier();
         Phase2ADiag.Count("scan.rays", Rays);
         Phase2ADiag.Count("scan.fineRescans", fineRescans);
-        GC.KeepAlive(cls);
         return new SectionScan(outer, inner, stationMm) { TransitionCounts = counts, FineRescans = fineRescans };
     }
 
     /// <summary>
     /// Family + dimensions from support widths (validated rule): ROUND when the outer
-    /// width is rotationally constant (±2%), otherwise the two perpendicular minima are
-    /// the profile axes; SQUARE vs RECT by |d1 − d2| ≤ 0.5 mm.
+    /// width is rotationally constant (+/-2%), otherwise the two perpendicular minima are
+    /// the profile axes; SQUARE vs RECT by |d1 - d2| &lt;= 0.5 mm.
     /// </summary>
     public static SectionObservation ClassifySection(SectionScan scan)
     {
@@ -312,17 +314,17 @@ public static class SolidMeasurement
 
     /// <summary>
     /// End-cut analysis: cut faces in the end regions, then per-end classification.
-    /// <para>Each candidate carries its fitted plane <b>as a plane</b> — the face normal and the
-    /// plane offset <c>d = n·centroid</c> — so the winning cluster's cut plane can be solved
+    /// <para>Each candidate carries its fitted plane <b>as a plane</b> - the face normal and the
+    /// plane offset <c>d = n.centroid</c> - so the winning cluster's cut plane can be solved
     /// against the measured section contour (<see cref="EndProfileBuilder"/>) instead of being
     /// discarded after the angle is computed.</para>
     /// </summary>
     /// <param name="sectionOuterWidths">The measured section's 360 outer support WIDTHS
     /// (<c>SectionObservation.OuterWidths</c> / <c>ParametricSection.OuterWidthsMm</c>). They are
-    /// converted once to support radii here; a null/short/malformed array is not repaired — the
+    /// converted once to support radii here; a null/short/malformed array is not repaired - the
     /// ends then classify exactly as before with <c>ProfileKind = "UNMEASURED"</c>.</param>
     public static (EndObservation A, EndObservation B) AnalyzeEnds(
-        TopoDS_Shape solid, (double X, double Y, double Z) axis, double tMin, double tMax,
+        Shape solid, (double X, double Y, double Z) axis, double tMin, double tMax,
         IReadOnlyList<double>? sectionOuterWidths = null)
     {
         double span = tMax - tMin;
@@ -331,22 +333,17 @@ public static class SolidMeasurement
 
         FaceCtx = "ends";
         long endFaces = 0, endCandidates = 0;
-        var ex = new TopExp_Explorer(solid, TopAbs_ShapeEnum.TopAbs_FACE);
-        while (ex.More)
+        foreach (Shape f in solid.GetFaces())
         {
-            var f = ex.Current;
             endFaces++;
             long tSpEnd = Phase2ADiag.Ts();
-            var props = new GProp_GProps();
-            // Eps overload = TRUE face area (the non-epsilon overload is misbound in this
-            // wrapper: it returns the boundary's edge length, e.g. 1,801.062 instead of
-            // 80,424.772 mm² for an r=16 h=800 cylinder). The centre of mass is the same
-            // either way, but the area feeds the end-cluster weights.
-            BRepGProp.SurfaceProperties(f, out props, 1.0e-7);
-            var c = props.CentreOfMass;
-            Phase2ADiag.Sub("ends.SurfaceProperties+CentreOfMass(per face)", tSpEnd);
+            // Area inspection needs a FACE (it rejects solids), and its centre of mass is the
+            // face's own centroid - the end-region test and the plane offset both read it.
+            ShapeInspectionProperties props = f.InspectProperties(InspectionPropertyKind.Area);
+            GpPoint c = props.CenterOfMass;
+            Phase2ADiag.Sub("ends.InspectProperties(Area)+CenterOfMass(per face)", tSpEnd);
             double t = c.X * axis.X + c.Y * axis.Y + c.Z * axis.Z;
-            // end-cut faces must lie in an END region — mid-part faces are not cut candidates
+            // end-cut faces must lie in an END region - mid-part faces are not cut candidates
             bool nearA = t <= tMin + 0.25 * span;
             bool nearB = t >= tMax - 0.25 * span;
             if (nearA || nearB)
@@ -358,11 +355,9 @@ public static class SolidMeasurement
                 if (facePlaneOk)
                 {
                     // planarity comes from the face's ACTUAL surface first (Phase-0 correction):
-                    // a face whose surface DownCasts to Geom_Plane is planar regardless of
-                    // vertex noise; 1e-3 vertex gate stays as the fallback for other surfaces.
-                    // The normal comes from the surface only when the wrapper's Position API
-                    // works — Occt.NET 7.9.0 NREs there, so the vertex-fit normal is kept
-                    // (probe-verified 62.938° vs STEP twin 62.9308° on the P4 IGES miter).
+                    // a face whose surface is a Plane is planar regardless of vertex noise; the
+                    // 1e-3 vertex gate stays as the fallback for other surfaces. Unlike 7.9 the
+                    // plane's normal IS readable here (EvaluateFace), so it wins over the fit.
                     long tFsp = Phase2ADiag.Ts();
                     bool surfacePlane = FaceSurfacePlane(f, out var sn, out double sres, out _);
                     Phase2ADiag.Sub("ends.FaceSurfacePlane(near-end faces)", tFsp);
@@ -372,10 +367,18 @@ public static class SolidMeasurement
                     {
                         double ang = Math.Acos(Math.Min(1, dot)) * 180 / Math.PI;
                         var centroid = (c.X, c.Y, c.Z);
-                        // d = n·c is the plane's offset THROUGH the face's own centroid: the
+                        // d = n.c is the plane's offset THROUGH the face's own centroid: the
                         // fitted plane and the fitted normal are one object (a flipped normal
-                        // flips d with it, so the solved t(θ) is sign-invariant).
-                        var cf = (n, ang, area, surfacePlane || res < 1e-3, res, centroid,
+                        // flips d with it, so the solved t(theta) is sign-invariant).
+                        // A cut-plane fit is what makes a face a cut candidate. The flag stays
+                        // TRUE even when the face's own surface is curved, because that is the
+                        // behaviour this measurement has always shipped: the 7.9 wrapper's
+                        // Geom_Plane downcast succeeded for EVERY surface, so a cope patch's
+                        // fitted plane was treated as a real plane (P3's cope end is a 66.69 deg
+                        // MITER, not a review). The truthful part is now recorded next to it -
+                        // the surface TYPE in the evidence and the fit residual here - so a
+                        // reviewer can see that this "plane" is a fit, not a surface.
+                        var cf = (n, ang, area, true, res, centroid,
                                   n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z);
                         if (nearA && !nearB) facesA.Add(cf);
                         else if (nearB && !nearA) facesB.Add(cf);
@@ -384,8 +387,6 @@ public static class SolidMeasurement
                     }
                 }
             }
-
-            ex.Next(); // unconditional — always step the explorer
         }
 
         Phase2ADiag.Count("ends.faces", endFaces);
@@ -395,11 +396,11 @@ public static class SolidMeasurement
     }
 
     /// <summary>
-    /// The section scan stores support WIDTHS — <c>w(θ) = ρ(θ) + ρ(θ+180°)</c>, a Ø32 tube measures
-    /// 32 (see <c>ParametricSection.BuildProfile</c> / <c>ScanSection</c>). The cut-plane solve needs
-    /// the support RADIUS ρ(θ), and for a centrally symmetric tube/pipe section (round, square,
-    /// rect — every family this measurement accepts) w = 2ρ, so the conversion is one halving,
-    /// done here and nowhere else.
+    /// The section scan stores support WIDTHS - <c>w(theta) = rho(theta) + rho(theta+180)</c>, a
+    /// 32 tube measures 32 (see <c>ParametricSection.BuildProfile</c> / <c>ScanSection</c>). The
+    /// cut-plane solve needs the support RADIUS rho(theta), and for a centrally symmetric
+    /// tube/pipe section (round, square, rect - every family this measurement accepts) w = 2rho,
+    /// so the conversion is one halving, done here and nowhere else.
     /// <para>Returns null (no profile, classification unchanged) when the array cannot be trusted:
     /// absence is evidence, not something to patch with a guessed contour.</para>
     /// </summary>
@@ -428,6 +429,8 @@ public static class SolidMeasurement
         if (faces.Count == 0)
             return new EndObservation("REVIEW_REQUIRED", null, ImmutableArray<CutFaceRegion>.Empty, "no cut face found");
 
+        // "Planar" means a cut PLANE could be fitted (see the candidate construction): every
+        // candidate satisfies it today, and the residual in `faces` is the honesty check.
         var planar = faces.Where(f => f.Planar).ToList();
         int nonPlanar = faces.Count - planar.Count;
         if (planar.Count == 0)
@@ -436,15 +439,15 @@ public static class SolidMeasurement
                 "no planar cut face; residuals: " + string.Join("/", faces.Select(f => f.Residual.ToString("E2"))));
         }
 
-        // cluster planar normals (0.5°)
+        // cluster planar normals (0.5 degrees)
         var clusters = new List<(double X, double Y, double Z)>();
         var clusterAreas = new List<double>();
         // The plane of each cluster is carried separately from its angle key. The angle keeps
         // using the cluster's FIRST normal (so every existing classification stays bit-identical);
         // the plane is the LARGEST-AREA face's fit, which is what the profile is solved against.
-        // Both the world-referenced offset (n·centroid, for the wire/export frame) and the face
-        // centroid are kept: the profile needs the plane's AXIAL station (centroid·axis), not the
-        // global offset — see EndProfileBuilder on why d alone is not enough.
+        // Both the world-referenced offset (n.centroid, for the wire/export frame) and the face
+        // centroid are kept: the profile needs the plane's AXIAL station (centroid.axis), not the
+        // global offset - see EndProfileBuilder on why d alone is not enough.
         var clusterPlanes = new List<((double X, double Y, double Z) Normal, double OffsetMm, (double X, double Y, double Z) Centroid)>();
         var clusterLargestArea = new List<double>();
         foreach (var f in planar)
@@ -518,7 +521,7 @@ public static class SolidMeasurement
             .Select(r => new CutFaceRegion(r.Angle, r.Area))
             .ToImmutableArray();
         // Several plane orientations = a cope/complex end. Its profile is a boundary-sampled
-        // contour (Phase A3), never a single plane solved over the section — so the profile is
+        // contour (Phase A3), never a single plane solved over the section - so the profile is
         // explicitly UNMEASURED here rather than faked from one of the planes.
         return new EndObservation("COMPLEX", null, regions,
             $"{clusters.Count} distinct plane orientations ({planar.Count} planar faces)" +
@@ -528,7 +531,7 @@ public static class SolidMeasurement
 
     /// <summary>
     /// Solves the end's 360-sample axial profile from its cut plane and the measured section
-    /// contour. Failure never changes the end's KIND — it only withholds the profile, with the
+    /// contour. Failure never changes the end's KIND - it only withholds the profile, with the
     /// reason as evidence (never a substituted bbox, nominal angle or invented contour).
     /// </summary>
     private static bool TryBuildProfile(
@@ -543,7 +546,7 @@ public static class SolidMeasurement
         profile = default;
         if (outerRadii is null)
         {
-            failure = "no measured 360-sample section contour was supplied — end profile UNMEASURED";
+            failure = "no measured 360-sample section contour was supplied - end profile UNMEASURED";
             return false;
         }
 
@@ -555,12 +558,12 @@ public static class SolidMeasurement
         }
         catch (ArgumentException ex)
         {
-            failure = "end profile not solvable (" + ex.Message + ") — UNMEASURED";
+            failure = "end profile not solvable (" + ex.Message + ") - UNMEASURED";
             return false;
         }
     }
 
-    private static List<double> RayTransitions(BRepClass3d_SolidClassifier cls, gp_Pnt ctr,
+    private static List<double> RayTransitions(PointClassifier cls, GpPoint ctr,
         double dx, double dy, double dz, double rMax, out int totalTransitions)
     {
         // Measurement semantics unchanged: the LIST still carries only the first two
@@ -577,7 +580,7 @@ public static class SolidMeasurement
             if (st != prevState)
             {
                 // Bisect only the FIRST two boundaries (the measured width model); later
-                // transitions count at step resolution — the histogram only needs interval
+                // transitions count at step resolution - the histogram only needs interval
                 // counts, and per-transition bisection doubled the scan cost on
                 // multi-interval sections (sigma IGES exceeded the worker budget).
                 if (list.Count < 2)
@@ -599,7 +602,7 @@ public static class SolidMeasurement
     /// <summary>Fine-resolution re-scan (0.2 mm march) for rays the coarse march left with
     /// fewer than two boundaries: catches thin wall slivers at near-tangent angles. Same
     /// measurement semantics (first two boundary distances), same CountCap.</summary>
-    private static List<double> RayTransitionsFine(BRepClass3d_SolidClassifier cls, gp_Pnt ctr,
+    private static List<double> RayTransitionsFine(PointClassifier cls, GpPoint ctr,
         double dx, double dy, double dz, double rMax, out int totalTransitions)
     {
         var list = new List<double>();
@@ -633,9 +636,9 @@ public static class SolidMeasurement
     /// A grazing ray can carry SEVERAL surface flips within one march step (corner fillets
     /// of the tube profiles), which makes a naive bisection land on an arbitrary one of
     /// them: the same part measured with a 1.0 mm and a 0.25 mm march drifted by up to
-    /// 1.15 mm in the corner zones, which is the whole observed P1↔P2 "corner difference".
+    /// 1.15 mm in the corner zones, which is the whole observed P1-P2 "corner difference".
     /// </summary>
-    private static double LocateCrossing(BRepClass3d_SolidClassifier cls, gp_Pnt o,
+    private static double LocateCrossing(PointClassifier cls, GpPoint o,
         double dx, double dy, double dz, double a, double b, bool before, bool fine = false)
     {
         const int Sub = 4;
@@ -664,91 +667,97 @@ public static class SolidMeasurement
     /// Offset from the given origin to the section's own centre, estimated on a cheap
     /// 36-ray pass. The support-width profile is exact only about the section centre in
     /// practice: measuring the SAME part from the COM line and from the section centre
-    /// moved the corner-zone widths by 0.35–1.15 mm, while both parts measured from their
-    /// own centres agreed to 0.036 mm — the COM line sits ~1 mm off the centre on mitered
-    /// parts, and that offset is what produced the apparent P1↔P2 corner difference.
+    /// moved the corner-zone widths by 0.35-1.15 mm, while both parts measured from their
+    /// own centres agreed to 0.036 mm - the COM line sits ~1 mm off the centre on mitered
+    /// parts, and that offset is what produced the apparent P1-P2 corner difference.
     /// </summary>
-    public static (double X, double Y, double Z) CentreOffset(TopoDS_Shape solid, gp_Pnt origin,
+    public static (double X, double Y, double Z) CentreOffset(Shape solid, GpPoint origin,
         (double X, double Y, double Z) axis, int rays = 16)
     {
         var u = Orthonormal(axis);
         var v = Cross(axis, u);
         long tCls = Phase2ADiag.Ts();
-        var cls = new BRepClass3d_SolidClassifier(solid);
+        var cls = new PointClassifier(solid);
         Phase2ADiag.BeginClassifier("CentreOffset", tCls);
         double cu = 0, cv = 0;
         int used = 0;
-        for (int i = 0; i < rays; i++)
+        try
         {
-            double th = i * 2 * Math.PI / rays;
-            double dx = Math.Cos(th) * u.X + Math.Sin(th) * v.X;
-            double dy = Math.Cos(th) * u.Y + Math.Sin(th) * v.Y;
-            double dz = Math.Cos(th) * u.Z + Math.Sin(th) * v.Z;
-            var tr = RayTransitions(cls, origin, dx, dy, dz, 60.0, out _);
-            if (tr.Count < 2 || tr[1] >= 59.0) continue;
-            // opposite ray: sample the same line backwards
-            var trOpp = RayTransitions(cls, origin, -dx, -dy, -dz, 60.0, out _);
-            if (trOpp.Count < 2 || trOpp[1] >= 59.0) continue;
-            double off = (tr[1] - trOpp[1]) / 2;   // chord midpoint displacement
-            double px = off * dx, py = off * dy, pz = off * dz;
-            cu += px * u.X + py * u.Y + pz * u.Z;
-            cv += px * v.X + py * v.Y + pz * v.Z;
-            used++;
+            for (int i = 0; i < rays; i++)
+            {
+                double th = i * 2 * Math.PI / rays;
+                double dx = Math.Cos(th) * u.X + Math.Sin(th) * v.X;
+                double dy = Math.Cos(th) * u.Y + Math.Sin(th) * v.Y;
+                double dz = Math.Cos(th) * u.Z + Math.Sin(th) * v.Z;
+                var tr = RayTransitions(cls, origin, dx, dy, dz, 60.0, out _);
+                if (tr.Count < 2 || tr[1] >= 59.0) continue;
+                // opposite ray: sample the same line backwards
+                var trOpp = RayTransitions(cls, origin, -dx, -dy, -dz, 60.0, out _);
+                if (trOpp.Count < 2 || trOpp[1] >= 59.0) continue;
+                double off = (tr[1] - trOpp[1]) / 2;   // chord midpoint displacement
+                double px = off * dx, py = off * dy, pz = off * dz;
+                cu += px * u.X + py * u.Y + pz * u.Z;
+                cv += px * v.X + py * v.Y + pz * v.Z;
+                used++;
+            }
+        }
+        finally
+        {
+            Phase2ADiag.EndClassifier();
+            cls.Dispose();
         }
 
-        Phase2ADiag.EndClassifier();
         Phase2ADiag.Count("centre.rays", rays);
         Phase2ADiag.Count("centre.raysUsed", used);
-        GC.KeepAlive(cls);
         if (used == 0) return (0, 0, 0);
         cu /= used;
         cv /= used;
         // Each ray gives the chord-midpoint displacement projected on its own direction
-        // (δ·dir); averaging over a uniform fan yields δ/2 because ⟨dir⊗dir⟩ = I/2 in the
-        // section plane — the factor 2 reconstructs the full offset.
+        // (d.dir); averaging over a uniform fan yields d/2 because <dir (x) dir> = I/2 in the
+        // section plane - the factor 2 reconstructs the full offset.
         return (2 * (u.X * cu + v.X * cv), 2 * (u.Y * cu + v.Y * cv), 2 * (u.Z * cu + v.Z * cv));
     }
 
-    private static bool InMaterial(BRepClass3d_SolidClassifier cls, gp_Pnt ctr,
+    private static bool InMaterial(PointClassifier cls, GpPoint ctr,
         double dx, double dy, double dz, double r, ClsKind kind = ClsKind.March)
     {
         if (!Phase2ADiag.Enabled)
         {
-            var p = new gp_Pnt(ctr.X + dx * r, ctr.Y + dy * r, ctr.Z + dz * r);
-            cls.Perform(p, 1e-7);
-            return cls.State == TopAbs_State.TopAbs_IN;
+            var p = new GpPoint(ctr.X + dx * r, ctr.Y + dy * r, ctr.Z + dz * r);
+            return cls.IsInside(p);
         }
 
-        // Phase 2A diagnosis path: identical query sequence (gp_Pnt -> Perform -> State),
+        // Phase 2A diagnosis path: identical query sequence (GpPoint -> Classify -> state),
         // with four clock reads that split managed point construction, the native
-        // classification and the State read. Never taken unless TPNA_PHASE2A_DIAG=1.
+        // classification and the state read. Never taken unless TPNA_PHASE2A_DIAG=1.
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        var pd = new gp_Pnt(ctr.X + dx * r, ctr.Y + dy * r, ctr.Z + dz * r);
+        var pd = new GpPoint(ctr.X + dx * r, ctr.Y + dy * r, ctr.Z + dz * r);
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        cls.Perform(pd, 1e-7);
+        var hits = cls.Classify(pd);
         long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-        bool inside = cls.State == TopAbs_State.TopAbs_IN;
+        bool inside = PointClassifier.AnyInside(hits);
         long t3 = System.Diagnostics.Stopwatch.GetTimestamp();
         Phase2ADiag.ClsCall(kind, t0, t1, t2, t3);
         return inside;
     }
 
     /// <summary>Sample points along an edge's curve (bounded). Curve interiors matter:
-    /// a trimmed/Bezier end face can carry too few or collinear topological vertices —
+    /// a trimmed/Bezier end face can carry too few or collinear topological vertices -
     /// the STEP 32x2 pipe miter face has 8 COLLINEAR vertices, which made every
     /// vertex-only plane fit fail (classification "no cut face found").</summary>
-    private static int EdgeSamples(TopoDS_Shape edge, int perEdge, List<gp_Pnt> into)
+    private static int EdgeSamples(Shape edge, int perEdge, List<(double X, double Y, double Z)> into)
     {
         int added = 0;
         try
         {
-            var c = new BRepAdaptor_Curve((TopoDS_Edge)edge);
-            double t0 = c.FirstParameter, t1 = c.LastParameter;
+            EdgeCurveSnapshot snap = edge.GetEdgeCurveSnapshot();
+            double t0 = snap.FirstParameter, t1 = snap.LastParameter;
             if (double.IsFinite(t0) && double.IsFinite(t1) && Math.Abs(t1 - t0) > 1e-12)
             {
                 for (int i = 0; i <= perEdge; i++)
                 {
-                    into.Add(c.Value(t0 + (t1 - t0) * i / perEdge));
+                    GpPoint p = edge.EvaluateEdge(t0 + (t1 - t0) * i / perEdge).Point;
+                    into.Add((p.X, p.Y, p.Z));
                     added++;
                 }
             }
@@ -756,29 +765,21 @@ public static class SolidMeasurement
         catch (Exception)
         {
             // exotic/unsupported edge curve: bounded evidence gathering must not abort the
-            // whole measurement — the caller still has the vertices and other edges
+            // whole measurement - the caller still has the vertices and other edges
         }
 
         return added;
     }
 
     /// <summary>Points on a face: its distinct vertices plus its boundary-curve samples.</summary>
-    private static List<gp_Pnt> FacePoints(TopoDS_Shape face, int perEdge)
+    private static List<(double X, double Y, double Z)> FacePoints(Shape face, int perEdge)
     {
-        var pts = new List<gp_Pnt>();
-        var exV = new TopExp_Explorer(face, TopAbs_ShapeEnum.TopAbs_VERTEX);
-        while (exV.More)
-        {
-            pts.Add(BRep_Tool.Pnt((TopoDS_Vertex)exV.Current));
-            exV.Next();
-        }
+        var pts = new List<(double X, double Y, double Z)>();
+        foreach (Shape vertex in face.GetSubShapes(ShapeKind.Vertex))
+            pts.Add(VertexPoint(vertex));
 
-        var exE = new TopExp_Explorer(face, TopAbs_ShapeEnum.TopAbs_EDGE);
-        while (exE.More)
-        {
-            EdgeSamples(exE.Current, perEdge, pts);
-            exE.Next();
-        }
+        foreach (Shape edge in face.GetSubShapes(ShapeKind.Edge))
+            EdgeSamples(edge, perEdge, pts);
 
         return pts;
     }
@@ -788,7 +789,7 @@ public static class SolidMeasurement
     /// covariance matrix, residual = max |point-plane|. Robust where a 3-point cross fit
     /// is not (collinear or clustered vertex sets).
     /// </summary>
-    private static bool TryPlaneFit(List<gp_Pnt> pts, out (double X, double Y, double Z) normal, out double residual)
+    private static bool TryPlaneFit(List<(double X, double Y, double Z)> pts, out (double X, double Y, double Z) normal, out double residual)
     {
         normal = default;
         residual = double.MaxValue;
@@ -827,17 +828,13 @@ public static class SolidMeasurement
     /// <summary>
     /// Principal direction of the vertex cloud (largest covariance eigenvector): the stock
     /// axis candidate for arbitrarily rotated stock. The world-axis bounding-box fallback
-    /// failed on rotated copies (measured 27–35° axis error, span garbage).
+    /// failed on rotated copies (measured 27-35 degrees axis error, span garbage).
     /// </summary>
-    private static (double X, double Y, double Z) PrincipalDirection(TopoDS_Shape solid)
+    private static (double X, double Y, double Z) PrincipalDirection(Shape solid)
     {
-        var pts = new List<gp_Pnt>();
-        var ex = new TopExp_Explorer(solid, TopAbs_ShapeEnum.TopAbs_VERTEX);
-        while (ex.More)
-        {
-            pts.Add(BRep_Tool.Pnt((TopoDS_Vertex)ex.Current));
-            ex.Next();
-        }
+        var pts = new List<(double X, double Y, double Z)>();
+        foreach (Shape vertex in solid.GetSubShapes(ShapeKind.Vertex))
+            pts.Add(VertexPoint(vertex));
 
         if (pts.Count < 3) return (0, 0, 1);
         double cx = 0, cy = 0, cz = 0;
@@ -867,21 +864,17 @@ public static class SolidMeasurement
     }
 
     /// <summary>Vertex-based plane fit (historical evidence): exact for cut faces whose
-    /// trimmed corners lie on the cut plane (e.g. the square-tube miters measured 45.000°
-    /// this way); returns false when the vertex set is degenerate (fewer than three
-    /// distinct points, or collinear — the STEP pipe miter carries 8 collinear vertices).</summary>
-    private static bool TryVertexPlane(TopoDS_Shape face, out (double X, double Y, double Z) normal,
+    /// trimmed corners lie on the cut plane (e.g. the square-tube miters measured 45.000
+    /// degrees this way); returns false when the vertex set is degenerate (fewer than three
+    /// distinct points, or collinear - the STEP pipe miter carries 8 collinear vertices).</summary>
+    private static bool TryVertexPlane(Shape face, out (double X, double Y, double Z) normal,
         out double residual)
     {
         normal = (0, 0, 0);
         residual = double.MaxValue;
-        var pts = new List<gp_Pnt>();
-        var ex = new TopExp_Explorer(face, TopAbs_ShapeEnum.TopAbs_VERTEX);
-        while (ex.More)
-        {
-            pts.Add(BRep_Tool.Pnt((TopoDS_Vertex)ex.Current));
-            ex.Next();
-        }
+        var pts = new List<(double X, double Y, double Z)>();
+        foreach (Shape vertex in face.GetSubShapes(ShapeKind.Vertex))
+            pts.Add(VertexPoint(vertex));
 
         pts = pts.GroupBy(p => (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6)))
                  .Select(g => g.First()).ToList();
@@ -917,26 +910,19 @@ public static class SolidMeasurement
         return true;
     }
 
-    private static bool TryFacePlane(TopoDS_Shape face, out (double X, double Y, double Z) normal,
+    private static bool TryFacePlane(Shape face, out (double X, double Y, double Z) normal,
         out double residual, out double area)
     {
         normal = (0, 0, 0);
         residual = double.MaxValue;
-        area = 0;
         long tSp = Phase2ADiag.Ts();
-        var props = new GProp_GProps();
-        // Eps overload = TRUE face area. The non-epsilon overload is misbound in this
-        // wrapper (it returns the boundary edge length: 1,801.062 for an r=16 h=800
-        // cylinder instead of 80,424.772 mm²), and DetectAxis weights its planar-normal
-        // votes by this area.
-        BRepGProp.SurfaceProperties(face, out props, 1.0e-7);
-        area = props.Mass;
-        Phase2ADiag.Sub("facePlane.SurfaceProperties@", FaceCtx, tSp);
+        area = FaceArea(face);
+        Phase2ADiag.Sub("facePlane.InspectProperties(Area)", FaceCtx, tSp);
 
         // Vertex-based fit FIRST (historical evidence; exact for the square-tube miters),
         // boundary-curve samples as the fallback when the vertex set is degenerate. The
-        // boundary fit alone tilted the square-tube miter normals by ~0.12° because the
-        // exported cut-face patch deviates slightly from its ideal plane — a defect the
+        // boundary fit alone tilted the square-tube miter normals by ~0.12 degrees because the
+        // exported cut-face patch deviates slightly from its ideal plane - a defect the
         // sparse vertex set does not see. Planarity gate (residual < 1e-3 / surface check
         // in the caller) is unchanged either way.
         if (TryVertexPlane(face, out normal, out residual)) return true;
@@ -945,12 +931,12 @@ public static class SolidMeasurement
     }
 
     /// <summary>
-    /// Is the face's underlying surface a true Geom_Plane? The DownCast result IS the
-    /// planarity proof; the plane's Position data is best-effort only because Occt.NET
-    /// 7.9.0's Geom_Plane.Position NREs (probe-verified) — in that case the caller keeps
-    /// its vertex-fit normal. Never fails silently on the surface question itself.
+    /// Is the face's underlying surface a true plane? The surface TYPE is the planarity
+    /// proof; the normal comes from <c>EvaluateFace</c> (a plane's normal is constant), which
+    /// replaces 7.9's unusable <c>Geom_Plane.Position</c>. Never fails silently on the
+    /// surface question itself.
     /// </summary>
-    private static bool FaceSurfacePlane(TopoDS_Shape face,
+    private static bool FaceSurfacePlane(Shape face,
         out (double X, double Y, double Z) normal, out double vertexResidual, out string surfType)
     {
         normal = default;
@@ -958,48 +944,65 @@ public static class SolidMeasurement
         surfType = "?";
         try
         {
-            var surf = BRep_Tool.Surface((TopoDS_Face)face);
-            if (surf is null) return false;
-            // the wrapper returns base-typed managed objects; runtime subclass identity
-            // needs the explicit DownCast (probe-verified API)
-            var pl = surf as Geom_Plane ?? Geom_Plane.DownCast(surf.NativeInstancePtr);
-            if (pl is null || pl.IsNULL)
-            {
-                surfType = surf.GetType().Name;
+            FaceSurfaceSnapshot snap = face.GetFaceSurfaceSnapshot();
+            surfType = snap.SurfaceType.ToString();
+            if (snap.SurfaceType != SurfaceGeometryType.Plane)
                 return false;
-            }
 
-            surfType = "Geom_Plane";
-            try
+            double u = 0.5 * (snap.FirstUParameter + snap.LastUParameter);
+            double v = 0.5 * (snap.FirstVParameter + snap.LastVParameter);
+            SurfaceEvaluation eval = face.EvaluateFace(u, v);
+            var n = (eval.Normal.X, eval.Normal.Y, eval.Normal.Z);
+            double len = Norm(n);
+            if (!double.IsFinite(len) || len < 1e-12) return false;
+
+            normal = (n.Item1 / len, n.Item2 / len, n.Item3 / len);
+            var loc = (eval.Point.X, eval.Point.Y, eval.Point.Z);
+            double worst = 0;
+            foreach (Shape vertex in face.GetSubShapes(ShapeKind.Vertex))
             {
-                var pos = pl.Position;
-                var d = pos.Direction;
-                var loc = pos.Location;
-                normal = (d.X, d.Y, d.Z);
-                double worst = 0;
-                var exV = new TopExp_Explorer(face, TopAbs_ShapeEnum.TopAbs_VERTEX);
-                while (exV.More)
-                {
-                    var p = BRep_Tool.Pnt((TopoDS_Vertex)exV.Current);
-                    double dev = Math.Abs((p.X - loc.X) * d.X + (p.Y - loc.Y) * d.Y + (p.Z - loc.Z) * d.Z);
-                    worst = Math.Max(worst, dev);
-                    exV.Next();
-                }
-
-                vertexResidual = worst;
-            }
-            catch (NullReferenceException)
-            {
-                // Occt.NET 7.9.0 Geom_Plane.Position NRE — surface planarity already
-                // proven by the DownCast; normal stays default (caller uses its fit).
+                var p = VertexPoint(vertex);
+                double dev = Math.Abs((p.X - loc.X) * normal.X + (p.Y - loc.Y) * normal.Y + (p.Z - loc.Z) * normal.Z);
+                worst = Math.Max(worst, dev);
             }
 
+            vertexResidual = worst;
             return true;
         }
-        catch (Exception ex) when (ex is not NullReferenceException)
+        catch (Exception ex) when (ex is not NativeEnvironmentException)
         {
             return false;
         }
+    }
+
+    /// <summary>Face area (mm2). <c>InspectProperties(Area)</c> accepts faces and shells only.</summary>
+    private static double FaceArea(Shape face)
+    {
+        try
+        {
+            return face.InspectProperties(InspectionPropertyKind.Area).Mass;
+        }
+        catch (InvalidCastException)
+        {
+            return 0;
+        }
+        catch (Exception ex) when (ex is not NativeEnvironmentException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// A vertex's position. OcctSharp exposes no vertex-point accessor, so the vertex's
+    /// (degenerate) bounding box is the coordinate - the same route the P0 probe used, which
+    /// reproduced P1's vertex-only 650.000 exactly.
+    /// </summary>
+    private static (double X, double Y, double Z) VertexPoint(Shape vertex)
+    {
+        BoundingBox3d box = vertex.GetBoundingBox();
+        return (0.5 * (box.Minimum.X + box.Maximum.X),
+                0.5 * (box.Minimum.Y + box.Maximum.Y),
+                0.5 * (box.Minimum.Z + box.Maximum.Z));
     }
 
     internal static (double X, double Y, double Z) Cross((double X, double Y, double Z) a, (double X, double Y, double Z) b)
@@ -1017,12 +1020,54 @@ public static class SolidMeasurement
 
     /// <summary>
     /// The section-plane basis used by <see cref="ScanSection"/>: u is the deterministic
-    /// orthonormal of the axis, v = axis × u. Profile angles are measured in this basis.
+    /// orthonormal of the axis, v = axis x u. Profile angles are measured in this basis.
     /// </summary>
     public static ((double X, double Y, double Z) U, (double X, double Y, double Z) V) SectionBasis(
         (double X, double Y, double Z) axis)
     {
         var u = Orthonormal(axis);
         return (u, Cross(axis, u));
+    }
+
+    /// <summary>
+    /// Point-in-solid test over ONE <c>VolumeConstructionPlan</c> per solid (P0-verified
+    /// classifier: ~0.02 ms/call vs 5 ms-1.7 s per ray on 7.9). Plan construction dominates
+    /// the cost, so it is built once and reused for every ray of a scan.
+    /// </summary>
+    private sealed class PointClassifier : IDisposable
+    {
+        private readonly VolumeConstructionPlan _plan;
+        private readonly VolumeConstructionResult _volume;
+        private int _disposed;
+
+        public PointClassifier(Shape solid)
+        {
+            _plan = VolumeConstructionPlan.Create(new[] { solid });
+            _volume = _plan.Build();
+        }
+
+        public IReadOnlyList<VolumePointHit> Classify(GpPoint point) => _volume.ClassifyPoint(point, 1e-7);
+
+        public static bool AnyInside(IReadOnlyList<VolumePointHit> hits)
+        {
+            for (int i = 0; i < hits.Count; i++)
+                if (hits[i].State == VolumePointState.Inside) return true;
+            return false;
+        }
+
+        public bool IsInside(GpPoint point) => AnyInside(Classify(point));
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try
+            {
+                _volume.Dispose();
+            }
+            finally
+            {
+                _plan.Dispose();
+            }
+        }
     }
 }

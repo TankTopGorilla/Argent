@@ -1,9 +1,14 @@
-using Occt;
-using TPNA_V2.Geometry.Cad;
+using OcctSharp;
 
 namespace TPNA_V2.Geometry.ImportTests;
 
-/// <summary>Generated files only — no fixture and no TestFiles write.</summary>
+/// <summary>
+/// Files used by the import tests: three COMMITTED fixtures (see <c>fixtures/README.md</c>)
+/// plus one generated single-solid STEP.
+/// <para>Only the single-solid control is generated, because OcctSharp 8.0.1 exposes no STEP
+/// writer unit control - the inch pins therefore read committed fixtures instead of writing
+/// inch files. Readers still honour the declared units, which is what those fixtures prove.</para>
+/// </summary>
 internal sealed class ImportTestFiles : IDisposable
 {
     public string Root { get; } = Path.Combine(
@@ -19,81 +24,19 @@ internal sealed class ImportTestFiles : IDisposable
         catch (IOException) { }
     }
 
-    public static TopoDS_Shape Cube(double sizeMm)
+    /// <summary>Absolute path of a committed fixture copied next to the test assembly.</summary>
+    public static string Fixture(string name) => System.IO.Path.Combine(AppContext.BaseDirectory, "fixtures", name);
+
+    public static Shape Cube(double sizeMm) => ShapeFactory.CreateBox(sizeMm, sizeMm, sizeMm);
+
+    public static void WriteStep(string path, Shape shape) => ShapeExchange.WriteStep(shape, path);
+
+    public static (double X0, double Y0, double Z0, double X1, double Y1, double Z1) Bounds(Shape shape)
     {
-        NativeLoader.Configure();
-        return new BRepPrimAPI_MakeBox(sizeMm, sizeMm, sizeMm).Shape;
+        BoundingBox3d box = shape.GetBoundingBox();
+        return (box.Minimum.X, box.Minimum.Y, box.Minimum.Z, box.Maximum.X, box.Maximum.Y, box.Maximum.Z);
     }
 
-    public static void WriteStep(string path, TopoDS_Shape shape, string? unit)
-    {
-        NativeLoader.Configure();
-        // The STEP static parameters (write.step.unit among them) only exist once the controller
-        // has loaded its resource; constructing the writer does that. Setting the parameter before
-        // any writer exists is rejected, and depending on another test to warm it up is luck.
-        var writer = new STEPControl_Writer();
-        if (unit is not null)
-        {
-            Assert.True(Interface_Static.SetCVal("write.step.unit", unit),
-                $"write.step.unit={unit} was rejected");
-        }
-
-        try
-        {
-            Assert.Equal(IFSelect_ReturnStatus.IFSelect_RetDone,
-                writer.Transfer(shape, STEPControl_StepModelType.STEPControl_AsIs));
-            Assert.Equal(IFSelect_ReturnStatus.IFSelect_RetDone, writer.Write(path));
-        }
-        finally
-        {
-            if (unit is not null)
-                Assert.True(Interface_Static.SetCVal("write.step.unit", "MM"));
-        }
-    }
-
-    public static void WriteTwoSolidStep(string path)
-    {
-        var builder = new BRep_Builder();
-        builder.MakeCompound(out TopoDS_Compound compound);
-        builder.Add(compound, Cube(20));
-        builder.Add(compound, Translate(Cube(20), 30));
-        WriteStep(path, compound, null);
-    }
-
-    public static void WriteIgesWithInchFlag(string path)
-    {
-        NativeLoader.Configure();
-        var writer = new IGESControl_Writer();
-        Assert.True(writer.AddShape(Cube(25.4)));
-        writer.ComputeModel();
-        Assert.True(writer.Write(path));
-
-        const string mmToken = ",1.,2,2HMM,1,0.01,";
-        const string inchToken = ",1.,1,2HIN,1,0.01,";
-        string text = File.ReadAllText(path);
-        Assert.Contains(mmToken, text);
-        File.WriteAllText(path, text.Replace(mmToken, inchToken, StringComparison.Ordinal));
-    }
-
-    public static (double X0, double Y0, double Z0, double X1, double Y1, double Z1) Bounds(TopoDS_Shape shape)
-    {
-        var box = new Bnd_Box();
-        BRepBndLib.Add(shape, box);
-        box.Get(out double x0, out double y0, out double z0, out double x1, out double y1, out double z1);
-        return (x0, y0, z0, x1, y1, z1);
-    }
-
-    public static double Volume(TopoDS_Shape shape)
-    {
-        var props = new GProp_GProps();
-        BRepGProp.VolumeProperties(shape, out props, true);
-        return props.Mass;
-    }
-
-    private static TopoDS_Shape Translate(TopoDS_Shape shape, double dx)
-    {
-        var trsf = new gp_Trsf();
-        trsf.SetTranslation(new gp_Vec(dx, 0, 0));
-        return new BRepBuilderAPI_Transform(shape, trsf, true).Shape;
-    }
+    public static double Volume(Shape shape) =>
+        shape.InspectProperties(InspectionPropertyKind.Volume).Mass;
 }

@@ -1,43 +1,81 @@
-using Occt;
+using OcctSharp;
+using OcctSharp.RepairWorkspaces;
 using TPNA_V2.Geometry.Diagnostics;
 
 namespace TPNA_V2.Geometry.Cad;
 
-/// <summary>A single recovered solid plus how it was obtained (review evidence).</summary>
-public sealed class ImportedSolid
+/// <summary>
+/// A single recovered solid plus how it was obtained (review evidence).
+/// <para><b>Ownership (OcctSharp).</b> <see cref="OcctSharp.Shape"/> is <see cref="IDisposable"/>
+/// and a subshape must not outlive its root. This type therefore owns BOTH handles - the
+/// returned <see cref="Shape"/> and, when it is a subshape of the reader's own shape, that
+/// root - and releases each exactly once.</para>
+/// </summary>
+public sealed class ImportedSolid : IDisposable
 {
-    public TopoDS_Shape Shape { get; }
+    private readonly Shape? _root;
+    private int _disposed;
+
+    /// <summary>The recovered solid. Valid only while this instance is undisposed.</summary>
+    public Shape Shape { get; }
+
+    /// <summary>How the solid was obtained: <c>direct-solid</c> or <c>sewn@TOLERANCE</c>.</summary>
     public string Recovery { get; }
 
-    internal ImportedSolid(TopoDS_Shape shape, string recovery)
+    internal ImportedSolid(Shape shape, string recovery, Shape? root = null)
     {
         Shape = shape;
         Recovery = recovery;
+        _root = ReferenceEquals(root, shape) ? null : root;
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        try
+        {
+            Shape.Dispose();
+        }
+        finally
+        {
+            _root?.Dispose();
+        }
     }
 }
 
 /// <summary>
-/// STEP/IGES import and conservative solid recovery. Ported from the validated
-/// Phase-0/0.1 pipeline only where suitable for product code (spike evidence code is not
-/// copied wholesale): the reader sequence (Spike.cs ImportReport), the sewing recovery
-/// ladder (Spike.GeomRec RecoverSolid, 26/26 fixtures recovered), and the occurrence-based
-/// free-edge closure test (Spike.Iges FreeEdgeCount). Narrow on purpose: no export, no
-/// benchmarking, no file dialogs. Native-loader detail stays here — out of Domain.
+/// STEP/IGES import and conservative solid recovery on OcctSharp 8.0.1.
+///
+/// <para><b>Reader sequence.</b> STEP goes through <see cref="StepReadSession"/> (read status +
+/// candidate-root count + file units, so "not parsed" and "parsed, no solid" stay distinct);
+/// IGES goes through <see cref="ShapeExchange.ReadIges"/>, which yields a compound of FREE
+/// FACES (0 solids, not closed) and therefore always needs the sewing ladder.</para>
+///
+/// <para><b>Sewing ladder (P0-verified).</b> <c>Sew(faces, tol)</c> then exactly one closed,
+/// valid shell, then <c>RepairDiagnostics.SolidFromShell</c>, tolerances 2e-4, 5e-4, 1e-3, and
+/// the result is accepted only when it is <c>closed &amp;&amp; valid &amp;&amp; |V| &gt; 1</c>.
+/// 1e-4 silently produces a 0-volume invalid solid and 1e-6/1e-5 leave 2-4 unclosed shells,
+/// which is why neither appears here.</para>
 /// </summary>
 public static class CadImporter
 {
+    /// <summary>Volume gate of the sewing ladder (mm3): below this the "solid" is degenerate.</summary>
+    private const double MinimumRecoveredVolumeMm3 = 1.0;
+
+    /// <summary>The verified sewing ladder, in order. Do not add 1e-4/1e-6 here (see the type remarks).</summary>
+    private static readonly double[] SewTolerances = { 2e-4, 5e-4, 1e-3 };
+
     /// <summary>
     /// Imports one STEP/IGES file to exactly one valid solid, or returns null with a
     /// failure reason. <paramref name="parsedButNoSolid"/> distinguishes an environment/
-    /// parse failure (false — LoadFailed) from content that parsed but could not be
-    /// recovered to exactly one valid solid (true — NotSingleSolid; a geometry verdict).
+    /// parse failure (false - LoadFailed) from content that parsed but could not be
+    /// recovered to exactly one valid solid (true - NotSingleSolid; a geometry verdict).
     /// Throws <see cref="NativeEnvironmentException"/> when the native CAD runtime
-    /// cannot load — that is an environment failure, never a geometry verdict.
+    /// cannot load - that is an environment failure, never a geometry verdict.
     /// </summary>
     public static ImportedSolid? TryImport(string path, out string failure, out bool parsedButNoSolid)
     {
         Phase2ADiag.Mark("tryimport-enter");
-        NativeLoader.Configure();
         failure = string.Empty;
         parsedButNoSolid = false;
 
@@ -56,39 +94,38 @@ public static class CadImporter
             return null;
         }
 
-        TopoDS_Shape imported;
+        Shape? imported;
         try
         {
             long tPhase = Phase2ADiag.Ts();
-            XSControl_Reader reader = isIges ? new IGESControl_Reader() : new STEPControl_Reader();
-            Phase2ADiag.Leaf("import.readerCtor", tPhase);
-            tPhase = Phase2ADiag.Ts();
-            reader.ReadFile(path);
-            Phase2ADiag.Leaf("import.ReadFile", tPhase);
-            tPhase = Phase2ADiag.Ts();
-            int roots = reader.TransferRoots();
-            Phase2ADiag.Leaf("import.TransferRoots", tPhase);
-            Phase2ADiag.Count("import.roots", roots);
-            // Occt.NET pitfall (verified): OneShape() throws NRE when TransferRoots()
-            // returned 0, and the IGES reader reports RetDone on garbage files — empty
-            // results are always treated as failure.
-            if (roots <= 0)
+            string? stepFailure = null;
+            imported = isStep ? ReadStepShape(path, out stepFailure) : ShapeExchange.ReadIges(path);
+            Phase2ADiag.Leaf(isStep ? "import.ReadStep" : "import.ReadIges", tPhase);
+            if (imported is null)
             {
-                failure = "reader transferred 0 roots (empty or unparseable content)";
+                failure = stepFailure ?? "reader produced no shape";
                 return null;
             }
 
-            tPhase = Phase2ADiag.Ts();
-            imported = reader.OneShape();
-            Phase2ADiag.Leaf("import.OneShape", tPhase);
-            if (imported is null || imported.IsNull)
+            if (imported.IsNull)
             {
                 failure = "reader produced no shape";
                 return null;
             }
         }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsNativeEnvironment(ex))
+        {
+            throw new NativeEnvironmentException(
+                "the OcctSharp native runtime could not be loaded: " + ex.Message, ex);
+        }
         catch (Exception ex)
         {
+            // OcctSharp is exception-based for every parse failure, including junk input and
+            // header-only files - never a null shape and never a native AV (unlike 7.9).
             failure = $"import threw {ex.GetType().Name}: {ex.Message}";
             return null;
         }
@@ -97,195 +134,209 @@ public static class CadImporter
         // volume solid is the acceptance criterion.
         Phase2ADiagGeometry.DescribeShape("imported", imported);
         long tCount = Phase2ADiag.Ts();
-        int solids = CountKind(imported, TopAbs_ShapeEnum.TopAbs_SOLID);
+        Shape[] solids = imported.GetSubShapes(ShapeKind.Solid);
         Phase2ADiag.Leaf("import.countSolids", tCount);
+        Phase2ADiag.Count("import.solids", solids.Length);
+
         // A part file holds one part. More than one solid is an assembly or a multi-body export;
         // picking a body would be a silent wrong part, and sewing cannot merge disjoint solids.
-        if (solids > 1)
+        if (solids.Length > 1)
         {
             failure = FormattableString.Invariant(
-                $"{solids} solids in the file — one part per file is expected; split the file or export a single body");
+                $"{solids.Length} solids in the file — one part per file is expected; split the file or export a single body");
             parsedButNoSolid = true;
-            GC.KeepAlive(imported);
+            imported.Dispose();
             return null;
         }
-        if (solids == 1)
+
+        if (solids.Length == 1)
         {
-            long tFirst = Phase2ADiag.Ts();
-            var solid = FirstOf(imported, TopAbs_ShapeEnum.TopAbs_SOLID);
-            Phase2ADiag.Leaf("import.firstSolid", tFirst);
             long tVol = Phase2ADiag.Ts();
-            bool directPositive = PositiveVolumeOrFlipped(solid);
+            Shape? positive = PositiveVolumeOrReversed(solids[0]);
             Phase2ADiag.Leaf("import.directVolume", tVol);
-            if (directPositive)
-                return new ImportedSolid(solid, "direct-solid");
+            if (positive is not null)
+                return new ImportedSolid(positive, "direct-solid", imported);
         }
 
         long tRecover = Phase2ADiag.Ts();
-        var recovered = RecoverSolid(imported, out double usedTol);
+        Shape? recovered = RecoverSolid(imported, out double usedTol);
         Phase2ADiag.Sub("import.RecoverSolid(total of rung leaves)", tRecover);
         if (recovered is not null)
         {
             Phase2ADiagGeometry.DescribeShape("recovered solid", recovered);
-            return new ImportedSolid(recovered, FormattableString.Invariant($"sewn@{usedTol:E1}"));
+            return new ImportedSolid(recovered, FormattableString.Invariant($"sewn@{usedTol:E1}"), imported);
         }
 
-        failure = $"no single valid solid ({solids} solid(s) in import; conservative sewing recovery failed)";
+        failure = $"no single valid solid ({solids.Length} solid(s) in import; conservative sewing recovery failed)";
         parsedButNoSolid = true;
-        GC.KeepAlive(imported);
+        imported.Dispose();
         return null;
     }
 
     /// <summary>
-    /// Conservative free-face recovery ladder (validated 26/26 on the approved fixtures):
-    /// sew at increasing tolerance, require exactly one shell with zero free edges, build
-    /// the solid, require positive volume (sewn solids can come out inverted).
+    /// STEP read through <see cref="StepReadSession"/>: the session reports whether the file
+    /// parsed at all (<see cref="StepReadStatus"/>) and how many roots the transfer offers,
+    /// which is exactly the "not parsed" vs "parsed but empty" distinction the caller needs.
     /// </summary>
-    private static TopoDS_Shape? RecoverSolid(TopoDS_Shape imported, out double usedTol)
+    private static Shape? ReadStepShape(string path, out string? failure)
+    {
+        failure = null;
+        using StepReadSession session = StepReadSession.Open(path);
+
+        StepReadSessionInfo info = session.Info;
+        Phase2ADiag.Count("import.roots", info.CandidateRootCount);
+        Phase2ADiag.Note($"step: status={info.ReadStatus} roots={info.CandidateRootCount} " +
+                         $"systemUnit={info.SystemLengthUnit} fileUnits={info.FileUnits}");
+
+        if (info.ReadStatus != StepReadStatus.Done)
+        {
+            failure = $"STEP reader status {info.ReadStatus} (empty or unparseable content)";
+            return null;
+        }
+
+        if (info.CandidateRootCount <= 0)
+        {
+            failure = "reader transferred 0 roots (empty or unparseable content)";
+            return null;
+        }
+
+        if (info.CandidateRootCount == 1)
+            return session.TransferRoot(0);
+
+        Shape[] roots = session.TransferRoots();
+        if (roots.Length == 0)
+        {
+            failure = "reader transferred 0 roots (empty or unparseable content)";
+            return null;
+        }
+
+        return roots.Length == 1 ? roots[0] : ShapeFactory.CreateCompound(roots);
+    }
+
+    /// <summary>
+    /// Conservative free-face recovery ladder: sew at increasing tolerance, require exactly
+    /// one CLOSED and VALID shell, build the solid, then require a usable volume.
+    /// </summary>
+    private static Shape? RecoverSolid(Shape imported, out double usedTol)
     {
         usedTol = 0;
         bool diag = Phase2ADiag.Enabled;
-        foreach (double tol in new[] { 1e-6, 1e-5, 1e-4, 1e-3 })
+
+        Shape[] faces = imported.GetSubShapes(ShapeKind.Face);
+        if (faces.Length == 0)
+        {
+            if (diag) Phase2ADiag.Note("recover: the import carries no faces");
+            return null;
+        }
+
+        foreach (double tol in SewTolerances)
         {
             string rung = diag ? FormattableString.Invariant($"recover[{tol:E0}]") : string.Empty;
+
             long t = Phase2ADiag.Ts();
-            var sewing = new BRepBuilderAPI_Sewing(tol);
-            Phase2ADiag.Leaf(rung, ".sewCtor", t);
-            t = Phase2ADiag.Ts();
-            sewing.Add(imported);
-            Phase2ADiag.Leaf(rung, ".sewAdd", t);
-            t = Phase2ADiag.Ts();
-            sewing.Perform();
-            Phase2ADiag.Leaf(rung, ".sewPerform", t);
-            t = Phase2ADiag.Ts();
-            var res = sewing.SewedShape;
-            Phase2ADiag.Leaf(rung, ".sewedShape", t);
-            if (res.IsNull)
+            Shape sewed = ShapeFactory.Sew(faces, tol);
+            Phase2ADiag.Leaf(rung, ".sew", t);
+            if (sewed.IsNull)
             {
                 if (diag) Phase2ADiag.Note(rung + ": sewed shape is null -> next rung");
                 continue;
             }
 
             t = Phase2ADiag.Ts();
-            int nShells = CountKind(res, TopAbs_ShapeEnum.TopAbs_SHELL);
+            Shape[] shells = sewed.GetSubShapes(ShapeKind.Shell);
             Phase2ADiag.Leaf(rung, ".countShells", t);
-            if (nShells != 1)
+            if (shells.Length != 1)
             {
-                if (diag) Phase2ADiag.Note($"{rung}: shells={nShells} -> next rung");
+                if (diag) Phase2ADiag.Note($"{rung}: shells={shells.Length} -> next rung");
+                sewed.Dispose();
+                continue;
+            }
+
+            Shape shell = shells[0];
+            t = Phase2ADiag.Ts();
+            ShapeTopologySummary shellSummary = shell.GetTopologySummary();
+            Phase2ADiag.Leaf(rung, ".shellSummary", t);
+            if (!shellSummary.IsClosed || !shell.IsValid)
+            {
+                if (diag) Phase2ADiag.Note($"{rung}: closed={shellSummary.IsClosed} valid={shell.IsValid} -> next rung");
+                sewed.Dispose();
                 continue;
             }
 
             t = Phase2ADiag.Ts();
-            var shell = FirstOf(res, TopAbs_ShapeEnum.TopAbs_SHELL);
-            Phase2ADiag.Leaf(rung, ".firstShell", t);
-            if (shell is null) continue;
-            t = Phase2ADiag.Ts();
-            int freeEdges = FreeEdgeCount(shell);
-            Phase2ADiag.Leaf(rung, ".freeEdgeCount", t);
-            if (freeEdges != 0)
-            {
-                if (diag) Phase2ADiag.Note($"{rung}: freeEdges={freeEdges} -> next rung");
-                continue;
-            }
-
-            t = Phase2ADiag.Ts();
-            var mk = new BRepBuilderAPI_MakeSolid((TopoDS_Shell)shell);
-            var solid = mk.Solid;
+            Shape solid = RepairDiagnostics.SolidFromShell(shell);
             Phase2ADiag.Leaf(rung, ".makeSolid", t);
-            if (solid.IsNull) continue;
+            if (solid.IsNull)
+            {
+                sewed.Dispose();
+                continue;
+            }
+
             t = Phase2ADiag.Ts();
-            bool positive = PositiveVolumeOrFlipped(solid);
+            ShapeTopologySummary solidSummary = solid.GetTopologySummary();
+            bool closedAndValid = solidSummary.IsClosed && solid.IsValid;
+            double volume = VolumeOf(solid);
             Phase2ADiag.Leaf(rung, ".positiveVolume", t);
-            if (!positive) continue;
+            if (!closedAndValid || Math.Abs(volume) <= MinimumRecoveredVolumeMm3)
+            {
+                if (diag) Phase2ADiag.Note($"{rung}: closed={solidSummary.IsClosed} valid={solid.IsValid} " +
+                                          FormattableString.Invariant($"volume={volume:F3} -> next rung"));
+                solid.Dispose();
+                sewed.Dispose();
+                continue;
+            }
+
+            Shape? positive = PositiveVolumeOrReversed(solid);
+            if (positive is null)
+            {
+                sewed.Dispose();
+                continue;
+            }
+
             if (diag) Phase2ADiag.Note(rung + ": accepted");
             usedTol = tol;
-            return solid;
+            // Deliberately NOT disposing `sewed`: `solid` was built from its shell and the
+            // sewn compound stays its lifetime owner. One compound per import is bounded.
+            return positive;
         }
 
         return null;
     }
 
-    private static bool PositiveVolumeOrFlipped(TopoDS_Shape solid)
-    {
-        var props = new GProp_GProps();
-        BRepGProp.VolumeProperties(solid, out props, true);
-        if (props.Mass < 0)
-        {
-            solid.Reverse();
-            BRepGProp.VolumeProperties(solid, out props, true);
-        }
-
-        return props.Mass > 0;
-    }
-
     /// <summary>
-    /// Counts edges that appear fewer than twice across the shell's faces — genuine gaps.
-    /// Occurrence-based (a cylinder seam edge appears twice in its own face and is NOT
-    /// free); independent of the unreliable TopoDS Closed flag on sewn shells.
+    /// Keeps the solid or returns an orientation-reversed copy with a positive volume (sewn
+    /// solids can come out inverted). Returns null when neither orientation has volume.
+    /// The input is never disposed here - its root owns it.
     /// </summary>
-    internal static int FreeEdgeCount(TopoDS_Shape shell)
+    private static Shape? PositiveVolumeOrReversed(Shape solid)
     {
-        long tDedupe = Phase2ADiag.Ts();
-        long edgeOccurrences = 0;
-        var edges = new List<TopoDS_Shape>();
-        var exE = new TopExp_Explorer(shell, TopAbs_ShapeEnum.TopAbs_EDGE);
-        while (exE.More)
-        {
-            var e = exE.Current;
-            edgeOccurrences++;
-            if (!edges.Any(x => x.IsPartner(e))) edges.Add(e);
-            exE.Next();
-        }
+        double volume = VolumeOf(solid);
+        if (double.IsFinite(volume) && volume > 0) return solid;
 
-        Phase2ADiag.Sub("freeEdge.dedupe(explorer + Any/IsPartner)", tDedupe);
-        Phase2ADiag.Count("freeEdge.edgeOccurrences", edgeOccurrences);
-        Phase2ADiag.Count("freeEdge.distinctEdges", edges.Count);
+        Shape reversed = solid.Reversed();
+        double flipped = VolumeOf(reversed);
+        if (double.IsFinite(flipped) && flipped > 0) return reversed;
 
-        long tScan = Phase2ADiag.Ts();
-        long faceEdgeIsPartnerCalls = 0;
-        int free = 0;
-        foreach (var e in edges)
-        {
-            int occurrences = 0;
-            var exF = new TopExp_Explorer(shell, TopAbs_ShapeEnum.TopAbs_FACE);
-            while (exF.More)
-            {
-                var exFE = new TopExp_Explorer(exF.Current, TopAbs_ShapeEnum.TopAbs_EDGE);
-                while (exFE.More)
-                {
-                    faceEdgeIsPartnerCalls++;
-                    if (exFE.Current.IsPartner(e)) occurrences++;
-                    exFE.Next();
-                }
-
-                if (occurrences >= 2) break;
-                exF.Next();
-            }
-
-            if (occurrences < 2) free++;
-        }
-
-        Phase2ADiag.Sub("freeEdge.occurrenceScan(per-edge face/edge explorers)", tScan);
-        Phase2ADiag.Count("freeEdge.faceEdgeIsPartnerCalls", faceEdgeIsPartnerCalls);
-        return free;
+        reversed.Dispose();
+        return null;
     }
 
-    internal static int CountKind(TopoDS_Shape shape, TopAbs_ShapeEnum kind)
+    internal static double VolumeOf(Shape solid) =>
+        solid.InspectProperties(InspectionPropertyKind.Volume).Mass;
+
+    internal static int CountKind(Shape shape, ShapeKind kind) => shape.CountSubShapes(kind);
+
+    /// <summary>True when the exception chain proves the native CAD runtime is missing (an
+    /// environment failure), rather than being a geometry verdict.</summary>
+    internal static bool IsNativeEnvironment(Exception ex)
     {
-        int n = 0;
-        var ex = new TopExp_Explorer(shape, kind);
-        while (ex.More)
+        for (Exception? e = ex; e is not null; e = e.InnerException)
         {
-            n++;
-            ex.Next(); // unconditional — a skipped Next() is an infinite native loop
+            if (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
+                or TypeInitializationException)
+                return true;
         }
 
-        return n;
-    }
-
-    internal static TopoDS_Shape? FirstOf(TopoDS_Shape shape, TopAbs_ShapeEnum kind)
-    {
-        var ex = new TopExp_Explorer(shape, kind);
-        return ex.More ? ex.Current : null;
+        return false;
     }
 }

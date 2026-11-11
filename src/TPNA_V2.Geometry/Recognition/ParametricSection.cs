@@ -1,19 +1,19 @@
-using Occt;
+using OcctSharp;
 
 namespace TPNA_V2.Geometry.Recognition;
 
 /// <summary>
 /// A prismatic tube section read from FACE TOPOLOGY (cylinder radii on one axis line,
-/// planar wall offsets, the body group's axial extent) — no ray casting, no
-/// <c>BRepClass3d_SolidClassifier</c>, no surface properties.
-/// <para><b>Why this exists.</b> The 360-ray classifier scan costs 5–13 s on a clean pipe
+/// planar wall offsets, the body group's axial extent) - no ray casting, no
+/// solid classifier, no surface properties.
+/// <para><b>Why this exists.</b> The 360-ray classifier scan costs 5-13 s on a clean pipe
 /// and never finishes on a coped one (a cope patch makes near-tangent rays cross many
-/// surface flips, each bisected 40×), so a coped R16 pipe (P3) exhausted the whole worker
+/// surface flips, each bisected 40x), so a coped R16 pipe (P3) exhausted the whole worker
 /// budget. The same part is fully described by its faces: 10 cylinder faces, one body axis
-/// group (radii 16 and 14), extent 790.569 mm — measured in 0.27 ms (probe evidence
+/// group (radii 16 and 14), extent 790.569 mm - measured in 0.27 ms (probe evidence
 /// <c>scratch/param-probe/out-p3.txt</c>).</para>
 /// <para><b>Trust.</b> This is a MEASUREMENT, not a guess: every value comes from a face's
-/// analytic surface or from sampled boundary curves. It is deliberately narrow — it reports
+/// analytic surface or from sampled boundary curves. It is deliberately narrow - it reports
 /// only the families the domain model can represent (round pipe, square/rectangular tube)
 /// and rejects everything else with the reason, so the caller falls back to the ray path.
 /// </para>
@@ -42,8 +42,8 @@ public sealed record ParametricSection(
     /// empty when the caller did not ask for one.
     /// <para>These are NOT ray measurements: for a prismatic tube the section is fully
     /// determined by the measured faces, so the support radius along each sample direction
-    /// is computed exactly (circle for a round pipe; rounded rectangle — corner radii are
-    /// the coaxial cylinder radii — for a tube). They exist so the domain's contour
+    /// is computed exactly (circle for a round pipe; rounded rectangle - corner radii are
+    /// the coaxial cylinder radii - for a tube). They exist so the domain's contour
     /// evidence can be built without a classifier scan, and they stay comparable with a
     /// fallback part's ray profile because both are sampled in the same basis.</para>
     /// </summary>
@@ -54,21 +54,21 @@ public sealed record ParametricSection(
 }
 
 /// <summary>
-/// Reads a prismatic tube section from face topology. Pure face/surface arithmetic — no
-/// rays, no classifier, no <c>SurfaceProperties</c> (whose non-epsilon overload is misbound
-/// in this wrapper and returns an edge length).
+/// Reads a prismatic tube section from face topology. Pure face/surface arithmetic - no
+/// rays, no classifier. Surface identity comes from <c>GetFaceSurfaceSnapshot</c>, radius
+/// from <c>InspectRadius</c> (faces only) and normals/points from <c>EvaluateFace</c>.
 /// </summary>
 public static class ParametricSectionReader
 {
-    /// <summary>Support-profile sample count — the ray path's resolution (ScanSection's
+    /// <summary>Support-profile sample count - the ray path's resolution (ScanSection's
     /// 360 rays), so the two paths' contour evidence is comparable sample-for-sample.</summary>
     private const int ProfileRays = 360;
 
     /// <summary>Two cylinder axes denote the same direction family above this cosine
-    /// (probe-verified: opposite signs are one family — the axis sign is arbitrary).</summary>
+    /// (probe-verified: opposite signs are one family - the axis sign is arbitrary).</summary>
     private const double SameAxisCos = 0.9999;
 
-    /// <summary>Two normals denote the same direction within this cosine (≈1.15°):
+    /// <summary>Two normals denote the same direction within this cosine (~1.15 degrees):
     /// exported planes are exact, so this only absorbs round-off.</summary>
     private const double SameDirectionCos = 0.9999;
 
@@ -95,14 +95,14 @@ public static class ParametricSectionReader
     /// offset bore is a different feature, not a wall. mm.</summary>
     private const double CoaxialToleranceMm = 0.5;
 
-    /// <summary>SQUARE vs RECT split — the same 0.5 mm rule <see cref="SolidMeasurement.ClassifySection"/> uses.</summary>
+    /// <summary>SQUARE vs RECT split - the same 0.5 mm rule <see cref="SolidMeasurement.ClassifySection"/> uses.</summary>
     private const double SquareSideDeltaMm = 0.5;
 
     /// <summary>One section carries ONE wall; the two axes' walls must agree within the
     /// product's fixed dimension screen (0.05 mm).</summary>
     private const double WallAgreementMm = 0.05;
 
-    public static bool TryRead(TopoDS_Shape shape, out ParametricSection? section, out string? reason)
+    public static bool TryRead(Shape shape, out ParametricSection? section, out string? reason)
     {
         section = null;
         reason = null;
@@ -178,7 +178,7 @@ public static class ParametricSectionReader
         {
             reason = "parametric: body face group covers " +
                      $"{(overall > 0 ? 100.0 * body.Extent / overall : 0):F1}% of the part's axial extent " +
-                     $"({body.Extent:F3} of {overall:F3} mm) — not a prismatic tube";
+                     $"({body.Extent:F3} of {overall:F3} mm) - not a prismatic tube";
             return false;
         }
 
@@ -226,7 +226,7 @@ public static class ParametricSectionReader
     }
 
     private readonly record struct FaceInfo(
-        TopoDS_Shape Face,
+        Shape Face,
         FaceKind Kind,
         double Radius,
         Vec AxisDir,
@@ -236,6 +236,7 @@ public static class ParametricSectionReader
 
     private readonly record struct Vec(double X, double Y, double Z)
     {
+        public static Vec operator +(Vec a, Vec b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
         public static Vec operator -(Vec a, Vec b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
         public static Vec operator *(Vec a, double k) => new(a.X * k, a.Y * k, a.Z * k);
 
@@ -256,37 +257,38 @@ public static class ParametricSectionReader
         }
     }
 
-    private static List<FaceInfo> Census(TopoDS_Shape shape)
+    private static List<FaceInfo> Census(Shape shape)
     {
         var faces = new List<FaceInfo>();
-        var ex = new TopExp_Explorer(shape, TopAbs_ShapeEnum.TopAbs_FACE);
-        while (ex.More)
+        foreach (Shape face in shape.GetFaces())
         {
-            TopoDS_Shape face = ex.Current;
             try
             {
-                var adaptor = new BRepAdaptor_Surface((TopoDS_Face)face, true);
-                if (adaptor.Type == GeomAbs_SurfaceType.GeomAbs_Cylinder)
+                FaceSurfaceSnapshot snap = face.GetFaceSurfaceSnapshot();
+                if (snap.SurfaceType == SurfaceGeometryType.Cylinder)
                 {
-                    gp_Cylinder cylinder = adaptor.Cylinder;
-                    gp_Ax1 axis = cylinder.Axis;
+                    // No cylinder accessor exists: the radius comes from InspectRadius (a face
+                    // measurement) and the axis direction from two radial normals ~90 degrees
+                    // apart, n(u1) x n(u2). A point on the axis is p - r*n at the same (u,v).
+                    double radius = face.InspectRadius().Radius;
+                    Vec direction = RadialAxis(face, snap);
+                    Vec axisPoint = AxisPointFromFace(face, snap, direction);
                     faces.Add(new FaceInfo(
                         face,
                         FaceKind.Cylinder,
-                        cylinder.Radius,
-                        new Vec(axis.Direction.X, axis.Direction.Y, axis.Direction.Z).Unit,
-                        new Vec(axis.Location.X, axis.Location.Y, axis.Location.Z),
+                        radius,
+                        direction,
+                        axisPoint,
                         default,
                         0));
                 }
-                else if (adaptor.Type == GeomAbs_SurfaceType.GeomAbs_Plane)
+                else if (snap.SurfaceType == SurfaceGeometryType.Plane)
                 {
-                    gp_Ax1 axis = adaptor.Plane.Axis;
+                    (Vec point, Vec normal) = MidEvaluation(face, snap);
                     // Canonical normal: the offsets of the two opposite sides of one wall
-                    // must be comparable in ONE sign convention, or +n and −n faces would
+                    // must be comparable in ONE sign convention, or +n and -n faces would
                     // straddle zero and describe a length instead of a wall.
-                    Vec normal = Canonical(new Vec(axis.Direction.X, axis.Direction.Y, axis.Direction.Z));
-                    Vec location = new(axis.Location.X, axis.Location.Y, axis.Location.Z);
+                    normal = Canonical(normal);
                     faces.Add(new FaceInfo(
                         face,
                         FaceKind.Plane,
@@ -294,7 +296,7 @@ public static class ParametricSectionReader
                         default,
                         default,
                         normal,
-                        Vec.Dot(normal, location)));
+                        Vec.Dot(normal, point)));
                 }
                 else
                 {
@@ -307,11 +309,86 @@ public static class ParametricSectionReader
                 // gathering must never abort the whole measurement. Counted as Other.
                 faces.Add(new FaceInfo(face, FaceKind.Other, 0, default, default, default, 0));
             }
-
-            ex.Next();
         }
 
         return faces;
+    }
+
+    /// <summary>Point and unit normal at the middle of the face's own UV box.</summary>
+    private static (Vec Point, Vec Normal) MidEvaluation(Shape face, FaceSurfaceSnapshot snap)
+    {
+        double u = 0.5 * (snap.FirstUParameter + snap.LastUParameter);
+        double v = 0.5 * (snap.FirstVParameter + snap.LastVParameter);
+        SurfaceEvaluation eval = face.EvaluateFace(u, v);
+        return (new Vec(eval.Point.X, eval.Point.Y, eval.Point.Z).Unit,
+                new Vec(eval.Normal.X, eval.Normal.Y, eval.Normal.Z).Unit);
+    }
+
+    /// <summary>
+    /// A point on the cylinder's axis, without relying on the face's ORIENTATION.
+    /// <para><c>p - r*n</c> is only on the axis when the surface normal points outward; on an
+    /// inward-oriented band (a bore's far half, a reversed coping patch) it lands 2r away and
+    /// the coaxiality test then rejects a perfectly good pipe - measured exactly that on P1
+    /// (axis origins "32.000 mm apart" = 2 x r16). Three points on the face define its own
+    /// circle, and the circle's centre is the axis crossing regardless of orientation.</para>
+    /// </summary>
+    private static Vec AxisPointFromFace(Shape face, FaceSurfaceSnapshot snap, Vec direction)
+    {
+        Vec b1 = OrthonormalOf(direction);
+        Vec b2 = Vec.Cross(direction, b1);
+
+        double v = 0.5 * (snap.FirstVParameter + snap.LastVParameter);
+        double u0 = snap.FirstUParameter;
+        double span = snap.LastUParameter - snap.FirstUParameter;
+        if (span < 1e-12) return default;
+
+        var projected = new (double X, double Y)[3];
+        double[] fractions = { 0.1, 0.5, 0.9 };
+        for (int i = 0; i < 3; i++)
+        {
+            GpPoint p = face.EvaluateFace(u0 + fractions[i] * span, v).Point;
+            var point = new Vec(p.X, p.Y, p.Z);
+            projected[i] = (Vec.Dot(point, b1), Vec.Dot(point, b2));
+        }
+
+        // Circumcentre of the three projected points: they lie on the cylinder's section circle.
+        (double X, double Y) p1 = projected[0], p2 = projected[1], p3 = projected[2];
+        double ax = p2.X - p1.X, ay = p2.Y - p1.Y;
+        double bx = p3.X - p1.X, by = p3.Y - p1.Y;
+        double det = 2 * (ax * by - ay * bx);
+        if (Math.Abs(det) < 1e-12) return default;
+
+        double a2 = ax * ax + ay * ay;
+        double c2 = bx * bx + by * by;
+        double cx = p1.X + (by * a2 - ay * c2) / det;
+        double cy = p1.Y + (ax * c2 - bx * a2) / det;
+        return b1 * cx + b2 * cy;
+    }
+
+    /// <summary>Deterministic orthonormal of a unit direction (same recipe as
+    /// <see cref="SolidMeasurement.SectionBasis"/>).</summary>
+    private static Vec OrthonormalOf(Vec a)
+    {
+        Vec tmp = Math.Abs(a.X) < 0.9 ? new Vec(1, 0, 0) : new Vec(0, 1, 0);
+        return Vec.Cross(a, tmp).Unit;
+    }
+
+    /// <summary>
+    /// Cylinder axis direction from two radial normals a quarter of the U range apart:
+    /// <c>n(u1) x n(u2)</c>. Two normals separated by pi would cross to zero, so the sample
+    /// points are deliberately at 25 % and 75 % of the face's own U range.
+    /// </summary>
+    private static Vec RadialAxis(Shape face, FaceSurfaceSnapshot snap)
+    {
+        double v = 0.5 * (snap.FirstVParameter + snap.LastVParameter);
+        double span = snap.LastUParameter - snap.FirstUParameter;
+        SurfaceEvaluation a = face.EvaluateFace(snap.FirstUParameter + 0.25 * span, v);
+        SurfaceEvaluation b = face.EvaluateFace(snap.FirstUParameter + 0.75 * span, v);
+        Vec n1 = new Vec(a.Normal.X, a.Normal.Y, a.Normal.Z).Unit;
+        Vec n2 = new Vec(b.Normal.X, b.Normal.Y, b.Normal.Z).Unit;
+        Vec axis = Vec.Cross(n1, n2).Unit;
+        if (axis.Length < 0.5) return default;
+        return Canonical(axis);
     }
 
     // ------------------------------------------------------------------ axis groups
@@ -344,7 +421,7 @@ public static class ParametricSectionReader
         return groups;
     }
 
-    /// <summary>Canonical sign of an axis/normal: +X-dominant, then +Y, then +Z — the same
+    /// <summary>Canonical sign of an axis/normal: +X-dominant, then +Y, then +Z - the same
     /// convention <see cref="SolidMeasurement.DetectAxis"/> canonicalises votes to, so the
     /// measured ends keep their existing left/right meaning.</summary>
     private static Vec Canonical(Vec v)
@@ -373,7 +450,7 @@ public static class ParametricSectionReader
 
     /// <summary>
     /// Round pipe: within the largest-extent cylinder group, exactly TWO distinct radii with
-    /// ≥ 2 faces each (trap 1 — radii from OTHER axis groups are never considered, so a cope
+    /// &gt;= 2 faces each (trap 1 - radii from OTHER axis groups are never considered, so a cope
     /// patch carrying the mating tube's OD cannot poison the wall), coaxial within
     /// <see cref="CoaxialToleranceMm"/>.
     /// </summary>
@@ -387,8 +464,8 @@ public static class ParametricSectionReader
         if (radii.Count != 2 || radii.Any(r => r.Count() < 2))
         {
             why = $"cylinder body group has {radii.Count} distinct radii " +
-                  $"({string.Join(", ", radii.Select(r => $"{r.Key:F3}x{r.Count()}"))}) — " +
-                  "a round pipe needs exactly two with ≥ 2 faces each";
+                  $"({string.Join(", ", radii.Select(r => $"{r.Key:F3}x{r.Count()}"))}) - " +
+                  "a round pipe needs exactly two with >= 2 faces each";
             return null;
         }
 
@@ -444,7 +521,7 @@ public static class ParametricSectionReader
         List<FaceInfo> planes = faces.Where(f => f.Kind == FaceKind.Plane).ToList();
         if (planes.Count < 4)
         {
-            why = $"planar body needs ≥ 4 planes (found {planes.Count})";
+            why = $"planar body needs >= 4 planes (found {planes.Count})";
             return null;
         }
 
@@ -492,7 +569,7 @@ public static class ParametricSectionReader
                 // Profile-axis convention (matches ClassifySection): the FIRST axis is the
                 // smaller support width (that path picks the minimum-width direction as d1).
                 // Without it a parametric part and its ray-measured twin report the same
-                // section with the two sides swapped — orientation, not geometry.
+                // section with the two sides swapped - orientation, not geometry.
                 if (span2 < span1)
                 {
                     (n1, n2) = (n2, n1);
@@ -532,7 +609,7 @@ public static class ParametricSectionReader
 
         if (Math.Abs(best.Wall1Mm - best.Wall2Mm) > WallAgreementMm)
         {
-            why = $"planar body walls disagree ({best.Wall1Mm:F3} vs {best.Wall2Mm:F3} mm) — " +
+            why = $"planar body walls disagree ({best.Wall1Mm:F3} vs {best.Wall2Mm:F3} mm) - " +
                   "not a uniform tube wall";
             return null;
         }
@@ -618,7 +695,7 @@ public static class ParametricSectionReader
     // ------------------------------------------------------------------ axial extent
 
     /// <summary>Axial extent of a face set: vertices AND sampled boundary curves (the true
-    /// extreme of a mitered/coped end lies in the curve interior — the P1 pipe's vertex-only
+    /// extreme of a mitered/coped end lies in the curve interior - the P1 pipe's vertex-only
     /// extent is 650 mm against the real 682 mm).</summary>
     private static double ExtentOf(IReadOnlyList<FaceInfo> faces, Vec dir)
     {
@@ -633,37 +710,36 @@ public static class ParametricSectionReader
 
         foreach (FaceInfo face in faces)
         {
-            var exV = new TopExp_Explorer(face.Face, TopAbs_ShapeEnum.TopAbs_VERTEX);
-            while (exV.More)
+            foreach (Shape vertex in face.Face.GetSubShapes(ShapeKind.Vertex))
             {
-                gp_Pnt p = BRep_Tool.Pnt((TopoDS_Vertex)exV.Current);
-                Consider(p.X, p.Y, p.Z);
-                exV.Next();
+                BoundingBox3d box = vertex.GetBoundingBox();
+                Consider(0.5 * (box.Minimum.X + box.Maximum.X),
+                         0.5 * (box.Minimum.Y + box.Maximum.Y),
+                         0.5 * (box.Minimum.Z + box.Maximum.Z));
             }
 
             int edges = 0;
-            var exE = new TopExp_Explorer(face.Face, TopAbs_ShapeEnum.TopAbs_EDGE);
-            while (exE.More && edges < MaxEdgesPerGroup)
+            foreach (Shape edge in face.Face.GetSubShapes(ShapeKind.Edge))
             {
-                SampleEdge(exE.Current, 16, Consider);
+                if (edges >= MaxEdgesPerGroup) break;
+                SampleEdge(edge, 16, Consider);
                 edges++;
-                exE.Next();
             }
         }
 
         return double.IsFinite(lo) && lo <= hi ? hi - lo : 0;
     }
 
-    private static void SampleEdge(TopoDS_Shape edge, int perEdge, Action<double, double, double> consider)
+    private static void SampleEdge(Shape edge, int perEdge, Action<double, double, double> consider)
     {
         try
         {
-            var curve = new BRepAdaptor_Curve((TopoDS_Edge)edge);
+            EdgeCurveSnapshot curve = edge.GetEdgeCurveSnapshot();
             double t0 = curve.FirstParameter, t1 = curve.LastParameter;
             if (!double.IsFinite(t0) || !double.IsFinite(t1) || Math.Abs(t1 - t0) <= 1e-12) return;
             for (int i = 0; i <= perEdge; i++)
             {
-                gp_Pnt p = curve.Value(t0 + (t1 - t0) * i / perEdge);
+                GpPoint p = edge.EvaluateEdge(t0 + (t1 - t0) * i / perEdge).Point;
                 consider(p.X, p.Y, p.Z);
             }
         }
@@ -730,7 +806,7 @@ public static class ParametricSectionReader
 
     /// <summary>
     /// The ray path's <c>SectionObservation</c> convention is the support WIDTH along a
-    /// direction — <c>r(θ) + r(θ+180°)</c> (ClassifySection passes the summed arrays) — not
+    /// direction - <c>r(theta) + r(theta+180)</c> (ClassifySection passes the summed arrays) - not
     /// the single radius. The synthesized section is centred on the scan origin, so the
     /// opposite ray measures the same radius and the width is twice it.
     /// </summary>
@@ -739,7 +815,7 @@ public static class ParametricSectionReader
     /// <summary>
     /// Distance from the section centre to the boundary of a rounded rectangle (half extents
     /// <paramref name="a"/>, <paramref name="b"/>; corner radius <paramref name="radius"/>)
-    /// along the unit direction (ad, bd) with ad, bd ≥ 0. The boundary is four flat sides
+    /// along the unit direction (ad, bd) with ad, bd &gt;= 0. The boundary is four flat sides
     /// (valid where no corner arc reaches) plus four arcs; the exit is the nearest valid hit.
     /// Sharp corners are the radius 0 case.
     /// </summary>

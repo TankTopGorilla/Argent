@@ -191,7 +191,7 @@ public static class Phase2ADiag
 
     // ------------------------------------------------------------------ classifier scopes
 
-    /// <summary>Call right after a <c>BRepClass3d_SolidClassifier</c> is constructed.
+    /// <summary>Call right after a point classifier (OcctSharp <c>VolumeConstructionPlan</c>) is constructed.
     /// <paramref name="ctorStartTs"/> is the timestamp taken just before the constructor.</summary>
     public static void BeginClassifier(string baseName, long ctorStartTs)
     {
@@ -220,8 +220,8 @@ public static class Phase2ADiag
         ScopeWallTicks[cur] = Stopwatch.GetTimestamp() - ScopeStartTs[cur];
     }
 
-    /// <summary>One point-in-solid query: t0 start, t1 after managed gp_Pnt construction,
-    /// t2 after <c>Perform</c>, t3 after reading <c>State</c>.</summary>
+    /// <summary>One point-in-solid query: t0 start, t1 after managed GpPoint construction,
+    /// t2 after <c>ClassifyPoint</c>, t3 after reading the hit states.</summary>
     public static void ClsCall(ClsKind kind, long t0, long t1, long t2, long t3)
     {
         int s = cur;
@@ -435,21 +435,22 @@ public static class Phase2ADiag
         try
         {
             Assembly? occt = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, "Occt.NET", StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(a => string.Equals(a.GetName().Name, "OcctSharp", StringComparison.OrdinalIgnoreCase));
             if (occt is null)
             {
-                w.WriteString("occtNet", "(not loaded)");
+                w.WriteString("occt", "(not loaded)");
                 return;
             }
 
-            w.WriteStartObject("occtNet");
+            w.WriteStartObject("occt");
+            w.WriteString("wrapper", occt.GetName().Name);
             w.WriteString("version", occt.GetName().Version?.ToString());
             w.WriteString("location", occt.Location);
             w.WriteEndObject();
         }
         catch (Exception ex)
         {
-            w.WriteString("occtNet", "error: " + ex.GetType().Name);
+            w.WriteString("occt", "error: " + ex.GetType().Name);
         }
     }
 }
