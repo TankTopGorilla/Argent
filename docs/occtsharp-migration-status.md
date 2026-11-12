@@ -13,8 +13,10 @@
 | `a523993` | P2 step 0 — committed inch and two-solid fixtures |
 | `0d058bc` | P2 — test worker path resolved at `net10.0-windows` |
 | `7f1b3c7` | P2 — Geometry + worker + import tests ported to OcctSharp |
+| `0fe5d33` | Resume — worker resolved at `net10.0-windows` (test + fix) |
+| `bfdcec3` | Resume — plane points in millimetres; bounded multi-interval sigma probe |
 
-`git diff a6f8511..HEAD` = 37 files, +2605/−946. Tracked tree clean.
+`git diff a6f8511..HEAD` = 40 files, +2751/−949. Tracked tree clean.
 
 ## Verified on the branch
 
@@ -26,20 +28,30 @@
 - `rg "Occt.NET|NativeLoader" src tests` → **comments only** (dependency-rule notes and one
   historical 7.9 note); no code or package reference.
 
+## Resume fixes (2026-11-12)
+
+- **Square/rect parametric regression fixed.** `ParametricSection.MidEvaluation` unit-normalized
+  the evaluated POINT as well as the normal, so every plane offset became a unit-vector dot
+  product (0.36 instead of 20.000). The square tube then failed `TryPlaneBody` and fell back to
+  the 360-ray scan (29 s/part). Removing the point normalization restores
+  `sectionSource=parametric`; the 19-part SQ job nests in **1.7 s** and `plan.json` is
+  byte-identical to the Occt.NET baseline (`6ee485e3…`).
+- **Sigma bounded.** A 24-ray multi-interval probe rejects a section as soon as one ray shows
+  more than two material transitions (a single-interval tube cannot). Sigma now fails with
+  `section is not a closed single-interval tube` in **~45 s** instead of timing out at 240 s;
+  all **6/6** `ParametricPipeTests` pass.
+- **Worker path.** `WorkerPathResolver` finds the `net10.0-windows` worker;
+  `WorkerPathResolverTests` pins it.
+
 ## Not done / known broken on this branch
 
-1. **`src/TPNA_V2.Application/WorkerPathResolver.cs:44`** still looks for
-   `bin/<config>/net8.0-windows7.0/TPNA_V2.Recognition.Worker.exe`. On the branch the worker is
-   `net10.0-windows`, so `dotnet run`/desktop selftest cannot find it. One-line fix; do it before
-   any UI/publish work.
-2. **Full 105-test Geometry suite not run** after the port (P2 gate used the 6 filtered tests).
-3. **Publish layout not updated**: `tools/publish-desktop.sh` still expects `worker/occt/x64` with
-   104 DLLs; the new layout is `worker/occt` with 62. `publish/` is stale.
-4. **Fast suites not re-run after P2** (Domain/CLI/Isolation/Desktop). Domain/Isolation are untouched;
-   CLI/Desktop should be re-run once the resolver is fixed.
-5. **Licensing/docs not updated** (MIT LICENSE, THIRD-PARTY notices, handbook) — P7.
-6. **P3–P8 of the migration plan remain** (measurement polish, parametric verification, export
-   verification, full gate, publish, acceptance).
+1. **Full 105-test Geometry suite** — started on the branch; record the exact `Passed!/Failed!`
+   line here when it lands. Pre-resume branch gates: Import 9/9, P1 1/1, P3 1/1, Export 4/4,
+   ParametricPipe 6/6.
+2. **P8 acceptance not run yet:** `bash tools/publish-desktop.sh`, temp-copy `--selftest` /
+   `--smoke`, and the four fixtures through the published app. PIPE's stock must re-read as
+   5 solids with zero pairwise common volume.
+3. **Merge/tag pending** until 1 and 2 pass; `master` stays at `a6f8511`.
 
 ## Findings to carry into the remaining phases
 
@@ -60,9 +72,9 @@
 
 ## Resume order
 
-1. Fix `WorkerPathResolver` TFM (`net10.0-windows`), run the desktop `--selftest`.
-2. Run the fast suites (Domain 151, CLI 51, Isolation 68, Desktop 37, Import 9).
-3. Run the full Geometry suite (background, ~30–45 min).
-4. Update the publish script + license/docs (P7), then the published fixture matrix (P8).
-5. Do NOT merge to `master` until all of the above is green and the PIPE stock re-reads as 5 solids
-   with zero pairwise common volume.
+1. Read the full Geometry gate result (background run started 2026-11-12 20:03).
+2. If green: `bash tools/publish-desktop.sh`; copy `publish/` to `%TEMP%` and run
+   `--selftest`, `--smoke` on SQ, then the four fixtures; check PIPE's 5 solids.
+3. Re-run fast suites once (Domain 151, CLI 51+, Isolation 68, Desktop 37, Import 9).
+4. Update this status doc with exact counts; tag the branch (`v0.6-occtsharp`).
+5. Do NOT merge to `master` until all of the above is green.
