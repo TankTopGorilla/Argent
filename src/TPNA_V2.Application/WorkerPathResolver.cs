@@ -41,7 +41,7 @@ public static class WorkerPathResolver
         {
             string candidate = Path.Combine(
                 dir.FullName, "src", "TPNA_V2.Recognition.Worker", "bin", configuration,
-                "net8.0-windows7.0", "TPNA_V2.Recognition.Worker.exe");
+                "net10.0-windows", "TPNA_V2.Recognition.Worker.exe");
             if (File.Exists(candidate)) return candidate;
         }
 

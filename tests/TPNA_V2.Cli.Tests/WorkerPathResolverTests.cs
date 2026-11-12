@@ -63,6 +63,31 @@ public class WorkerPathResolverTests
         }
     }
 
+    [Fact]
+    public void The_repo_walk_finds_the_net10_worker()
+    {
+        // Guards the TFM the worker is built under: a stale net8.0-windows7.0 path silently
+        // misses the worker after the .NET 10 retarget.
+        string root = NewTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "TPNA_V2.sln"), string.Empty);
+            string app = Path.Combine(root, "app");
+            Directory.CreateDirectory(app);
+            string workerDir = Path.Combine(
+                root, "src", "TPNA_V2.Recognition.Worker", "bin", "Release", "net10.0-windows");
+            Directory.CreateDirectory(workerDir);
+            string exe = Path.Combine(workerDir, "TPNA_V2.Recognition.Worker.exe");
+            File.WriteAllText(exe, string.Empty);
+
+            Assert.Equal(exe, WorkerPathResolver.Resolve(null, app));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string NewTempDirectory()
     {
         string path = Path.Combine(Path.GetTempPath(), "tpna-worker-" + Guid.NewGuid().ToString("N"));
