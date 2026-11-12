@@ -194,6 +194,33 @@ public static class SolidMeasurement
     }
 
     /// <summary>
+    /// Bounded multi-interval probe (24 rays, 15 degrees apart). A single-interval tube
+    /// shows at most two material transitions on every ray, so one ray with more than two
+    /// proves the single-interval width model cannot represent the section. Stops at the
+    /// first such ray. This is a fast rejection for T-slot/sigma profiles: the 8.0.1
+    /// classifier costs ~4.5 ms/call on a 257-face solid, so the full 360-ray sweep is
+    /// ~190 s per station and the fallback runs two stations.
+    /// </summary>
+    public static bool HasMultipleMaterialIntervals(
+        Shape solid, GpPoint ctr, (double X, double Y, double Z) axis, int probeRays = 24)
+    {
+        var u = Orthonormal(axis);
+        var v = Cross(axis, u);
+        using var cls = new PointClassifier(solid);
+        for (int i = 0; i < probeRays; i++)
+        {
+            double th = i * 2 * Math.PI / probeRays;
+            double dirX = Math.Cos(th) * u.X + Math.Sin(th) * v.X;
+            double dirY = Math.Cos(th) * u.Y + Math.Sin(th) * v.Y;
+            double dirZ = Math.Cos(th) * u.Z + Math.Sin(th) * v.Z;
+            RayTransitions(cls, ctr, dirX, dirY, dirZ, 60.0, out int totalTransitions);
+            if (totalTransitions > 2) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 360 classifier rays in the plane perpendicular to the axis at the given station;
     /// returns outer and inner support radii per ray.
     /// </summary>

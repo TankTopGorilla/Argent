@@ -176,8 +176,24 @@ public static class PartRecognizer
                 Console.Error.WriteLine($"[phase] centre-offset done {phase.ElapsedMilliseconds}ms (mid={offMidLen:F4} check={offCheckLen:F4})");
                 evidence.Add($"scanOrigin=sectionCentre comLineOffsetMm={offMidLen:F4}/{offCheckLen:F4}");
 
+                // Fast rejection for multi-interval sections (T-slot/sigma). A single-interval
+                // tube has at most two material transitions on any ray; detecting one ray with
+                // more proves the width model cannot represent the part. Without this, the
+                // fallback runs two 360-ray sweeps (~190 s each on a 257-face sigma solid).
                 tStage = Phase2ADiag.Ts();
-                var scanMid = SolidMeasurement.ScanSection(shape, Shift(comLineMid, centreOffMid), axis, tMin + 0.5 * span);
+                var scanOrigin = Shift(comLineMid, centreOffMid);
+                bool multiInterval = SolidMeasurement.HasMultipleMaterialIntervals(shape, scanOrigin, axis);
+                Phase2ADiag.Leaf("m.HasMultipleMaterialIntervals", tStage);
+                if (multiInterval)
+                {
+                    evidence.Add("scan: multi-interval ray evidence (single-interval width model cannot represent this section)");
+                    return new PartObservation(path, format, RecognitionStatus.MeasurementFailed,
+                        "section is not a closed single-interval tube: multiple material intervals detected",
+                        null, null, null, false, null, null, evidence.ToImmutable());
+                }
+
+                tStage = Phase2ADiag.Ts();
+                var scanMid = SolidMeasurement.ScanSection(shape, scanOrigin, axis, tMin + 0.5 * span);
                 Phase2ADiag.Leaf("m.ScanSection(mid)", tStage);
                 Console.Error.WriteLine($"[phase] scan-mid done {phase.ElapsedMilliseconds}ms fine={scanMid.FineRescans}");
                 tStage = Phase2ADiag.Ts();

@@ -320,7 +320,11 @@ public static class ParametricSectionReader
         double u = 0.5 * (snap.FirstUParameter + snap.LastUParameter);
         double v = 0.5 * (snap.FirstVParameter + snap.LastVParameter);
         SurfaceEvaluation eval = face.EvaluateFace(u, v);
-        return (new Vec(eval.Point.X, eval.Point.Y, eval.Point.Z).Unit,
+        // The POINT is a world coordinate in millimetres (plane offsets must be distances);
+        // only the NORMAL is normalised. Unit-ing the point turned every offset into a dot
+        // product with a direction vector (0.36 instead of 20.000), which broke the square
+        // tube's planar-body detection and forced a 29 s ray fallback.
+        return (new Vec(eval.Point.X, eval.Point.Y, eval.Point.Z),
                 new Vec(eval.Normal.X, eval.Normal.Y, eval.Normal.Z).Unit);
     }
 
@@ -602,8 +606,11 @@ public static class ParametricSectionReader
 
         if (best is null)
         {
+            string detail = string.Join("; ", directions.Select(d =>
+                $"n=({d.Dir.X:F3},{d.Dir.Y:F3},{d.Dir.Z:F3}) faces={d.Faces.Count} " +
+                $"offsets=[{string.Join(",", d.Faces.Select(f => f.PlaneOffset.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)))}]"));
             why = "planar body: no perpendicular normal pair with four offsets each " +
-                  $"({directions.Count} plane normal direction(s))";
+                  $"({directions.Count} plane normal direction(s): {detail})";
             return null;
         }
 
