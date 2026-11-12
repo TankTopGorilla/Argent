@@ -18,6 +18,13 @@ multi-solid file is refused by name, and a 25.4×/1000× length mismatch is bloc
 All four repo fixtures nest and export end-to-end; PIPE's mitered/coped stock re-imports as
 5 solids with **zero pairwise intersection volume**.
 
+**Branch `feat/occtsharp` (2026-11-11, not merged):** the CAD layer is ported to the
+MIT-licensed **OcctSharp 8.0.1** wrapper + OCCT 8.0.1 on **.NET 10**, so the project can be
+released without the unlicensed TianTeng wrapper. Fast suites, the full CAD suite and the
+published app are verified on the branch; `master` remains the Occt.NET 7.9 / .NET 8
+v0.5-desktop fallback. See `docs/occtsharp-migration-status.md` and
+`THIRD-PARTY-NOTICES.md`.
+
 | Area | State |
 |---|---|
 | CAD import + recognition | Working. Parametric face read for prismatic tubes (round/square/rect); a coped pipe measures in ~1 ms; sigma rejected by design (not a tube). Multi-solid files are refused by name (never body-picked); inch STEP/IGES conversion is done by OCCT and pinned by tests. |
@@ -42,7 +49,7 @@ Tags: `v0.1-nesting-prototype` (kernel + CLI), `v0.2-step-export` (STEP export),
 ```bash
 cd C:/Users/Berke/Desktop/TPNA_V2
 
-# build (SDK 10.0.302 building net8.0 targets; do not retarget)
+# build (SDK 10.0.302; on feat/occtsharp every project targets net10.0)
 dotnet build TPNA_V2.sln -c Release
 
 # fast suites

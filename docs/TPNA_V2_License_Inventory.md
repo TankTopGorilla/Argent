@@ -1,5 +1,10 @@
 # TPNA_V2 — License Inventory (Phase-0, corrected)
 
+> **Superseded on `feat/occtsharp` (2026-11-11).** This document records the
+> Occt.NET 7.9 package that motivated the migration. The branch now uses
+> OcctSharp 8.0.1 (MIT wrapper) + OCCT 8.0.1 native binaries; see
+> `THIRD-PARTY-NOTICES.md`. Kept as the audit trail for why the wrapper changed.
+
 Scope: the `Occt.NET` 7.9.0 NuGet package as installed at
 `C:\Users\Berke\.nuget\packages\occt.net\7.9.0` (102 native DLLs in
 `build/occt/x64`, managed `Occt.NET.dll` in `lib/net8.0-windows7.0`).
