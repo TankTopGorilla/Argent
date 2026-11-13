@@ -92,8 +92,12 @@ public static class DomainMapper
         if (end is null)
             return EndProfile.Constant;
 
-        if (!string.Equals(end.ProfileKind, "PLANAR", StringComparison.Ordinal) ||
-            end.ProfileMm.IsDefaultOrEmpty)
+        // PLANAR = solved from a true cut plane; BOUNDARY = sampled from a curved (copе/saddle)
+        // end's patch surfaces. Both are MEASURED material boundaries and both are legitimate
+        // domain profiles. UNMEASURED/CONSTANT/absent stay conservative-constant.
+        bool measured = string.Equals(end.ProfileKind, "PLANAR", StringComparison.Ordinal) ||
+                        string.Equals(end.ProfileKind, "BOUNDARY", StringComparison.Ordinal);
+        if (!measured || end.ProfileMm.IsDefaultOrEmpty)
         {
             return EndProfile.Constant;
         }

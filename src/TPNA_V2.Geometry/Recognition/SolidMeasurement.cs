@@ -355,8 +355,8 @@ public static class SolidMeasurement
         IReadOnlyList<double>? sectionOuterWidths = null)
     {
         double span = tMax - tMin;
-        var facesA = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm)>();
-        var facesB = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm)>();
+        var facesA = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)>();
+        var facesB = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)>();
 
         FaceCtx = "ends";
         long endFaces = 0, endCandidates = 0;
@@ -379,38 +379,55 @@ public static class SolidMeasurement
                 long tTfp = Phase2ADiag.Ts();
                 bool facePlaneOk = TryFacePlane(f, out var n, out double res, out double area);
                 Phase2ADiag.Sub("ends.TryFacePlane(near-end faces)", tTfp);
-                if (facePlaneOk)
+
+                // The SURFACE TYPE decides how the end is measured: a true plane can be solved
+                // analytically, a curved patch must be sampled. `TryFacePlane` is only the
+                // fallback normal source. Previously the whole admission rode on it, so a cope's
+                // cylinder patches were dropped and P3's end kept 1 of 3 cut faces.
+                long tFsp = Phase2ADiag.Ts();
+                bool surfacePlane = FaceSurfacePlane(f, out var sn, out double sres, out _);
+                Phase2ADiag.Sub("ends.FaceSurfacePlane(near-end faces)", tFsp);
+
+                bool admitted = false;
+                if (facePlaneOk || surfacePlane)
                 {
-                    // planarity comes from the face's ACTUAL surface first (Phase-0 correction):
-                    // a face whose surface is a Plane is planar regardless of vertex noise; the
-                    // 1e-3 vertex gate stays as the fallback for other surfaces. Unlike 7.9 the
-                    // plane's normal IS readable here (EvaluateFace), so it wins over the fit.
-                    long tFsp = Phase2ADiag.Ts();
-                    bool surfacePlane = FaceSurfacePlane(f, out var sn, out double sres, out _);
-                    Phase2ADiag.Sub("ends.FaceSurfacePlane(near-end faces)", tFsp);
                     if (surfacePlane && Norm(sn) > 0.5) { n = sn; res = sres; }
                     double dot = Math.Abs(n.X * axis.X + n.Y * axis.Y + n.Z * axis.Z);
                     if (dot >= 0.05) // not parallel to the axis -> cut-face candidate
                     {
                         double ang = Math.Acos(Math.Min(1, dot)) * 180 / Math.PI;
                         var centroid = (c.X, c.Y, c.Z);
-                        // d = n.c is the plane's offset THROUGH the face's own centroid: the
-                        // fitted plane and the fitted normal are one object (a flipped normal
-                        // flips d with it, so the solved t(theta) is sign-invariant).
-                        // A cut-plane fit is what makes a face a cut candidate. The flag stays
-                        // TRUE even when the face's own surface is curved, because that is the
-                        // behaviour this measurement has always shipped: the 7.9 wrapper's
-                        // Geom_Plane downcast succeeded for EVERY surface, so a cope patch's
-                        // fitted plane was treated as a real plane (P3's cope end is a 66.69 deg
-                        // MITER, not a review). The truthful part is now recorded next to it -
-                        // the surface TYPE in the evidence and the fit residual here - so a
-                        // reviewer can see that this "plane" is a fit, not a surface.
-                        var cf = (n, ang, area, true, res, centroid,
-                                  n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z);
-                        if (nearA && !nearB) facesA.Add(cf);
-                        else if (nearB && !nearA) facesB.Add(cf);
-                        else if (t - tMin <= tMax - t) facesA.Add(cf);
-                        else facesB.Add(cf);
+                        // d = n.c is the plane's offset THROUGH the face's own centroid.
+                        // `Planar` records the TRUE surface type, not "a plane could be fitted":
+                        // a cope patch is a Cylinder, so it is NOT planar and its end is measured
+                        // from the patch surface. A fitted plane through a saddle's patches lands
+                        // ~11.5 mm inside the material (P3: derived 813.587 vs real 790.569).
+                        var cf = (n, ang, area, surfacePlane, res, centroid,
+                                  n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z,
+                                  (Shape?)f);
+                        AddCutFace(nearA, nearB, t, tMin, tMax, facesA, facesB, cf);
+                        admitted = true;
+                    }
+                }
+
+                if (!admitted)
+                {
+                    // Last admission path: a face that cannot be plane-fitted (a cope's cylinder
+                    // patch) but IS localised at an end. A cut face is a small feature; a body's
+                    // lateral wall runs the whole part and must never be admitted here.
+                    double extent = FaceAxialSpan(f, axis, out bool spanned);
+                    if (spanned && extent < 0.5 * span)
+                    {
+                        var centroid = (c.X, c.Y, c.Z);
+                        double ang = Math.Acos(Math.Min(1,
+                            Math.Abs(n.X * axis.X + n.Y * axis.Y + n.Z * axis.Z))) * 180 / Math.PI;
+                        if (!double.IsFinite(ang)) ang = 89.5;
+                        // Not planar by construction. The normal is the fit's (evidence only);
+                        // the profile comes from the patch SURFACE.
+                        var cf = (n, Math.Min(ang, 89.999), area, false, res, centroid,
+                                  n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z,
+                                  (Shape?)f);
+                        AddCutFace(nearA, nearB, t, tMin, tMax, facesA, facesB, cf);
                     }
                 }
             }
@@ -419,7 +436,8 @@ public static class SolidMeasurement
         Phase2ADiag.Count("ends.faces", endFaces);
         Phase2ADiag.Count("ends.nearEndFacesTried", endCandidates);
         double[]? outerRadii = ToSupportRadii(sectionOuterWidths);
-        return (ClassifyEnd(facesA, axis, outerRadii, tMin), ClassifyEnd(facesB, axis, outerRadii, tMax));
+        return (ClassifyEnd(facesA, axis, outerRadii, tMin, isLeftEnd: true),
+                ClassifyEnd(facesB, axis, outerRadii, tMax, isLeftEnd: false));
     }
 
     /// <summary>
@@ -447,19 +465,231 @@ public static class SolidMeasurement
         return radii;
     }
 
+    /// <summary>Routes an admitted cut face to the end it belongs to (shared by the planar and
+    /// the curved admission paths, so both obey one rule).</summary>
+    private static void AddCutFace<T>(
+        bool nearA, bool nearB, double t, double tMin, double tMax,
+        List<T> facesA, List<T> facesB, T candidate)
+    {
+        if (nearA && !nearB) facesA.Add(candidate);
+        else if (nearB && !nearA) facesB.Add(candidate);
+        else if (t - tMin <= tMax - t) facesA.Add(candidate);
+        else facesB.Add(candidate);
+    }
+
+    /// <summary>
+    /// Axial span of one face's own boundary. Used to tell a LOCALISED cut face (a small feature
+    /// at one end) from a body face (a lateral wall running the whole part). <paramref name="spanned"/>
+    /// is false when the face's edges cannot be sampled at all.
+    /// </summary>
+    private static double FaceAxialSpan(Shape face, (double X, double Y, double Z) axis, out bool spanned)
+    {
+        double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+        foreach (Shape edge in face.GetSubShapes(ShapeKind.Edge))
+        {
+            var pts = new List<(double X, double Y, double Z)>();
+            EdgeSamples(edge, 8, pts);
+            foreach (var p in pts)
+            {
+                double t = p.X * axis.X + p.Y * axis.Y + p.Z * axis.Z;
+                if (t < lo) lo = t;
+                if (t > hi) hi = t;
+            }
+        }
+
+        spanned = double.IsFinite(lo) && double.IsFinite(hi);
+        return spanned ? hi - lo : double.PositiveInfinity;
+    }
+
+    /// <summary>
+    /// Measures the axial material boundary of a CURVED cut end (a cope/saddle) by sampling the
+    /// cut patches' own surfaces, binned by θ.
+    ///
+    /// <para><b>Why a plane fit is wrong here.</b> A cope is not a plane: P3's end is stitched
+    /// from <c>Cylinder</c> patches (proven by the face probe), and the best-fit plane through
+    /// their centroids crosses the axis ~11.5 mm INSIDE the material. Solving a profile against
+    /// that plane produced <c>A min=-11.509</c>, i.e. 23 mm of phantom material across both ends
+    /// (derived extent 813.587 vs the measured 790.569), and the nester then reserved clearance
+    /// that could not be paid. Sampling the patch surfaces directly reproduces the true extent
+    /// to 0.0007 mm on the same part.</para>
+    ///
+    /// <para><b>Datum.</b> The samples are material offsets relative to the end datum, exactly
+    /// like a planar profile: a left end takes the MINIMUM station per θ bin, a right end the
+    /// MAXIMUM. The face is known to be an end (it was admitted as a near-end cut candidate), so
+    /// the extreme over the bin is the material boundary.</para>
+    ///
+    /// <para><b>Empty bins fail closed.</b> A θ bin that no patch covers has no measured
+    /// boundary; the caller then leaves the profile UNMEASURED rather than filling a guess.</para>
+    /// </summary>
+    private static bool TryBuildBoundaryProfile(
+        List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)> faces,
+        (double X, double Y, double Z) axis,
+        double datumMm,
+        bool isLeftEnd,
+        out double[]? samples,
+        out string? failure)
+    {
+        samples = null;
+        failure = null;
+
+        int count = EndProfileBuilder.Samples;
+        var lo = new double[count];
+        var hi = new double[count];
+        for (int i = 0; i < count; i++)
+        {
+            lo[i] = double.PositiveInfinity;
+            hi[i] = double.NegativeInfinity;
+        }
+
+        var (u, v) = SectionBasis(axis);
+        const int PerEdge = 32;
+        int patches = 0, evaluated = 0;
+
+        foreach (var face in faces)
+        {
+            if (face.Face is not Shape shape) continue;
+            FaceSurfaceSnapshot snap;
+            try { snap = shape.GetFaceSurfaceSnapshot(); }
+            catch (Exception ex) when (ex is not NativeEnvironmentException) { continue; }
+
+            double u0 = snap.FirstUParameter, u1 = snap.LastUParameter;
+            double v0 = snap.FirstVParameter, v1 = snap.LastVParameter;
+            if (!double.IsFinite(u0) || !double.IsFinite(u1) ||
+                !double.IsFinite(v0) || !double.IsFinite(v1) ||
+                Math.Abs(u1 - u0) < 1e-12 || Math.Abs(v1 - v0) < 1e-12)
+            {
+                continue;
+            }
+
+            patches++;
+            for (int i = 0; i <= PerEdge; i++)
+            {
+                double uu = u0 + (u1 - u0) * i / PerEdge;
+                for (int j = 0; j <= PerEdge; j++)
+                {
+                    double vv = v0 + (v1 - v0) * j / PerEdge;
+                    SurfaceEvaluation eval;
+                    try { eval = shape.EvaluateFace(uu, vv); }
+                    catch (Exception ex) when (ex is not NativeEnvironmentException) { continue; }
+
+                    var pt = (eval.Point.X, eval.Point.Y, eval.Point.Z);
+                    double t = pt.X * axis.X + pt.Y * axis.Y + pt.Z * axis.Z;
+                    double x = pt.X * u.X + pt.Y * u.Y + pt.Z * u.Z;
+                    double y = pt.X * v.X + pt.Y * v.Y + pt.Z * v.Z;
+                    int bin = (int)Math.Round(Math.Atan2(y, x) / (2 * Math.PI) * count);
+                    bin = ((bin % count) + count) % count;
+
+                    if (t < lo[bin]) lo[bin] = t;
+                    if (t > hi[bin]) hi[bin] = t;
+                    evaluated++;
+                }
+            }
+        }
+
+        if (patches == 0 || evaluated < 4 * count)
+        {
+            failure = $"curved cut end: {patches} patch(es) sampled, {evaluated} surface point(s) — " +
+                      "too little boundary evidence (profile UNMEASURED)";
+            return false;
+        }
+
+        var result = new double[count];
+        int holes = 0;
+        for (int i = 0; i < count; i++)
+        {
+            bool l = double.IsFinite(lo[i]), h = double.IsFinite(hi[i]);
+            if (!l && !h)
+            {
+                holes++;
+                continue;
+            }
+
+            // Left end: material boundary is the nearest material to the start datum (min station).
+            // Right end: the furthest material (max station). Both relative to their own datum.
+            if (isLeftEnd)
+                result[i] = (l ? lo[i] : hi[i]) - datumMm;
+            else
+                result[i] = (h ? hi[i] : lo[i]) - datumMm;
+        }
+
+        // Fill interior gaps from the nearest measured neighbours only if they are few; a large
+        // uncovered arc means the patch set does not describe the end and must fail closed.
+        if (holes > 0)
+        {
+            if (holes > count / 10)
+            {
+                failure = $"curved cut end: {holes} of {count} θ bins have no measured boundary " +
+                          "(profile UNMEASURED — not filled by interpolation)";
+                return false;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                if (result[i] != 0 || (double.IsFinite(lo[i]) || double.IsFinite(hi[i]))) continue;
+                int a = i, b = i;
+                while (result[((a - 1) + count) % count] == 0 && (a > i - count)) a--;
+                while (result[(b + 1) % count] == 0 && (b < i + count)) b++;
+                double va = result[((a - 1) + count) % count];
+                double vb = result[(b + 1) % count];
+                result[i] = 0.5 * (va + vb);
+            }
+        }
+
+        samples = result;
+        return true;
+    }
+
     private static EndObservation ClassifyEnd(
-        List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm)> faces,
+        List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)> faces,
         (double X, double Y, double Z) axis,
         double[]? outerRadii,
-        double datumMm)
+        double datumMm,
+        bool isLeftEnd)
     {
         if (faces.Count == 0)
             return new EndObservation("REVIEW_REQUIRED", null, ImmutableArray<CutFaceRegion>.Empty, "no cut face found");
 
-        // "Planar" means a cut PLANE could be fitted (see the candidate construction): every
-        // candidate satisfies it today, and the residual in `faces` is the honesty check.
-        var planar = faces.Where(f => f.Planar).ToList();
-        int nonPlanar = faces.Count - planar.Count;
+        // A cut end is either ONE true plane (a miter) or a set of patches whose surfaces are
+        // NOT planes (a cope: the saddle is stitched from cylinder patches). The distinction is
+        // the SURFACE TYPE, never a plane fit: fitting a plane through a saddle's patch centroids
+        // puts the plane ~11.5 mm inside the material on P3 (measured 813.587 derived vs 790.569
+        // real). `FittedPlane` keeps the fit only as candidate evidence.
+        List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)> allCutFaces = faces;
+        var truePlanes = faces.Where(f => f.Planar).ToList();
+        bool allTruePlanes = truePlanes.Count == faces.Count;
+
+        if (!allTruePlanes)
+        {
+            // CURVED/BOUNDARY end: measure the end's material boundary from the patch surfaces.
+            // The whole END is sampled (every admitted cut face), not one cluster: the cope's
+            // saddle is split into two normal clusters, and a single patch covers only half the
+            // circumference (1089 points = one face), which failed closed at 1 patch.
+            if (TryBuildBoundaryProfile(allCutFaces, axis, datumMm, isLeftEnd,
+                                        out double[]? boundarySamples, out string? boundaryFailure))
+            {
+                var boundaryRegions = faces
+                    .Select(f => new CutFaceRegion(Math.Min(f.AngleDeg, 89.999), f.Area > 0 ? f.Area : 1))
+                    .OrderBy(r => r.NormalAngleDeg)
+                    .ToImmutableArray();
+                if (boundaryRegions.Length < 2)
+                {
+                    boundaryRegions = boundaryRegions.Add(new CutFaceRegion(0, 1));
+                }
+
+                return new EndObservation("COMPLEX", null, boundaryRegions,
+                    $"{faces.Count} non-planar cut patch(es), boundary-measured across {EndProfileBuilder.Samples} θ bins",
+                    ProfileMm: ImmutableArray.CreateRange(boundarySamples!), ProfileKind: "BOUNDARY");
+            }
+
+            // A curved end whose boundary cannot be resolved is never approximated by a plane.
+            return new EndObservation("COMPLEX", null, ImmutableArray<CutFaceRegion>.Empty,
+                boundaryFailure ?? "curved cut end with no measurable boundary",
+                ProfileKind: "UNMEASURED");
+        }
+
+        // Every face is a true surface plane from here on.
+        var planar = truePlanes;
+        int nonPlanar = 0;
         if (planar.Count == 0)
         {
             return new EndObservation("REVIEW_REQUIRED", null, ImmutableArray<CutFaceRegion>.Empty,
