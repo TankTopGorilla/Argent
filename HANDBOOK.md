@@ -481,8 +481,10 @@ Commits `e00d5d2`, `ef63756`.
 **Phase 2: DONE** — `TPNA_V2.Application` extracted, parity proven.
 **Phase 3: DONE** — WPF app, published (`v0.5-desktop`).
 **Phase 4: DONE for the repo fixtures** — import robustness, all four fixtures end-to-end, and
-profile-aware kernel validation (12b) are DONE. Remaining: cope profile sampling / shared-cut planes
-(12c) and real customer jobs. Then Phase 5.
+profile-aware kernel validation (12b) are DONE, and **12c (cope profile sampling) is DONE**
+(2026-11-13): a cope end is measured from its saddle patch surfaces (`ProfileKind=BOUNDARY`),
+never a fitted plane. Sigma is dropped as a product decision (it cannot be laser cut).
+Remaining: miter/cope **shared cuts** (needs `EndCut` handedness) and real customer jobs.
 **Implementation plan:** `.hermes/plans/2026-11-09_202211-application-and-desktop.md` (E1–E7 extraction,
 U1–U10 desktop, with the offscreen-render and published-worker risks handled as named tasks).
 
