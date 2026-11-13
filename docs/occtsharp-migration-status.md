@@ -43,6 +43,35 @@
 - **Worker path.** `WorkerPathResolver` finds the `net10.0-windows` worker;
   `WorkerPathResolverTests` pins it.
 
+## Cope end profiles (2026-11-13)
+
+**Defect:** a cope end is a saddle stitched from **Cylinder** patches, not a plane. The recogniser
+plane-fitted those patches, which put the cut plane ~11.5 mm inside the material at both ends of
+P3. The end profiles therefore claimed 23 mm of phantom material
+(`span + maxR − minL = 813.587` vs the measured `790.569`), the nester reserved clearance that
+could not be paid, and the **whole 32×2 job aborted** with
+`'P3-32x2-TubeProfile#1' starts at 0.000 mm … before the start clearance`.
+
+**Fix** (both halves driven by the true surface type, never a plane fit):
+
+| Half | Before | After |
+|---|---|---|
+| Admission | only plane-fittable near-end faces admitted → **1 of 3** cope patches | a face localised at an end is a cut candidate even when it cannot be plane-fitted → **3 of 3** |
+| Measurement | profile solved against the fitted plane → `A min=-11.509`, `B max=+11.509` | profile **sampled from the patch surfaces**, binned by θ → `ProfileKind=BOUNDARY`, `A min=0.0000`, `B max=0.0000` |
+
+Results: derived extent **790.5694 = measured span exactly**; the 32×2 job nests
+**5 parts on 1 stock in ~1.9 s** (was an abort); `ExtentIdentityTests` **5/5**;
+`ParametricPipeTests` **6/6**; SQ `plan.json` still byte-identical (`6ee485e3…`).
+
+**New invariant test** (`tests/TPNA_V2.Geometry.IntegrationTests/ExtentIdentityTests.cs`):
+`span + maxR − minL` must equal the edge-sampled span for every part, and a saw-trimmed end must
+never report material outside its datum (`L ≥ ~0`, `R ≤ ~0`). This is the cheapest test that
+separates a real profile from a fitted plane on a non-planar end.
+
+**Sigma is out of scope by product decision:** a sigma profile cannot be laser cut, so it is not a
+supported family. The bounded multi-interval rejection stays (it fails closed with a named reason),
+but no fixture acceptance depends on it.
+
 ## Not done / known broken on this branch
 
 1. **Full 105-test Geometry suite** — started on the branch; record the exact `Passed!/Failed!`

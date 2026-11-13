@@ -37,6 +37,15 @@ v0.5-desktop fallback. See `docs/occtsharp-migration-status.md` and
 | Desktop app | Working: WPF setup → run (phase progress, cancel) → results (native bars, capacity, waste, red shared-cut marker) → export. `--selftest` renders every screen; a published copy runs with the worker beside the exe. |
 | MCP parity | Not started. |
 | Miter/cope shared cuts | Not modelled (`EndCut` has no handedness); square/square shared cuts work. |
+| Cope end profile | Working (2026-11-13): **sampled from the saddle's patch surfaces** (`ProfileKind=BOUNDARY`), never a fitted plane. See the cut-kind table below. |
+
+| Cut kind | State |
+|---|---|
+| Square end | Working; profile constant, zero clearance. |
+| Simple miter | Working; profile solved analytically from the true cut plane. |
+| Complex end (two planar regions) | Working; regions carried separately, never collapsed to one angle. |
+| **Cope / saddle** | Working (2026-11-13): profile **sampled from the patch surfaces** (`ProfileKind=BOUNDARY`), never a fitted plane. A plane fit landed ~11.5 mm inside the material on P3 and made the whole 32×2 job abort; the derived extent now equals the measured span exactly. |
+| Sigma profile | **Not supported** — a sigma profile cannot be laser cut. Recognised and rejected with a named reason. |
 
 Tags: `v0.1-nesting-prototype` (kernel + CLI), `v0.2-step-export` (STEP export),
 `v0.3-parametric-visual` (parametric recognition + `report.html`), `v0.4-kerf-common-cuts`,
