@@ -230,18 +230,24 @@ public class ParametricPipeTests
     [Fact]
     public async Task The_sigma_profile_is_still_rejected()
     {
-        // Multi-interval (T-slot) section: no prismatic two-radius body exists, so the
-        // parametric reader rejects it and the ray path's profile gate reports it. It must
-        // never become an Observed definition. The fallback scan is the legacy cost, so
-        // this one part keeps the existing 4-minute harness budget (not a product change).
+        // Sigma is a machined T-slot profile and CANNOT be laser cut, so it is not a supported
+        // family. It must never become an Observed definition. The face-count topology screen
+        // refuses it in about a second; before that screen existed this one part spent ~190 s in
+        // the 360-ray fallback (the reason the full CAD gate kept timing out).
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         RecognitionOutcome o = await Measure("45x45SigmaProfileFrame", "P1", TimeSpan.FromMinutes(4));
+        sw.Stop();
 
         Assert.Equal(RecognitionStatus.MeasurementFailed, o.Observation.Status);
         Assert.Null(o.Definition);
         Assert.True(o.IsReview);
-        Assert.Contains("not a closed single-interval", o.ReviewReason);
+        Assert.Contains("cannot be laser cut", o.ReviewReason);
         Assert.Null(o.Observation.Contour?.Identity);
-        // The parametric reader saw it first and said why.
+        // The parametric reader saw it first and said why; the topology screen then refused it.
         Assert.Contains(o.Observation.Evidence, e => e.Contains("parametric:"));
+        Assert.Contains(o.Observation.Evidence, e => e.Contains("topology:"));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(60),
+            $"sigma took {sw.Elapsed.TotalSeconds:F1} s; the topology screen should refuse it in " +
+            "seconds instead of running the 360-ray fallback");
     }
 }

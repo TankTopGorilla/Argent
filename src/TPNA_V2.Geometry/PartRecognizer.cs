@@ -18,6 +18,15 @@ public static class PartRecognizer
 {
     private static readonly object OcctGate = new();
 
+    /// <summary>
+    /// Largest face count accepted as a laser-cut tube/profile section. Measured on the
+    /// supported fixtures: Ø32 pipe = 6, 40×40×4 square = 18, 60×40 rect = similar. A machined
+    /// T-slot/sigma profile measures 257 faces (151 cylinders), and sigma cannot be laser cut at
+    /// all — so this screens it in microseconds instead of spending ~190 s in the ray fallback.
+    /// Set well above every supported fixture and far below the machined shape.
+    /// </summary>
+    internal const int MaxSectionFaces = 64;
+
     public static RecognitionOutcome Recognize(PartDefinitionId id, string name, string path) =>
         RecognizeBatch(new[] { (id, name, path) })[0];
 
@@ -125,6 +134,26 @@ public static class PartRecognizer
                 }
 
                 evidence.Add($"sectionSource=rayFallback reason={parametricReason ?? "parametric: rejected without a reason"}");
+
+                // TOPOLOGY PRE-SCREEN. A laser-cut tube/profile has a simple section shell: the
+                // fixtures measure 6 faces (Ø32 pipe), 18 (40×40×4 square), 257 for the
+                // T-slot sigma. Sigma is not a laser-cuttable profile at all (product decision),
+                // and the ray fallback costs ~190 s per station on it because the classifier is
+                // ~4.5 ms/call on a 257-face solid. Screening the face count rejects the shape in
+                // microseconds with a named reason, and never delays a real tube: the largest
+                // supported fixture is 18 faces.
+                int faceCount = shape.CountSubShapes(ShapeKind.Face);
+                Phase2ADiag.Count("faces.total", faceCount);
+                if (faceCount > MaxSectionFaces)
+                {
+                    evidence.Add($"topology: {faceCount} faces exceeds the {MaxSectionFaces}-face " +
+                                 "section budget (a machined profile, not a laser-cut tube)");
+                    return new PartObservation(path, format, RecognitionStatus.MeasurementFailed,
+                        $"section has {faceCount} faces; a laser-cut tube or profile section is " +
+                        $"expected to carry at most {MaxSectionFaces}. Multi-interval machined " +
+                        "profiles (T-slot/sigma) cannot be laser cut and are not supported.",
+                        null, null, null, false, null, null, evidence.ToImmutable());
+                }
 
                 tStage = Phase2ADiag.Ts();
                 var axis = SolidMeasurement.DetectAxis(shape, out double axisWeight);

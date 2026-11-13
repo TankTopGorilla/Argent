@@ -152,25 +152,29 @@ public class NewFixtureRealTests
     [Fact]
     public async Task SigmaIsReviewRejected_NotSilentlyAcceptedAsTube()
     {
-        RecognitionOutcome o = await One(Row("SIG", "P2", "STEP"));
-
         // The forbidden baseline behavior was: Observed + RECT 15x15 "verified" tube.
-        // Required: explicit review/measurement failure with the topological reason.
+        // Sigma is a machined T-slot profile; it CANNOT be laser cut, so it is not a supported
+        // family at all. It must be refused by name, quickly, and never accepted as a tube.
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        RecognitionOutcome o = await One(Row("SIG", "P2", "STEP"));
+        sw.Stop();
+
         Assert.Equal(RecognitionStatus.MeasurementFailed, o.Observation.Status);
         Assert.Null(o.Definition);
         Assert.True(o.IsReview);
-        Assert.Contains("not a closed single-interval", o.ReviewReason);
-        Assert.Contains("multi-material-interval", o.ReviewReason);
+        Assert.Contains("cannot be laser cut", o.ReviewReason);
+        // The topology pre-screen replaces the ~190 s ray fallback on this 257-face shape.
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(45),
+            $"sigma rejection took {sw.Elapsed.TotalSeconds:F1} s; the face-count pre-screen " +
+            "should refuse it in seconds, not run the 360-ray fallback");
     }
 
     [Fact]
     public async Task Square45VersusSigma_TopologyEvidenceDistinguishesThem()
     {
-        // Same nominal outer 45x45 must NOT imply same cross-section. Diagnostic evidence
-        // beyond family enums: what the topology says about each section (A6 moved the
-        // square tube to the PARAMETRIC reader — its closed two-direction planar body is
-        // the evidence; the sigma has no such body and still shows the per-ray
-        // material-transition histogram of a T-slot).
+        // Both fixtures nominally measure 45x45 and they must NOT share a cross-section. The
+        // square tube is read parametrically as a closed planar body; the sigma is refused at the
+        // topology screen, so the two never become one group.
         RecognitionOutcome sq = await One(Row("SQ45", "P1", "STEP"));
         RecognitionOutcome sig = await One(Row("SIG", "P1", "STEP"));
 
@@ -178,13 +182,11 @@ public class NewFixtureRealTests
         // without a single classifier ray.
         Assert.Contains(sq.Observation.Evidence, e => e.Contains("sectionSource=parametric"));
         Assert.Equal("SQUARE", sq.Observation.Section!.Family);
-        // Sigma: T-slot — rays cross 1/2/3+ material intervals (full-count measurement was
-        // ~112/92/156 of 360 across 2/4/6; the live count caps at 3+ — presence is the
-        // evidence) and the parametric reader refused it.
-        Assert.Contains(sig.Observation.Evidence, e => e.Contains("sectionSource=rayFallback"));
-        Assert.Contains(sig.Observation.Evidence, e => e.Contains("parametric:"));
-        Assert.True(sig.ReviewReason!.Contains("[2]="), sig.ReviewReason);
-        Assert.True(sig.ReviewReason.Contains("[3+]="), sig.ReviewReason);
+
+        // Sigma: refused by the face-count topology screen, with the count in the evidence.
+        Assert.Equal(RecognitionStatus.MeasurementFailed, sig.Observation.Status);
+        Assert.Contains(sig.Observation.Evidence, e => e.Contains("topology:") && e.Contains("faces"));
+        Assert.True(sig.ReviewReason!.Contains("faces"), sig.ReviewReason);
         // Sigma never gains a contour identity; square keeps its verified one.
         Assert.Null(sig.Observation.Contour?.Identity);
         Assert.NotNull(sq.Observation.Contour?.Identity);
@@ -193,10 +195,9 @@ public class NewFixtureRealTests
     [Fact]
     public async Task SigmaIgesBehavesIdenticallyToStep()
     {
-        // The 1.8 MB sigma IGES measurement legitimately approaches the worker budget; the
-        // harness gives this ONE measurement 4 minutes (a test-budget choice — the product
-        // timeout and the P3 question are untouched) so the assertion is about the review
-        // OUTCOME, never a race with the clock under parallel test load.
+        // IGES and STEP of the same sigma part must agree. Both are refused by the topology
+        // screen now (the old 360-ray fallback needed minutes on the 1.8 MB IGES), so this is a
+        // fast assertion about the OUTCOME, not a race with the clock.
         var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
         {
             WorkerPath = WorkerPath,
@@ -205,6 +206,7 @@ public class NewFixtureRealTests
         RecognitionOutcome o = (await recognizer.RecognizeBatchAsync(new[] { Row("SIG", "P1", "IGES") }))[0];
         Assert.Equal(RecognitionStatus.MeasurementFailed, o.Observation.Status);
         Assert.Null(o.Definition);
+        Assert.Contains("cannot be laser cut", o.ReviewReason);
     }
 
     // ------------------------------------------------------- cross-batch / formats

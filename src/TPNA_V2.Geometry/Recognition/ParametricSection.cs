@@ -257,6 +257,169 @@ public static class ParametricSectionReader
         }
     }
 
+    /// <summary>
+    /// Radius of a cylindrical band measured as the perpendicular distance from an evaluated
+    /// surface point to the fitted axis line. Averaged over three points so one bad evaluation
+    /// cannot decide a wall thickness.
+    /// </summary>
+    private static double MeasureRadius(
+        Shape face, FaceSurfaceSnapshot snap, Vec axis, Vec axisPoint)
+    {
+        if (axis.Length < 0.5) return double.NaN;
+
+        double v = 0.5 * (snap.FirstVParameter + snap.LastVParameter);
+        double span = snap.LastUParameter - snap.FirstUParameter;
+        if (span < 1e-12) return double.NaN;
+
+        double sum = 0;
+        int n = 0;
+        foreach (double fraction in new[] { 0.25, 0.5, 0.75 })
+        {
+            GpPoint p = face.EvaluateFace(snap.FirstUParameter + fraction * span, v).Point;
+            var point = new Vec(p.X, p.Y, p.Z);
+            Vec delta = point - axisPoint;
+            Vec perpendicular = delta - axis * Vec.Dot(delta, axis);
+            double r = perpendicular.Length;
+            if (!double.IsFinite(r) || r <= 0) continue;
+            sum += r;
+            n++;
+        }
+
+        return n == 0 ? double.NaN : sum / n;
+    }
+
+    /// <summary>
+    /// Classifies one face as a cylinder, a plane, or other from its GEOMETRY, not from the
+    /// surface-type enum.
+    ///
+    /// <para><b>Why not the enum.</b> The same Ø32 pipe is <c>Cylinder</c>+<c>Plane</c> when read
+    /// as STEP and <c>SurfaceOfRevolution</c>+<c>BSplineSurface</c> when read as IGES — identical
+    /// geometry, identical normals (verified: both give n = (0,±1,0) on the bands and
+    /// n = (0,−0.707,∓0.707) on the miters). Classifying on the enum therefore rejected every
+    /// IGES tube from the parametric path and dropped it into the 360-ray scan at ~450 ms/ray
+    /// (240 s for one Ø32 pipe, 3× the worker budget).</para>
+    ///
+    /// <para><b>The tests.</b> A cylindrical band has a constant radius under
+    /// <c>InspectRadius</c> and a normal perpendicular to a fixed axis; a planar cut face has
+    /// collinear-in-plane normals. Both are measured through the same public probes the STEP path
+    /// already used, so a genuine plane and a genuine cylinder are still told apart by
+    /// measurement rather than by name.</para>
+    /// </summary>
+    private static FaceKind ClassifySurface(
+        Shape face, FaceSurfaceSnapshot snap,
+        out double radius, out Vec cylinderAxis, out Vec cylinderAxisPoint,
+        out Vec planeNormal, out double planeOffset)
+    {
+        radius = 0;
+        cylinderAxis = default;
+        cylinderAxisPoint = default;
+        planeNormal = default;
+        planeOffset = 0;
+
+        // A true plane first: its enum is reliable in both formats, and the fit is cheap.
+        if (snap.SurfaceType == SurfaceGeometryType.Plane)
+        {
+            (Vec point, Vec normal) = MidEvaluation(face, snap);
+            planeNormal = Canonical(normal);
+            planeOffset = Vec.Dot(planeNormal, point);
+            return FaceKind.Plane;
+        }
+
+        // Cylinder by MEASUREMENT: two radial normals give a stable axis, and the RADIUS is the
+        // perpendicular distance from an evaluated surface point to that axis line.
+        // `InspectRadius` is NOT usable here: it casts to Geom_Circle, so it throws
+        // InvalidCastException on an IGES SurfaceOfRevolution even though the geometry is a
+        // perfect 16 mm cylinder.
+        if (snap.SurfaceType == SurfaceGeometryType.Cylinder ||
+            snap.SurfaceType == SurfaceGeometryType.SurfaceOfRevolution)
+        {
+            Vec direction = RadialAxis(face, snap);
+            if (direction.Length >= 0.5)
+            {
+                Vec axisPoint = AxisPointFromFace(face, snap, direction);
+                double measured = MeasureRadius(face, snap, direction, axisPoint);
+                if (double.IsFinite(measured) && measured > 0)
+                {
+                    radius = measured;
+                    cylinderAxis = direction;
+                    cylinderAxisPoint = axisPoint;
+                    return FaceKind.Cylinder;
+                }
+            }
+        }
+
+        // A BSpline/other surface that is FLAT is a plane in IGES clothing: fit it.
+        if (TryFlatFit(face, snap, out Vec flatNormal, out double flatResidual, out double flatOffset)
+            && flatResidual <= FlatPlaneResidualMm)
+        {
+            planeNormal = Canonical(flatNormal);
+            planeOffset = flatOffset;
+            return FaceKind.Plane;
+        }
+
+        return FaceKind.Other;
+    }
+
+    /// <summary>Residual below which a fitted surface counts as planar (mm). IGES stores saw-cut
+    /// planes as <c>BSplineSurface</c>; their fit residual is numerical noise, while a cope
+    /// saddle is millimetres off (P3: 11.5 mm).</summary>
+    internal const double FlatPlaneResidualMm = 0.05;
+
+    /// <summary>
+    /// Fits a plane to a face's evaluated grid and reports the worst deviation, so a surface that
+    /// is flat in GEOMETRY can be treated as a plane regardless of its declared type.
+    /// </summary>
+    private static bool TryFlatFit(
+        Shape face, FaceSurfaceSnapshot snap,
+        out Vec normal, out double residual, out double offset)
+    {
+        normal = default;
+        residual = double.MaxValue;
+        offset = 0;
+
+        double u0 = snap.FirstUParameter, u1 = snap.LastUParameter;
+        double v0 = snap.FirstVParameter, v1 = snap.LastVParameter;
+        if (!double.IsFinite(u0) || !double.IsFinite(u1) ||
+            !double.IsFinite(v0) || !double.IsFinite(v1))
+        {
+            return false;
+        }
+
+        var points = new List<Vec>(16);
+        var normals = new List<Vec>(16);
+        for (int i = 0; i < 4; i++)
+        {
+            for (int j = 0; j < 4; j++)
+            {
+                SurfaceEvaluation e = face.EvaluateFace(
+                    u0 + (u1 - u0) * i / 3.0, v0 + (v1 - v0) * j / 3.0);
+                points.Add(new Vec(e.Point.X, e.Point.Y, e.Point.Z));
+                normals.Add(new Vec(e.Normal.X, e.Normal.Y, e.Normal.Z).Unit);
+            }
+        }
+
+        // Planar ⇔ every normal agrees (antiparallel allowed on a shell).
+        Vec first = normals[0];
+        if (first.Length < 0.5) return false;
+        foreach (Vec n in normals)
+        {
+            if (n.Length < 0.5) return false;
+            if (Math.Abs(Vec.Dot(first, n)) < 0.999) return false;
+        }
+
+        normal = first;
+        double d = Vec.Dot(normal, points[0]);
+        double worst = 0;
+        foreach (Vec p in points)
+        {
+            worst = Math.Max(worst, Math.Abs(Vec.Dot(normal, p) - d));
+        }
+
+        residual = worst;
+        offset = d;
+        return true;
+    }
+
     private static List<FaceInfo> Census(Shape shape)
     {
         var faces = new List<FaceInfo>();
@@ -265,42 +428,23 @@ public static class ParametricSectionReader
             try
             {
                 FaceSurfaceSnapshot snap = face.GetFaceSurfaceSnapshot();
-                if (snap.SurfaceType == SurfaceGeometryType.Cylinder)
+                FaceKind kind = ClassifySurface(face, snap, out double radius,
+                                                out Vec cylinderAxis, out Vec cylinderAxisPoint,
+                                                out Vec planeNormal, out double planeOffset);
+                switch (kind)
                 {
-                    // No cylinder accessor exists: the radius comes from InspectRadius (a face
-                    // measurement) and the axis direction from two radial normals ~90 degrees
-                    // apart, n(u1) x n(u2). A point on the axis is p - r*n at the same (u,v).
-                    double radius = face.InspectRadius().Radius;
-                    Vec direction = RadialAxis(face, snap);
-                    Vec axisPoint = AxisPointFromFace(face, snap, direction);
-                    faces.Add(new FaceInfo(
-                        face,
-                        FaceKind.Cylinder,
-                        radius,
-                        direction,
-                        axisPoint,
-                        default,
-                        0));
-                }
-                else if (snap.SurfaceType == SurfaceGeometryType.Plane)
-                {
-                    (Vec point, Vec normal) = MidEvaluation(face, snap);
-                    // Canonical normal: the offsets of the two opposite sides of one wall
-                    // must be comparable in ONE sign convention, or +n and -n faces would
-                    // straddle zero and describe a length instead of a wall.
-                    normal = Canonical(normal);
-                    faces.Add(new FaceInfo(
-                        face,
-                        FaceKind.Plane,
-                        0,
-                        default,
-                        default,
-                        normal,
-                        Vec.Dot(normal, point)));
-                }
-                else
-                {
-                    faces.Add(new FaceInfo(face, FaceKind.Other, 0, default, default, default, 0));
+                    case FaceKind.Cylinder:
+                        faces.Add(new FaceInfo(
+                            face, FaceKind.Cylinder, radius, cylinderAxis, cylinderAxisPoint,
+                            default, 0));
+                        break;
+                    case FaceKind.Plane:
+                        faces.Add(new FaceInfo(
+                            face, FaceKind.Plane, 0, default, default, planeNormal, planeOffset));
+                        break;
+                    default:
+                        faces.Add(new FaceInfo(face, FaceKind.Other, 0, default, default, default, 0));
+                        break;
                 }
             }
             catch (Exception)

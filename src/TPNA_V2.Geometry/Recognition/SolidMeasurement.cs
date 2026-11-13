@@ -194,15 +194,18 @@ public static class SolidMeasurement
     }
 
     /// <summary>
-    /// Bounded multi-interval probe (24 rays, 15 degrees apart). A single-interval tube
-    /// shows at most two material transitions on every ray, so one ray with more than two
-    /// proves the single-interval width model cannot represent the section. Stops at the
-    /// first such ray. This is a fast rejection for T-slot/sigma profiles: the 8.0.1
-    /// classifier costs ~4.5 ms/call on a 257-face solid, so the full 360-ray sweep is
-    /// ~190 s per station and the fallback runs two stations.
+    /// Bounded multi-interval probe. A single-interval tube shows at most two material
+    /// transitions on every ray, so one ray with more than two proves the single-interval width
+    /// model cannot represent the section. Stops at the first such ray.
+    ///
+    /// <para><b>96 rays, not 24.</b> The first version used 24 rays 15° apart, which missed the
+    /// T-slot on P2 of the sigma fixture entirely (probe returned false, so the part fell through
+    /// to the 360-ray scan: ~190 s per station). A slot subtends a small arc, so the probe needs
+    /// to be dense relative to it. 96 rays (3.75°) costs ~7 s on a 257-face solid and detects the
+    /// slot on both sigma parts.</para>
     /// </summary>
     public static bool HasMultipleMaterialIntervals(
-        Shape solid, GpPoint ctr, (double X, double Y, double Z) axis, int probeRays = 24)
+        Shape solid, GpPoint ctr, (double X, double Y, double Z) axis, int probeRays = 96)
     {
         var u = Orthonormal(axis);
         var v = Cross(axis, u);
@@ -380,34 +383,34 @@ public static class SolidMeasurement
                 bool facePlaneOk = TryFacePlane(f, out var n, out double res, out double area);
                 Phase2ADiag.Sub("ends.TryFacePlane(near-end faces)", tTfp);
 
-                // The SURFACE TYPE decides how the end is measured: a true plane can be solved
-                // analytically, a curved patch must be sampled. `TryFacePlane` is only the
-                // fallback normal source. Previously the whole admission rode on it, so a cope's
-                // cylinder patches were dropped and P3's end kept 1 of 3 cut faces.
+                // SURFACE TYPE is a strong signal but NOT portable: the same Ø32 pipe is
+                // Cylinder+Plane in STEP and SurfaceOfRevolution+BSplineSurface in IGES.
+                // So `Planar` is admitted from EITHER a true Plane surface OR a flat fit
+                // (residual below the flatness gate). The distinction still decides which
+                // measurement is honest: a planar end (either proof) is solved analytically,
+                // everything else is sampled from its own surface.
                 long tFsp = Phase2ADiag.Ts();
                 bool surfacePlane = FaceSurfacePlane(f, out var sn, out double sres, out _);
                 Phase2ADiag.Sub("ends.FaceSurfacePlane(near-end faces)", tFsp);
+                if (surfacePlane && Norm(sn) > 0.5) { n = sn; res = sres; }
 
+                bool planar = surfacePlane || res <= FlatFitResidualMm;
                 bool admitted = false;
-                if (facePlaneOk || surfacePlane)
+                double dot = Math.Abs(n.X * axis.X + n.Y * axis.Y + n.Z * axis.Z);
+                if (facePlaneOk && dot >= 0.05) // not parallel to the axis -> cut-face candidate
                 {
-                    if (surfacePlane && Norm(sn) > 0.5) { n = sn; res = sres; }
-                    double dot = Math.Abs(n.X * axis.X + n.Y * axis.Y + n.Z * axis.Z);
-                    if (dot >= 0.05) // not parallel to the axis -> cut-face candidate
-                    {
-                        double ang = Math.Acos(Math.Min(1, dot)) * 180 / Math.PI;
-                        var centroid = (c.X, c.Y, c.Z);
-                        // d = n.c is the plane's offset THROUGH the face's own centroid.
-                        // `Planar` records the TRUE surface type, not "a plane could be fitted":
-                        // a cope patch is a Cylinder, so it is NOT planar and its end is measured
-                        // from the patch surface. A fitted plane through a saddle's patches lands
-                        // ~11.5 mm inside the material (P3: derived 813.587 vs real 790.569).
-                        var cf = (n, ang, area, surfacePlane, res, centroid,
-                                  n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z,
-                                  (Shape?)f);
-                        AddCutFace(nearA, nearB, t, tMin, tMax, facesA, facesB, cf);
-                        admitted = true;
-                    }
+                    double ang = Math.Acos(Math.Min(1, dot)) * 180 / Math.PI;
+                    var centroid = (c.X, c.Y, c.Z);
+                    // d = n.c is the plane's offset THROUGH the face's own centroid.
+                    // `Planar` is the SURFACE-derived answer (or a flat fit), never the old
+                    // unconditional `true`: a cope patch is a curved surface, so its end is
+                    // measured from the patch surface. A fitted plane through a saddle's patches
+                    // lands ~11.5 mm inside the material (P3: derived 813.587 vs real 790.569).
+                    var cf = (n, ang, area, planar, res, centroid,
+                              n.X * centroid.X + n.Y * centroid.Y + n.Z * centroid.Z,
+                              (Shape?)f);
+                    AddCutFace(nearA, nearB, t, tMin, tMax, facesA, facesB, cf);
+                    admitted = true;
                 }
 
                 if (!admitted)
@@ -419,8 +422,7 @@ public static class SolidMeasurement
                     if (spanned && extent < 0.5 * span)
                     {
                         var centroid = (c.X, c.Y, c.Z);
-                        double ang = Math.Acos(Math.Min(1,
-                            Math.Abs(n.X * axis.X + n.Y * axis.Y + n.Z * axis.Z))) * 180 / Math.PI;
+                        double ang = Math.Acos(Math.Min(1, dot)) * 180 / Math.PI;
                         if (!double.IsFinite(ang)) ang = 89.5;
                         // Not planar by construction. The normal is the fit's (evidence only);
                         // the profile comes from the patch SURFACE.
@@ -464,6 +466,19 @@ public static class SolidMeasurement
 
         return radii;
     }
+
+    /// <summary>
+    /// Planarity threshold for the end-face admission (mm). A face whose points lie within this
+    /// of a fitted plane is treated as planar for the PROFILE-SOLVING path.
+    ///
+    /// <para><b>Why a residual, not the surface enum.</b> The surface type is not portable across
+    /// formats: the same Ø32 pipe is <c>Cylinder</c>+<c>Plane</c> as STEP and
+    /// <c>SurfaceOfRevolution</c>+<c>BSplineSurface</c> as IGES, so an enum-only rule classified
+    /// every IGES end as curved and pushed a plain miter into the boundary sampler. A genuine
+    /// cope is far from flat (P3's saddle patches sit 11.5 mm off), so a tight residual cleanly
+    /// separates a saw cut from a saddle in both formats.</para>
+    /// </summary>
+    internal const double FlatFitResidualMm = 0.05;
 
     /// <summary>Routes an admitted cut face to the end it belongs to (shared by the planar and
     /// the curved admission paths, so both obey one rule).</summary>
@@ -689,7 +704,6 @@ public static class SolidMeasurement
 
         // Every face is a true surface plane from here on.
         var planar = truePlanes;
-        int nonPlanar = 0;
         if (planar.Count == 0)
         {
             return new EndObservation("REVIEW_REQUIRED", null, ImmutableArray<CutFaceRegion>.Empty,
@@ -735,8 +749,6 @@ public static class SolidMeasurement
             }
         }
 
-        string note = nonPlanar > 0 ? $"ignored {nonPlanar} non-planar non-cut candidate(s)" : string.Empty;
-
         // angles vs the stock axis (normal-vs-axis convention)
         var angles = clusters
             .Select(n => Math.Acos(Math.Min(1, Math.Abs(n.X * axis.X + n.Y * axis.Y + n.Z * axis.Z))) * 180 / Math.PI)
@@ -751,7 +763,7 @@ public static class SolidMeasurement
             {
                 // Square end: the plane is the datum plane. The profile is CONSTANT (the samples
                 // are all 0 by definition), so no 360-sample array is carried.
-                return new EndObservation("SQUARE", null, ImmutableArray<CutFaceRegion>.Empty, note,
+                return new EndObservation("SQUARE", null, ImmutableArray<CutFaceRegion>.Empty, string.Empty,
                     plane.Normal.X, plane.Normal.Y, plane.Normal.Z, plane.OffsetMm,
                     ProfileKind: "CONSTANT");
             }
@@ -759,7 +771,7 @@ public static class SolidMeasurement
             if (TryBuildProfile(plane.Normal, planeStationMm, outerRadii, axis, datumMm,
                                 out BuiltEndProfile profile, out string? profileFailure))
             {
-                return new EndObservation("MITER", a, ImmutableArray<CutFaceRegion>.Empty, note,
+                return new EndObservation("MITER", a, ImmutableArray<CutFaceRegion>.Empty, string.Empty,
                     plane.Normal.X, plane.Normal.Y, plane.Normal.Z, plane.OffsetMm,
                     ImmutableArray.CreateRange(profile.Samples), "PLANAR");
             }
@@ -767,7 +779,7 @@ public static class SolidMeasurement
             // A single plane whose profile cannot be solved is NOT a miter we may approximate:
             // the kind stays MITER (that is what the faces prove) and the profile fails closed.
             return new EndObservation("MITER", a, ImmutableArray<CutFaceRegion>.Empty,
-                note.Length > 0 ? note + "; " + profileFailure : profileFailure!,
+                profileFailure!,
                 plane.Normal.X, plane.Normal.Y, plane.Normal.Z, plane.OffsetMm,
                 ProfileKind: "UNMEASURED");
         }
@@ -777,12 +789,13 @@ public static class SolidMeasurement
             .OrderBy(r => r.Angle)
             .Select(r => new CutFaceRegion(r.Angle, r.Area))
             .ToImmutableArray();
-        // Several plane orientations = a cope/complex end. Its profile is a boundary-sampled
-        // contour (Phase A3), never a single plane solved over the section - so the profile is
-        // explicitly UNMEASURED here rather than faked from one of the planes.
+        // Several TRUE plane orientations with no curved patch = a complex end built from planar
+        // regions (the P6 fixture: 54.14° + 35.86°). Its profile stays UNMEASURED rather than
+        // faked from one of the planes, which the domain maps to a conservative constant profile:
+        // material is assumed exactly at the datum, so it can over-reserve but never claims
+        // material outside the measured span.
         return new EndObservation("COMPLEX", null, regions,
-            $"{clusters.Count} distinct plane orientations ({planar.Count} planar faces)" +
-            (note.Length > 0 ? "; " + note : string.Empty),
+            $"{clusters.Count} distinct plane orientations ({planar.Count} planar faces)",
             ProfileKind: "UNMEASURED");
     }
 
