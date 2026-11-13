@@ -43,6 +43,26 @@
 - **Worker path.** `WorkerPathResolver` finds the `net10.0-windows` worker;
   `WorkerPathResolverTests` pins it.
 
+## Ray-fallback stalls (2026-11-13, second pass)
+
+The full CAD gate kept ballooning past 45 minutes. Two independent causes, both in the
+360-ray fallback where a call costs **up to 450 ms/ray** (so one scan = 160–240 s):
+
+| Cause | Evidence | Fix |
+|---|---|---|
+| **Sigma** (T-slot) | 257 faces / 151 cylinders; scan took 190–240 s to conclude "not a tube" | Face-count topology screen (`MaxSectionFaces = 64`) refuses it in **~1 s** with `cannot be laser cut`. Supported fixtures are 6–18 faces. |
+| **IGES rejected by the parametric reader** | Surface types are not portable: the same Ø32 pipe is `Cylinder`+`Plane` as STEP and `SurfaceOfRevolution`+`BSplineSurface` as IGES — identical normals, identical length | The face census now classifies by **measurement**: plane by enum or flat fit (0.05 mm residual); cylinder by radial-normal axis + perpendicular distance to that axis line (`InspectRadius` casts to `Geom_Circle` and throws on a revolution surface) |
+
+Results: **IGES pipe 240 s → 260 ms**, `ROUND`, length `682.000` — identical to STEP.
+Sigma refused in ~1 s. `ExtentIdentityTests` 5/5, `ParametricPipeTests` 6/6 (11 tests in **5 s**).
+
+**Remaining gap (this is what still makes the full gate long):** IGES **square/rect** fixtures
+(18 faces, flat sides as `BSplineSurface`, corners as revolution bands) are still rejected by the
+parametric reader and fall into the ray scan — measured at **28–95 s in `centre-offset` alone**,
+then a full 360-ray sweep. Fix direction: let `TryPlaneBody`/`TryRoundBody` consume the
+geometry-classified census instead of requiring enum cylinders, and treat the corner fillets as
+non-body. Until then, run IGES-related classes separately and prefer STEP fixtures for acceptance.
+
 ## Cope end profiles (2026-11-13)
 
 **Defect:** a cope end is a saddle stitched from **Cylinder** patches, not a plane. The recogniser
