@@ -473,7 +473,50 @@ Commits `e00d5d2`, `ef63756`.
   other profile protruded. Exact math: `max(0 − L) = −L.Min`, `max(R − 0) = R.Max`. Domain 151.
 - Real plans unchanged with the validator live: PIPE `963be33…` and SQ `6ee485e3…` byte-identical.
 
+### 2026-11-13 — cope profiles fixed, sigma retired, ray-fallback stalls found
+
+Commits `0398949`, `77ed715`, `c07c34d`, `8475d2d`, `8458130` (branch `feat/occtsharp`).
+
+- **Cope ends now measured from their patch surfaces**, never a fitted plane. A cope is a saddle
+  stitched from `Cylinder` patches; plane-fitting those centroids put the cut plane 11.5 mm inside
+  the material at both ends of P3, so the profiles claimed 23 mm of phantom material
+  (`span + maxR − minL = 813.587` vs the real `790.569`), the nester reserved clearance that could
+  not be paid, and **the whole 32×2 job aborted**. Two fixes, both from the true surface:
+  admission (a face localised at an end is a cut candidate even when it cannot be plane-fitted —
+  P3 went from 1 of 3 patches to 3 of 3) and measurement (`ProfileKind=BOUNDARY`, sampled from the
+  patch surfaces and binned by θ). Result: extent **790.5694 = span exactly**, the job nests
+  **5 parts / 1 stock / 1.6 s**, and the exported stock re-imports as **5 solids with pairwise
+  intersection volume 0.000000 mm³**.
+- **New invariant test** `ExtentIdentityTests`: `span + maxR − minL` must equal the edge-sampled
+  span, and a saw-trimmed end must never report material outside its datum. This is the cheapest
+  test that separates a real profile from a fitted plane on a non-planar end.
+- **Sigma is retired as a product decision** — a sigma profile cannot be laser cut. The 24-ray
+  multi-interval probe was unreliable (missed the T-slot on P2), so it is now refused by a
+  **face-count topology screen** (`MaxSectionFaces = 64`): sigma's 257 faces / 151 cylinders vs 6–18
+  for every supported fixture. Refusal time **190–240 s → ~1 s**, with a named reason.
+- **Surface types are not portable between formats.** The same Ø32 pipe is `Cylinder`+`Plane` as
+  STEP and `SurfaceOfRevolution`+`BSplineSurface` as IGES — identical normals, identical length.
+  Gating on the enum rejected every IGES part from the parametric path and dropped it into the ray
+  scan at ~450 ms/ray. The census now classifies by **measurement**: plane by enum *or* flat fit
+  (0.05 mm residual); cylinder by radial-normal axis plus the perpendicular distance from a surface
+  point to that axis line (`InspectRadius` casts to `Geom_Circle` and throws on a revolution
+  surface). **IGES pipe: 240 s → 260 ms**, `ROUND`, `682.000` identical to STEP.
+- **Known gap, and it is what still makes the full gate slow:** IGES **square/rect** fixtures
+  (18 faces, flat sides as `BSplineSurface`, corners as revolution bands) are still rejected by the
+  parametric reader and fall into the ray fallback — measured **28 s and 95 s in `centre-offset`
+  alone**. Root cause is architectural: we classify faces, while TubesT classifies the section
+  **contour** (`TubesT_Extraction/RECOGNITION.md` §5.1, adoption item A7, never adopted).
+  **`TODO.md` P0 covers the fix** via `OcctSharp.TechnicalDrawing.CreateSection` + `CopyPolylines`.
+- Fast suites at this point: Domain 151, CLI 52, Isolation 68, Import 9, Desktop 37 — all green.
+  All four STEP fixtures nest in 1.2–1.8 s; SQ `plan.json` still `6ee485e3…`.
+
 ## 12. Backlog
+
+> **Next session starts at `TODO.md`** (repo root). Its P0 is the section-by-contour recognition
+> refactor: our own RE (`TubesT_Extraction/RECOGNITION.md` §5.1) shows TubesT reads a 2D contour
+> polyline and never a face-type census, which is why STEP passes and IGES square/rect falls into
+> the 45-minute ray fallback. `OcctSharp.TechnicalDrawing.CreateSection` + `CopyPolylines` supplies
+> it off the shelf.
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
 
