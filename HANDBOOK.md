@@ -572,24 +572,29 @@ scan. `ContourSectionReader.Approximate`/`SamplesPerCurve` are both referenced b
 the `sectionSource=contour` / `method=sectionCut` / `censusReason` evidence tokens are still emitted
 and still correct, but are **unobserved in production** until a part reaches stage 2.
 
-**Unverified, and worth saying out loud:** the contour **accept** branch has no committed test. The
-only tests that call `ContourSectionReader` exercise `TryClassify` on hand-built contours
-(`ContourSectionReaderTests`); nothing in `tests/` calls `TryRead` on a real solid — the integration
-test that once pinned `sectionSource=contour` was relaxed in `2f30ce7` to accept either cheap path
-when the census fix landed, and the probe above is now the only proof. Folding that probe into the
-suite as a `TryRead` agreement test is the obvious next step. Also stale: the comment at
-`ContourSectionIntegrationTests.cs:255` still says "phase E removes the screen that follows it" —
-phase E kept the screen deliberately.
+**Unverified, and worth saying out loud:** ~~the contour **accept** branch has no committed test.~~
+**CLOSED 2026-11-14 (`09cacbc`).** Phase E's audit found that nothing in `tests/` called `TryRead` on a
+real solid, and the integration test that once pinned `sectionSource=contour` was relaxed in `2f30ce7`.
+`ContourSectionTryReadTests` now pins the CAD half permanently: six cases over real STEP **and** IGES
+solids (round pipe, square with R4/R2 fillets, rectangular with unequal axes, sigma refused by loop
+count), each requiring the cut to agree with the face census within 0.02 mm. **Mutation-checked** —
+degrading `SamplesPerCurve` 64 → 4 makes the Ø32 pipe classify as `RectangularTube` and two cases fail.
+Still stale: the comment at `ContourSectionIntegrationTests.cs:255` says "phase E removes the screen
+that follows it" — phase E kept the screen deliberately.
+
+**Handoff for the prototype push:** `TODO.md` is now the authoritative list of what separates this from
+a workshop tool. The largest verified gap is that **measured end-cut angles never reach the plan or the
+report** — the 60×40 stair job carries 54.14°/27.07°/62.93° and a two-region cut, but an operator
+reading `report.md` sees only lengths and start stations.
 
 ---
 
 ## 12. Backlog
 
-> **Next session starts at `TODO.md`** (repo root). Its P0 is the section-by-contour recognition
-> refactor: our own RE (`TubesT_Extraction/RECOGNITION.md` §5.1) shows TubesT reads a 2D contour
-> polyline and never a face-type census, which is why STEP passes and IGES square/rect falls into
-> the 45-minute ray fallback. `OcctSharp.TechnicalDrawing.CreateSection` + `CopyPolylines` supplies
-> it off the shelf.
+> **Next session starts at `TODO.md`** (repo root) — rewritten 2026-11-14 as the complete list of what
+> separates this from a **workshop-ready prototype**. It supersedes the old roadmap order below: the
+> section-by-contour work (old P0) is executed, and the biggest remaining *product* gap is that measured
+> end-cut angles never reach the plan or the report.
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
 
