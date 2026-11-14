@@ -2,6 +2,7 @@ using TPNA_V2.Geometry.Cad;
 
 namespace TPNA_V2.Geometry.ImportTests;
 
+[Collection(RealFixtureCollection.Name)]
 public sealed class ImportRobustnessTests : IDisposable
 {
     private readonly ImportTestFiles files = new();

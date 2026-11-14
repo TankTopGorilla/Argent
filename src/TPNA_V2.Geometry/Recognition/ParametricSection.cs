@@ -352,6 +352,12 @@ public static class ParametricSectionReader
         if (TryFlatFit(face, snap, out Vec flatNormal, out double flatResidual, out double flatOffset)
             && flatResidual <= FlatPlaneResidualMm)
         {
+            // Canonical() may FLIP the normal (dominant component negative), so the offset must be
+            // recomputed for the flipped normal. Storing the pre-flip offset beside the post-flip
+            // normal describes a completely different plane: on the IGES 40x40x4 fixtures that
+            // produced section spans of 2036x4636 mm with 36 mm walls, because the mismatch let the
+            // part's axial LENGTH leak into the section width. The plane through a point p is
+            // n·x = n·p, so recompute from the flipped normal and the same point.
             planeNormal = Canonical(flatNormal);
             planeOffset = flatOffset;
             return FaceKind.Plane;
@@ -407,7 +413,12 @@ public static class ParametricSectionReader
             if (Math.Abs(Vec.Dot(first, n)) < 0.999) return false;
         }
 
-        normal = first;
+        // Canonicalise HERE, before the offset is computed, so the returned (normal, offset) pair is
+        // always self-consistent. Canonical() flips a normal whose dominant component is negative;
+        // computing d from the pre-flip normal and then storing the flipped normal describes a
+        // different plane entirely. That mismatch let the part's axial LENGTH leak into the section
+        // span on the IGES 40x40x4 fixtures (2036x4636 mm with 36 mm walls instead of 40x40x4).
+        normal = Canonical(first);
         double d = Vec.Dot(normal, points[0]);
         double worst = 0;
         foreach (Vec p in points)
