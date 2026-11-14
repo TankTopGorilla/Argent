@@ -143,6 +143,12 @@ public sealed class ContourSectionReaderTests
         Assert.NotNull(section);
         Assert.Null(reason);
         Assert.Equal(family, section!.Family);
+
+        // The family string is a CONTRACT with PartRecognizer.SectionFamily, which maps
+        // "RoundPipe" -> ROUND, "Square" -> SQUARE and EVERYTHING ELSE -> RECT. Asserting against
+        // the constant alone is self-referential and let a "ROUND" value through once (it would
+        // have been silently re-labelled RECT downstream). Pin the literal vocabulary here.
+        Assert.Contains(section.Family, new[] { "RoundPipe", "Square", "RectangularTube" });
         return section;
     }
 

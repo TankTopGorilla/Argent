@@ -39,14 +39,14 @@ public static class ContourSectionReader
     /// <summary>Polyline samples per curved section edge (Phase A's recommended production setting).</summary>
     public const int SamplesPerCurve = 64;
 
-    /// <summary>Round-pipe family, in the observation vocabulary (<c>SectionObservation.Family</c>).</summary>
-    public const string FamilyRound = "ROUND";
+    /// <summary>Round-pipe family, in <see cref="ParametricSection.Family"/>'s vocabulary.</summary>
+    public const string FamilyRound = "RoundPipe";
 
-    /// <summary>Square-tube family, in the observation vocabulary.</summary>
-    public const string FamilySquare = "SQUARE";
+    /// <summary>Square-tube family, in <see cref="ParametricSection.Family"/>'s vocabulary.</summary>
+    public const string FamilySquare = "Square";
 
-    /// <summary>Rectangular-tube family, in the observation vocabulary.</summary>
-    public const string FamilyRect = "RECT";
+    /// <summary>Rectangular-tube family, in <see cref="ParametricSection.Family"/>'s vocabulary.</summary>
+    public const string FamilyRect = "RectangularTube";
 
     /// <summary>Support-profile samples: the section scan's own 360-ray basis, so a contour
     /// profile and a ray profile are comparable sample-by-sample.</summary>
