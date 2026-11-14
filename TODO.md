@@ -73,6 +73,19 @@ A workshop has 6 m and 12 m bars, a finite rack, and offcuts worth reusing.
 Export writes one STEP per stock with the transformed original solids — proven by re-import and
 boolean volume, but **never opened in the customer's CAM**.
 
+**NEW, measured 2026-11-14 (controller): export of a SQUARE job does not finish.** A published
+`--smoke` on the 40×40×4 SQ fixture nested in ~2 s (`stocks=4 unplaced=0 blocked=0 review=0`) and then
+sat in the export worker's 360-ray scan — `rays=180/360 fine=0 elapsed=250248ms` — until killed at
+300 s. Reproduced from the repo build too (`tpna export --plan …`), so it is **not** a stale publish.
+Root cause: `PartExporter.ParametricRoundSection` (`src/TPNA_V2.Geometry/Export/PartExporter.cs:329-334`)
+returns null unless `Family == "RoundPipe"`, and the `else` branch at line 312 runs
+`SolidMeasurement.ScanSection` — the full 360-ray sweep — for every square/rect definition.
+The round PIPE export at 1.9 s measured earlier succeeded precisely because it took the parametric path.
+
+This makes gap 4 the **highest-priority code gap**, not a documentation task:
+
+- [ ] **Fix square/rect export cost** — the recognition path already classifies square (parametric
+      census, 659 ms); export must reuse it instead of the ray sweep
 - [ ] Re-prove PIPE's 5 solids / 0.000000 mm³ after the contour change
 - [ ] Verify a stock STEP opens in a **third-party** reader (OCCT is our own reader and agrees with
       itself by construction)
