@@ -24,6 +24,64 @@ public class EndProfileTests
         return values;
     }
 
+/// <summary>
+    /// Measurement noise must never become a phantom clearance. A contour-cut end profile carries
+    /// sub-micron residue from the tessellated arc (the IGES 45x45x2 fixture measures
+    /// L.Min = -5.61E-05 mm on a 45 degree miter), and the raw max(R - L) then returns +2.6E-05 mm
+    /// for a part against its own twin. That is larger than LengthMath's 1E-06 epsilon, so a
+    /// 3.000 mm gap was rejected as a violation of a 3.000 mm requirement and the whole IGES job
+    /// failed to write a plan.
+    ///
+    /// <para>The physical reading is that a saw trim REMOVES material: an offset that small is not a
+    /// protrusion, it is the resolution of the measurement.</para>
+    /// </summary>
+    [Fact]
+    public void Sub_micron_profile_noise_demands_no_advance()
+    {
+        var noisy = new double[Samples];
+        for (int i = 0; i < Samples; i++)
+        {
+            // A 45 degree miter with the contour-cut residue measured on the real IGES fixture.
+            noisy[i] = Miter(45.0)[i] - 5.61e-05;
+        }
+
+        EndProfile left = EndProfile.FromSamples(noisy);
+
+        // Right end of the neighbour is the mirror image, so a physically exact pair demands 0.
+        var mirrored = new double[Samples];
+        for (int i = 0; i < Samples; i++) mirrored[i] = -Miter(45.0)[i] + 2.97e-05;
+        EndProfile right = EndProfile.FromSamples(mirrored);
+
+        double advance = EndProfileMath.RequiredProfileAdvance(right, left);
+
+        // The exact threshold the nesting kernel uses to decide "fits". The raw formula returns
+        // +8.6E-05 mm on this input, which is ABOVE LengthMath's 1E-06 epsilon, so the validator
+        // rejected a 3.000 mm gap against a 3.000 mm requirement and the IGES job wrote no plan.
+        Assert.True(advance < LengthMath.EpsilonMm,
+            $"facing ends that differ only by measurement residue must demand NO advance, but the " +
+            $"model demanded {advance:E6} mm (> epsilon {LengthMath.EpsilonMm:E1}); sub-micron " +
+            "residue is the resolution of the cut, not a protrusion");
+        Assert.True(advance >= 0,
+            $"advance can never be negative, it was {advance:E6}");
+    }
+
+    /// <summary>A genuine protrusion of a real size must STILL be paid in full.</summary>
+    [Fact]
+    public void A_real_protrusion_is_still_demanded()
+    {
+        // Non-constant by construction (spread 2 mm), protruding 2 mm proud of the datum at its
+        // deepest sample. A flat -2.0 array would collapse to Constant and prove nothing.
+        var protruding = new double[Samples];
+        for (int i = 0; i < Samples; i++) protruding[i] = -2.0 * (1 - Math.Cos(i * 2 * Math.PI / Samples)) / 2;
+
+        EndProfile left = EndProfile.FromSamples(protruding);
+
+        double advance = EndProfileMath.RequiredProfileAdvance(EndProfile.Constant, left);
+
+        // A constant neighbour contributes 0, so this is the exact -L.Min the model documents.
+        Assert.Equal(2.0, advance, 6);
+    }
+
     [Fact]
     public void All_zero_samples_collapse_to_the_constant_update()
     {

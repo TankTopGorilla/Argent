@@ -8,6 +8,15 @@ namespace TPNA_V2.Domain;
 public static class EndProfileMath
 {
     /// <summary>
+    /// Profile offset below which a difference between two facing ends is treated as measurement
+    /// resolution rather than a protrusion (mm). A saw trim removes material, so residue this small
+    /// is not a cut: contour-cut profiles carry ~1E-04 mm of tessellation noise, while a real
+    /// protrusion (cope, weld bevel) is millimetres. Well above <c>LengthMath.EpsilonMm</c> (1E-06)
+    /// so the kernel's fit test cannot be tripped by noise, and far below any real feature.
+    /// </summary>
+    public const double ResolutionMm = 1e-3;
+
+    /// <summary>
     /// <c>max_θ [ right(θ) − left(θ) ]</c> — the extra advance the two facing ends demand, with
     /// no clearance added. This is the exact non-overlap condition: the next part may start
     /// <c>span</c> plus this term after the previous one, and the clearance policy is on top.
@@ -47,21 +56,37 @@ public static class EndProfileMath
                 advance = difference;
         }
 
-        return advance;
+        // A saw trim REMOVES material, so an offset inside the measurement resolution is not a
+        // protrusion. A contour-cut end carries sub-micron tessellation residue (the IGES 45x45x2
+        // fixture measures L.Min = -5.61E-05 mm on a 45 degree miter), and the raw max returned
+        // +8.6E-05 mm for a part against its own twin. That is above LengthMath's 1E-06 epsilon, so
+        // the validator rejected a 3.000 mm gap as a violation of a 3.000 mm requirement and the
+        // whole job wrote no plan. Clamp the residue to zero; a real protrusion (a cope, a weld
+        // bevel) is millimetres and is still paid in full.
+        return advance > 0 && advance < ResolutionMm ? 0 : advance;
     }
 
     /// <summary>
     /// Start clearance a left profile demands: <c>leftMaterial = start + Min</c> must stay at or
     /// right of the start gap, so the placement needs <c>start ≥ startGap − Min</c>. 0 for a
-    /// square end.
+    /// square end, and 0 for sub-micron residue (see <see cref="ResolutionMm"/>): a saw trim removes
+    /// material, so a contour-cut profile's −5.6E-05 mm is the resolution of the cut, not a
+    /// protrusion before the start datum.
     /// </summary>
-    public static double LeftStockClearance(EndProfile left) =>
-        (left ?? throw new ArgumentNullException(nameof(left))).Min;
+    public static double LeftStockClearance(EndProfile left)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Min > -ResolutionMm ? 0 : left.Min;
+    }
 
     /// <summary>
     /// Right overshoot a right profile demands: <c>rightMaterial = start + span + Max</c> must
-    /// stay at or left of the right clamp boundary. 0 for a square end.
+    /// stay at or left of the right clamp boundary. 0 for a square end, and 0 for sub-micron
+    /// residue (see <see cref="ResolutionMm"/>).
     /// </summary>
-    public static double RightStockOvershoot(EndProfile right) =>
-        (right ?? throw new ArgumentNullException(nameof(right))).Max;
+    public static double RightStockOvershoot(EndProfile right)
+    {
+        ArgumentNullException.ThrowIfNull(right);
+        return right.Max < ResolutionMm ? 0 : right.Max;
+    }
 }
