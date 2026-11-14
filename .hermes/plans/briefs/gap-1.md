@@ -39,9 +39,14 @@ The end-cut type hierarchy you must carry (`src/TPNA_V2.Domain/EndCuts.cs`):
 - `ComplexEndCut` — ≥2 `CutFaceRegion { NormalAngleDeg [0,90), AreaMm2 > 0 }`; **no** single angle
 - `ReviewRequiredEndCut` — unresolved, carries `Reason`; never yields an angle
 
-**The angle is normal-vs-axis.** A square end reads 90° normal-vs-axis; a 45° miter reads 45°.
-Do not convert to "deviation from square" anywhere in the output — state the convention in the
-report header so a machinist cannot misread it.
+**The angle is normal-vs-axis, and a SQUARE end is 0°, not 90°.** Verified in the domain after the
+first implementation: `EndCutKind.Square` documents "square end (normal angle 0°)"
+(`src/TPNA_V2.Domain/EndCuts.cs:12`), `SimpleEndCut` rejects anything outside (0°, 90°) *exclusive*
+(`EndCuts.cs:58-59`), and the cutting-list saw angle converts as `normal = |90 − saw|`
+(`tests/TPNA_V2.Geometry.IntegrationTests/TestPaths.cs:40`). A 45° miter therefore reads 45°, and a
+square end has no angle at all — print it as the word `Square`, never as a number. State the convention
+in the report header so a machinist cannot misread it, and say explicitly that the saw setting is
+`90 − normal` because that is the number written on their cutting list.
 
 ## What to build
 

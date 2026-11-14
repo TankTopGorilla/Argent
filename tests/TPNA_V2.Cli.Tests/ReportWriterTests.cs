@@ -180,6 +180,162 @@ public class ReportWriterTests
         new(id, id, Path.GetFullPath(Path.Combine("parts", id + ".step")), quantity, 1000, 1000, true,
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
 
+    [Fact]
+    public void The_markdown_report_has_a_per_stock_cut_schedule_with_the_angle_convention()
+    {
+        // The 60×40 stair fixture's shape: a square/simple part followed by a part whose left
+        // end needs review and whose right end is the two-region 54.138/35.862 cut.
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "P1", 3460, 0, null,
+                LeftEnd: EndCutDto.From(new SquareEndCut()),
+                RightEnd: EndCutDto.From(new SimpleEndCut(35.862))),
+            new PlacedRow("P6#1", "P6", 4280.5, 3463, null,
+                LeftEnd: EndCutDto.From(new ReviewRequiredEndCut("two faces with no fit")),
+                RightEnd: EndCutDto.From(new ComplexEndCut(new[]
+                {
+                    new CutFaceRegion(54.138, 537.84),
+                    new CutFaceRegion(35.862, 317.84),
+                }))));
+
+        string markdown = WriteAndRead(CutResult(rows));
+
+        Assert.Contains("## 3. Cut schedule", markdown);
+        Assert.Contains("normal-vs-axis", markdown);
+        Assert.Contains("not deviation from square", markdown);
+        Assert.Contains("| Seq | Part | Length (mm) | Left cut | Right cut | Starts at (mm) | Ends at (mm) |", markdown);
+
+        // Every end shape renders in the operator's vocabulary, in physical order.
+        Assert.Contains("| 1 | P1#1 | 3460.000 | Square | 35.862° (normal-vs-axis) | 0.000 | 3460.000 |", markdown);
+        Assert.Contains("| 2 | P6#1 | 4280.500 | REVIEW: two faces with no fit | 2 regions: 54.138° / 35.862° | 3463.000 | 7743.500 |", markdown);
+
+        // The remnant is printed at the right-hand end of the bar.
+        Assert.Contains("Remnant at the right-hand end: **4256.500 mm** (12000.000 mm usable - 7743.500 mm used)", markdown);
+
+        // Additive only: the old sections keep their content under their new numbers.
+        Assert.Contains("## 4. Unplaced and blocked", markdown);
+        Assert.Contains("## 5. Warnings", markdown);
+        Assert.Contains("## 1. Recognition and binding", markdown);
+        Assert.Contains("## 2. Jobs", markdown);
+    }
+
+    [Fact]
+    public void A_shared_cut_is_printed_once_on_the_boundary_with_its_partner()
+    {
+        // A merged boundary: one saw cut produces both faces, so the marker lives on the
+        // right-hand part's left cut and nowhere else.
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "P1", 3460, 0, null,
+                LeftEnd: EndCutDto.From(new SquareEndCut()),
+                RightEnd: EndCutDto.From(new SquareEndCut())),
+            new PlacedRow("P1#2", "P1", 3460, 3460, "P1#1",
+                LeftEnd: EndCutDto.From(new SimpleEndCut(54.138)),
+                RightEnd: EndCutDto.From(new SquareEndCut())));
+
+        string markdown = WriteAndRead(CutResult(rows, commonCuts: 1));
+
+        Assert.Contains("shared with P1#1", markdown);
+        Assert.Contains("one saw cut", markdown);
+        Assert.Equal(1, CountOccurrences(markdown, "shared with P1#1"));
+    }
+
+    [Fact]
+    public void The_plan_carries_both_end_cuts_for_every_placement()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P6#1", "P6", 4280.5, 0, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(35.862)),
+                RightEnd: EndCutDto.From(new ComplexEndCut(new[]
+                {
+                    new CutFaceRegion(54.138, 537.84),
+                    new CutFaceRegion(35.862, 317.84),
+                }))));
+
+        string json = WriteAndReadPlan(CutResult(rows));
+
+        Assert.Contains("\"leftEnd\"", json);
+        Assert.Contains("\"rightEnd\"", json);
+        Assert.Contains("\"kind\": \"SIMPLE\"", json);
+        Assert.Contains("\"normalAngleDeg\": 35.862", json);
+        Assert.Contains("\"kind\": \"COMPLEX\"", json);
+        Assert.Contains("\"regions\": [", json);
+        Assert.Contains("\"normalAngleDeg\": 54.138", json);
+        Assert.Contains("\"areaMm2\": 537.84", json);
+        // A complex end has no single angle, so the planner must not invent one.
+        Assert.Contains("\"normalAngleDeg\": null", json);
+    }
+
+    [Fact]
+    public void The_report_is_byte_identical_across_two_writes()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "P1", 3460, 0, null,
+                LeftEnd: EndCutDto.From(new SquareEndCut()),
+                RightEnd: EndCutDto.From(new SimpleEndCut(35.862))));
+
+        Assert.Equal(WriteAndRead(CutResult(rows)), WriteAndRead(CutResult(rows)));
+
+        // Guard, not the only point of this test: the new section must be present, and it must
+        // carry nothing that changes between two writes (no timestamp, no wall clock).
+        string markdown = WriteAndRead(CutResult(rows));
+        Assert.Contains("## 3. Cut schedule", markdown);
+        Assert.DoesNotContain(DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), markdown);
+    }
+
+    /// <summary>
+    /// One definition, one job, one stock of the given rows. Waste is the usable length minus
+    /// the used span, computed the way <c>PrototypeRunner</c> computes it.
+    /// </summary>
+    private static PrototypeResult CutResult(
+        ImmutableArray<PlacedRow> rows, double stockLengthMm = 12000, int commonCuts = 0)
+    {
+        double used = rows.Sum(r => r.LengthMm);
+        for (int i = 1; i < rows.Length; i++)
+            used += rows[i].StartMm - (rows[i - 1].StartMm + rows[i - 1].LengthMm);
+
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 60x40x3.2",
+            ImmutableArray.Create(new StockRow(
+                1, rows, WasteMm: Math.Max(0, stockLengthMm - used), CommonCutCount: commonCuts)),
+            ImmutableArray<UnplacedPart>.Empty,
+            Utilization: used / stockLengthMm);
+
+        return new PrototypeResult(
+            new PrototypeRunSettings("best-fit", stockLengthMm, 0, 3, 0, "STEP", 0),
+            ImmutableArray.Create(Ready("P1", quantity: 1)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+    }
+
+    private static string WriteAndReadPlan(PrototypeResult result)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-report-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+            return File.ReadAllText(Path.Combine(directory, "plan.json"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static int CountOccurrences(string text, string needle)
+    {
+        int count = 0;
+        int index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+
+        return count;
+    }
+
     /// <summary>
     /// One definition, one job, one stock of two 1000 mm parts whose boundary is <paramref
     /// name="kerfMm"/> wide. With <paramref name="sharedCuts"/> = 1 the second part names the

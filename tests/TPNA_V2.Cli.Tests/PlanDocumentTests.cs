@@ -1,7 +1,10 @@
-﻿using System.Text;
+﻿using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using TPNA_V2.Application;
 using TPNA_V2.Cli;
+using TPNA_V2.Recognition.Isolation.Export;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Cli.Tests;
 
@@ -397,6 +400,63 @@ public class PlanDocumentTests
 
         Assert.Equal(0, plan.KerfMm);
         Assert.Equal(2, Assert.Single(Assert.Single(plan.Jobs).Stocks).Placements.Length);
+    }
+
+    [Fact]
+    public void A_plan_with_end_cuts_loads_and_projects_the_same_placements_for_export()
+    {
+        // A real plan, written by the only writer there is, then read back exactly as
+        // `tpna export` does. The new end-cut keys must not move a station, a length or a
+        // source path: export is a projection of the plan, not of the cut schedule.
+        var rows = ImmutableArray.Create(
+            new PlacedRow("A#1", "A", 1000, 0, null,
+                LeftEnd: EndCutDto.From(new SquareEndCut()),
+                RightEnd: EndCutDto.From(new SimpleEndCut(35.862))),
+            new PlacedRow("A#2", "A", 1000, 1003, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(35.862)),
+                RightEnd: EndCutDto.From(new ComplexEndCut(new[]
+                {
+                    new CutFaceRegion(54.138, 537.84),
+                    new CutFaceRegion(35.862, 317.84),
+                }))));
+
+        var job = new JobReport(
+            "J1", "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(1, rows, WasteMm: 3997, CommonCutCount: 0)),
+            ImmutableArray<UnplacedPart>.Empty, 0.33);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray.Create(new DefinitionReport(
+                "A", "A", SourceA, 2, 1000, 1000, true,
+                ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            ExportPlan plan = PlanDocument.Load(Path.Combine(directory, "plan.json"));
+            PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+            Assert.Equal(2, stock.Placements.Length);
+            Assert.Equal(1003, stock.Placements[1].StartMm);
+
+            ExportRequest request = ExportService.BuildRequest(plan, directory);
+            ExportStockDto exportStock = Assert.Single(request.Stocks);
+            Assert.Equal(2, exportStock.Items.Length);
+            Assert.Equal("A#1", exportStock.Items[0].InstanceId);
+            Assert.Equal(0, exportStock.Items[0].StartMm);
+            Assert.Equal(1000, exportStock.Items[0].ExpectedLengthMm);
+            Assert.Equal(SourceA, exportStock.Items[0].SourcePath);
+            Assert.Equal(1003, exportStock.Items[1].StartMm);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     /// <summary>

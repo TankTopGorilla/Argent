@@ -227,13 +227,21 @@ public static class PrototypeRunner
 
     private static JobReport ToReport(Job job, string label, NestOutcome outcome)
     {
-        // One lookup for both facts a placement row needs: the definition the instance belongs
-        // to (provenance for export) and the planned length the nester used.
+        // One lookup for every fact a placement row needs: the definition the instance belongs
+        // to (provenance for export), the planned length the nester used, and the two ends that
+        // definition already measured. The ends are carried, never re-measured.
         var byInstance = job.Instances.ToDictionary(
             i => i.Id,
-            i => (
-                DefinitionId: i.DefinitionId.Value,
-                LengthMm: job.Requests.Single(r => r.Definition.Id == i.DefinitionId).Definition.LengthMm ?? 0));
+            i =>
+            {
+                ImportedPartDefinition definition =
+                    job.Requests.Single(r => r.Definition.Id == i.DefinitionId).Definition;
+                return (
+                    DefinitionId: definition.Id.Value,
+                    LengthMm: definition.LengthMm ?? 0,
+                    LeftEnd: EndCutDto.From(definition.LeftEnd),
+                    RightEnd: EndCutDto.From(definition.RightEnd));
+            });
 
         var rows = new List<StockRow>(outcome.Result!.Stocks.Length);
         double used = 0;
@@ -244,9 +252,11 @@ public static class PrototypeRunner
                 .OrderBy(p => p.StartXMm)
                 .Select(p =>
                 {
-                    (string definitionId, double lengthMm) = byInstance[p.InstanceId];
+                    (string definitionId, double lengthMm, EndCutDto leftEnd, EndCutDto rightEnd) =
+                        byInstance[p.InstanceId];
                     return new PlacedRow(
-                        p.InstanceId.Value, definitionId, lengthMm, p.StartXMm, p.CommonCut?.PartnerId.Value);
+                        p.InstanceId.Value, definitionId, lengthMm, p.StartXMm, p.CommonCut?.PartnerId.Value,
+                        LeftEnd: leftEnd, RightEnd: rightEnd);
                 })
                 .ToImmutableArray();
 

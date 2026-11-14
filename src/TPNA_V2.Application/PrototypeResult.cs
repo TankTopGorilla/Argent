@@ -3,13 +3,19 @@ using TPNA_V2.Domain;
 
 namespace TPNA_V2.Application;
 
-/// <summary>One placed part, as reported (mm, stock frame).</summary>
+/// <summary>
+/// One placed part, as reported (mm, stock frame). <see cref="LeftEnd"/>/<see cref="RightEnd"/>
+/// are the part's own measured ends carried into the report; <c>null</c> means the placement
+/// did not record its end (a hand-built row), never that the end is square.
+/// </summary>
 public sealed record PlacedRow(
     string InstanceId,
     string DefinitionId,
     double LengthMm,
     double StartMm,
-    string? CommonCutPartnerId = null);
+    string? CommonCutPartnerId = null,
+    EndCutDto? LeftEnd = null,
+    EndCutDto? RightEnd = null);
 
 /// <summary>
 /// One stock bar with its ordered placements, its unusable span and how many of its boundaries

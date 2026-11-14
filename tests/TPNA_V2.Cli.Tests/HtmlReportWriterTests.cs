@@ -111,6 +111,41 @@ public class HtmlReportWriterTests
         }
     }
 
+    [Fact]
+    public void Each_stock_shows_its_cut_schedule_as_html_text()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "P1", 3460, 0, null,
+                LeftEnd: EndCutDto.From(new SquareEndCut()),
+                RightEnd: EndCutDto.From(new SimpleEndCut(35.862))),
+            new PlacedRow("P1#2", "P1", 3460, 3460, "P1#1",
+                LeftEnd: EndCutDto.From(new ReviewRequiredEndCut("no fit <script>")),
+                RightEnd: EndCutDto.From(new SquareEndCut())));
+
+        var stock = new StockRow(1, rows, WasteMm: 5080, CommonCutCount: 1);
+        var job = new JobReport(
+            "J1", "RectangularTube 60x40x3.2", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 6920.0 / 12000.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 12000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        WithReport(result, (_, html) =>
+        {
+            Assert.Contains("<table class=\"cuts\">", html);
+            Assert.Contains("normal-vs-axis", html);
+            Assert.Contains("35.862° (normal-vs-axis)", html);
+            Assert.Contains("REVIEW: no fit &lt;script&gt;", html);
+            Assert.Contains("shared with P1#1", html);
+            Assert.Contains("Remnant at the right-hand end", html);
+            Assert.Contains("<b>5080.000 mm</b>", html);
+            Assert.DoesNotContain("<script", html);
+        });
+    }
+
     private static PrototypeResult Build(
         ImmutableArray<PlacedRow>? placements = null,
         ImmutableArray<BlockedDefinition>? blocked = null,

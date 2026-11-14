@@ -83,6 +83,13 @@ public static class HtmlReportWriter
         }
         else
         {
+            El(sb,
+                "<p class=\"convention\">Cut angles are the measured cut-plane normal against the " +
+                "tube axis (normal-vs-axis), in degrees: 0° is a square end and 45° is a 45° miter. " +
+                "They are not deviation from square and not the cutting list's saw setting " +
+                "(saw = 90° - normal). A cut marked <em>shared</em> is one saw cut that produces " +
+                "both faces.</p>");
+
             int section = 0;
             foreach (JobReport job in result.Jobs)
             {
@@ -174,6 +181,8 @@ public static class HtmlReportWriter
 
         El(sb, "</svg>");
 
+        AppendCutTable(sb, stock, rows, settings, stockLength);
+
         El(sb, "<ol class=\"placements\">");
         foreach (PlacedRow row in rows)
         {
@@ -184,6 +193,52 @@ public static class HtmlReportWriter
 
         El(sb, "</ol>");
         El(sb, "</section>");
+    }
+
+    /// <summary>
+    /// The stock's cut schedule as HTML text beside its bar: the same seven columns, the same
+    /// shared-cut marker and the same remnant as the Markdown report, because both are
+    /// renderings of one <see cref="PrototypeResult"/>.
+    /// </summary>
+    private static void AppendCutTable(
+        StringBuilder sb, StockRow stock, PlacedRow[] rows, PrototypeRunSettings settings, double stockLength)
+    {
+        El(sb, "<table class=\"cuts\">");
+        El(sb, "<caption>Cut schedule, left to right</caption>");
+        El(sb,
+            "<thead><tr><th>Seq</th><th>Part</th><th>Length (mm)</th><th>Left cut</th>" +
+            "<th>Right cut</th><th>Starts at (mm)</th><th>Ends at (mm)</th></tr></thead>");
+        El(sb, "<tbody>");
+
+        for (int i = 0; i < rows.Length; i++)
+        {
+            PlacedRow row = rows[i];
+            El(sb,
+                $"<tr><td>{Int(i + 1)}</td><td>{Escape(row.InstanceId)}</td><td>{Mm3(row.LengthMm)}</td>" +
+                $"<td>{CutCell(row.LeftEnd, row.CommonCutPartnerId)}</td>" +
+                $"<td>{CutCell(row.RightEnd, null)}</td>" +
+                $"<td>{Mm3(row.StartMm)}</td><td>{Mm3(row.StartMm + row.LengthMm)}</td></tr>");
+        }
+
+        El(sb, "</tbody>");
+        El(sb, "</table>");
+
+        double usable = stockLength - settings.StartGapMm - settings.RightClampDeadzoneMm;
+        El(sb,
+            $"<p class=\"remnant\">Remnant at the right-hand end: <b>{Mm3(stock.WasteMm)} mm</b> " +
+            $"({Mm3(usable)} mm usable - {Mm3(Math.Max(0, usable - stock.WasteMm))} mm used).</p>");
+    }
+
+    /// <summary>
+    /// One cut cell. An end that was never recorded is a review item, never a square end; a
+    /// merged boundary names its partner and says that one cut serves both faces.
+    /// </summary>
+    private static string CutCell(EndCutDto? end, string? commonCutPartnerId)
+    {
+        string text = Escape((end ?? EndCutDto.Unknown).Describe());
+        return commonCutPartnerId is null
+            ? text
+            : text + $" · shared with {Escape(commonCutPartnerId)} (one saw cut produces both faces)";
     }
 
     private static void AppendAttention(StringBuilder sb, PrototypeResult result)
@@ -274,6 +329,8 @@ public static class HtmlReportWriter
 
     private static string Mm(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
+    private static string Mm3(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
+
     private static string Pct(double fraction) => (fraction * 100).ToString("F1", CultureInfo.InvariantCulture) + " %";
 
     // Every text value goes through here: markup characters are escaped and line breaks become
@@ -336,6 +393,14 @@ public static class HtmlReportWriter
         rect.part.p4 { fill: #7a8f4a; } rect.part.p5 { fill: #8d7fb5; }
         .placements { margin: 0; padding-left: 1.25rem; color: #333; }
         .placements li { font-variant-numeric: tabular-nums; }
+        .convention { color: #555; font-size: .85rem; margin: .5rem 0 1rem; }
+        table.cuts { border-collapse: collapse; margin: .25rem 0 .5rem; font-size: .85rem;
+                     font-variant-numeric: tabular-nums; }
+        table.cuts caption { caption-side: top; text-align: left; color: #555; padding-bottom: .2rem; }
+        table.cuts th, table.cuts td { border-bottom: 1px solid #e4e4e4; padding: .15rem .75rem .15rem 0;
+                                       text-align: left; vertical-align: top; }
+        table.cuts th { color: #555; font-weight: 600; }
+        .remnant { margin: 0 0 .5rem; color: #333; font-variant-numeric: tabular-nums; }
         .attention { margin-top: 2rem; border-top: 1px solid #ddd; padding-top: .5rem; }
         .attention ul { margin: .25rem 0 0; padding-left: 1.25rem; }
         .none { color: #555; }

@@ -75,8 +75,10 @@ public static class ReportWriter
             }
         }
 
+        AppendCutSchedule(sb, result);
+
         sb.AppendLine();
-        sb.AppendLine("## 3. Unplaced and blocked");
+        sb.AppendLine("## 4. Unplaced and blocked");
         var notReady = result.Definitions.Where(d => !d.PlacementReady).ToArray();
         if (result.TotalUnplaced == 0 && result.TotalBlocked == 0 && notReady.Length == 0)
         {
@@ -127,11 +129,104 @@ public static class ReportWriter
         }
 
         sb.AppendLine();
-        sb.AppendLine("## 4. Warnings");
+        sb.AppendLine("## 5. Warnings");
         foreach (string warning in result.Warnings)
             sb.AppendLine($"- {warning}");
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// §3: the per-stock cut schedule a person actually cuts from. Additive — the job tables
+    /// above stay as they were; this is the section that says what each end is.
+    ///
+    /// <para>Physical order only (left to right, by start), because that is the order the saw
+    /// sees. A boundary the nester merged is one saw cut and is marked once, on the right-hand
+    /// part's left cut. The remnant closes each bar at its right-hand end.</para>
+    /// </summary>
+    private static void AppendCutSchedule(StringBuilder sb, PrototypeResult result)
+    {
+        sb.AppendLine();
+        sb.AppendLine("## 3. Cut schedule");
+        sb.AppendLine();
+        sb.AppendLine(
+            "Cut angles are the measured cut-plane normal against the tube axis (normal-vs-axis), " +
+            "in degrees: 0° is a square end and 45° is a 45° miter. They are not deviation from " +
+            "square and not the cutting list's saw setting (saw = 90° - normal). A cut marked " +
+            "*shared* is one saw cut that produces both faces.");
+
+        if (result.TotalStocks == 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("_No stock to cut._");
+            return;
+        }
+
+        double usableMm = UsableLengthMm(result.Settings);
+
+        foreach (JobReport job in result.Jobs)
+        {
+            foreach (StockRow stock in job.Stocks)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"### Stock {stock.Index} — {Escape(job.JobId)} · {Escape(job.CrossSection)}");
+                sb.AppendLine();
+                sb.AppendLine("| Seq | Part | Length (mm) | Left cut | Right cut | Starts at (mm) | Ends at (mm) |");
+                sb.AppendLine("|----:|------|---:|---|---|---:|---:|");
+
+                PlacedRow[] ordered = stock.Placements.OrderBy(p => p.StartMm).ToArray();
+                for (int i = 0; i < ordered.Length; i++)
+                {
+                    PlacedRow row = ordered[i];
+                    sb.AppendLine(
+                        $"| {i + 1} | {Escape(row.InstanceId)} | {Mm3(row.LengthMm)} | " +
+                        $"{CutCell(row.LeftEnd, row.CommonCutPartnerId)} | {CutCell(row.RightEnd, null)} | " +
+                        $"{Mm3(row.StartMm)} | {Mm3(row.StartMm + row.LengthMm)} |");
+                }
+
+                // WasteMm is already the usable length minus the used span (PrototypeRunner
+                // computes it that way), so the remnant and its arithmetic cannot disagree.
+                sb.AppendLine();
+                sb.AppendLine(
+                    $"Remnant at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
+                    $"({Mm3(usableMm)} mm usable - {Mm3(Math.Max(0, usableMm - stock.WasteMm))} mm used).");
+            }
+        }
+    }
+
+    /// <summary>
+    /// One cut cell. A placement without a recorded end is a review item, never a square end;
+    /// a merged boundary names its partner and says that one cut serves both faces.
+    /// </summary>
+    private static string CutCell(EndCutDto? end, string? commonCutPartnerId)
+    {
+        string text = Escape((end ?? EndCutDto.Unknown).Describe());
+        return commonCutPartnerId is null
+            ? text
+            : text + $" · shared with {Escape(commonCutPartnerId)} (one saw cut produces both faces)";
+    }
+
+    /// <summary>The span a stock offers once the start gap and the right clamp are gone.</summary>
+    private static double UsableLengthMm(PrototypeRunSettings settings) =>
+        settings.StockLengthMm - settings.StartGapMm - settings.RightClampDeadzoneMm;
+
+    /// <summary>One end in the plan's shape; the export reader ignores these keys by design.</summary>
+    private static object? EndPayload(EndCutDto? end)
+    {
+        if (end is null)
+            return null;
+
+        return new
+        {
+            kind = end.Kind,
+            normalAngleDeg = Round(end.NormalAngleDeg),
+            regions = end.Regions.Select(r => new
+            {
+                normalAngleDeg = Round(r.NormalAngleDeg),
+                areaMm2 = Round(r.AreaMm2),
+            }),
+            reason = end.Reason,
+        };
     }
 
     private static string Json(PrototypeResult result)
@@ -199,6 +294,10 @@ public static class ReportWriter
                         // The left neighbour this boundary shares its cut with, when the nester
                         // merged it. The export reader re-checks the pairing, so it must travel.
                         commonCutPartnerId = p.CommonCutPartnerId,
+                        // What each end is, as measured. `tpna export` ignores these keys; an
+                        // operator (and any cut-list consumer) reads them.
+                        leftEnd = EndPayload(p.LeftEnd),
+                        rightEnd = EndPayload(p.RightEnd),
                     }),
                 }),
                 unplaced = j.Unplaced.Select(u => new
