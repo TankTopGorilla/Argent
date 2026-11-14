@@ -165,7 +165,8 @@ internal static class Program
 
             Required:
               --parts <dir>            directory containing the STEP/IGES parts
-              --cutting-list <csv>     PartTable CSV (File Name, Profile, Quantity, Part Length, ...)
+              --cutting-list <csv>     PartTable CSV (File Name/Quantity/Length/end cuts, EN or TR,
+                                       ',' or ';', decimal comma, Profile optional)
 
             Optional:
               --stock <mm>             stock length (default 6000)

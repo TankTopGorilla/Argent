@@ -72,4 +72,30 @@ public class ProgramTests
         Assert.Equal(2, exitCode);
         Assert.Contains("unknown option '--bogus'", stderr);
     }
+
+    [Fact]
+    public async Task Nest_reports_every_cutting_list_problem_in_one_run()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-gap2-cli-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string list = Path.Combine(directory, "PartTable.csv");
+        File.WriteAllText(
+            list,
+            "Dosya Ad\u0131;Adet;Uzunluk;Sol Kesim;Sa\u011f Kesim\n" +
+            "A.step;iki;260;90;90\n" +
+            "B.step;1;abc;90;90\n");
+        try
+        {
+            (int exitCode, _, string stderr) = await InvokeAsync(
+                "nest", "--parts", directory, "--cutting-list", list, "--out", directory);
+
+            Assert.Equal(2, exitCode);
+            Assert.Contains("line 2", stderr, StringComparison.Ordinal);
+            Assert.Contains("line 3", stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }
