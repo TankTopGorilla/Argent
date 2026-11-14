@@ -169,12 +169,19 @@ square/rect.
 
 **What remains unverified (do not over-read this section).**
 
-- **The contour accept branch has no committed test.** Nothing in `tests/` calls
-  `ContourSectionReader.TryRead` on a real solid — `ContourSectionReaderTests` exercises
-  `TryClassify` against hand-built contours, and the integration test that once pinned
-  `sectionSource=contour` was relaxed in `2f30ce7` to accept either cheap path once the census fix
-  landed. The probe above is currently the only proof that the cut still reproduces the census on
-  real fixtures. Promoting it to a suite test is the obvious next step.
+- ~~**The contour accept branch has no committed test.**~~ **CLOSED (2026-11-14, `09cacbc`).**
+  Phase E's audit found nothing in `tests/` called `ContourSectionReader.TryRead` on a real solid —
+  `ContourSectionReaderTests` exercises `TryClassify` against hand-built contours only, and the
+  integration test that once pinned `sectionSource=contour` was relaxed in `2f30ce7`. The CAD half was
+  proved solely by a disposable scratch probe. `ContourSectionTryReadTests` now pins it permanently:
+  six cases over real STEP **and** IGES solids (round pipe, square tube with R4/R2 fillets,
+  rectangular with unequal axes, and sigma refused by loop count), with the cut required to agree with
+  the face census within 0.02 mm. **Mutation-checked** — degrading `SamplesPerCurve` 64 → 4 makes the
+  Ø32 pipe classify as `RectangularTube` and two cases fail, so the tests are not vacuous.
+- **The contour path is now rarely taken.** After `b992c9c` fixed the IGES flat-fit offset the census
+  accepts 36 of 44 fixture files at the first stage; the contour cut accepts **0**. It is a live
+  safety net with no current customer. That is the right shape for a fallback, but it means any future
+  regression in the cut will be found by `ContourSectionTryReadTests` rather than by a production job.
 - **Coped and mitered stations were never section-probed.** The cut is taken at mid-span,
   deliberately away from the outer 25 % of the span where miter/cope live, so the contour path says
   nothing about end geometry. PIPE's cope still goes through the end classifier, unchanged.
@@ -182,6 +189,9 @@ square/rect.
   square 45, rect 60×40, sigma). A hexagon, an oval, an open section or a multi-cavity extrusion has
   never been through either reader; the loop-count and corner-radius rules are calibrated on the
   fixtures listed and nothing else.
+- **`HasMultipleMaterialIntervals` is reached by no fixture** (0 of 44). Kept deliberately: it is the
+  last cheap refusal before two 360-ray sweeps at up to 450 ms/ray, and it guards input nobody has
+  seen. "Unreachable by the current fixtures" is not "dead code".
 - **One stale comment.** `ContourSectionIntegrationTests.cs:255` still says "phase E removes the
   screen that follows it". Phase E kept the screen — see `MaxSectionFaces` above. Left in place
   because editing a test comment in a cleanup phase buys nothing; fix it when that file next changes.
@@ -197,7 +207,7 @@ square/rect gap is closed and the full Geometry gate is now a 63-second run, not
    `IsolatedWorkerRealTests.ProseJunkStepIsHandledInsideTheChildProcessOnly` (expects
    `WorkerCrashed`, gets `LoadFailed`) — reproduced with phase D's changes stashed, so it predates
    this work; its assertion was deliberately not weakened. Fast suites on the same commit: Domain
-   **153**, Import **44**, CLI **52**, Isolation **68**, Desktop **37**, all green.
+   **153**, Import **50**, CLI **52**, Isolation **68**, Desktop **37**, all green.
 2. **P8 acceptance not run yet:** `bash tools/publish-desktop.sh`, temp-copy `--selftest` /
    `--smoke`, and the four fixtures through the published app. PIPE's stock must re-read as
    5 solids with zero pairwise common volume.
@@ -226,7 +236,7 @@ square/rect gap is closed and the full Geometry gate is now a 63-second run, not
 2. `bash tools/publish-desktop.sh`; copy `publish/` to `%TEMP%` and run `--selftest`, `--smoke` on
    SQ, then the four fixtures; check PIPE's 5 solids. **Still open** — the desktop/publish path has
    not been re-run since the .NET 10 retarget and the contour work.
-3. ~~Re-run fast suites~~ — **DONE 2026-11-14**: Domain 153, Import 44, CLI 52, Isolation 68,
+3. ~~Re-run fast suites~~ — **DONE 2026-11-14**: Domain 153, Import 50, CLI 52, Isolation 68,
    Desktop 37, all green.
 4. Promote the phase E reachability probe into the suite as a real `ContourSectionReader.TryRead`
    agreement test — the contour accept branch currently has no committed coverage (see *What remains
