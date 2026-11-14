@@ -587,14 +587,78 @@ a workshop tool. The largest verified gap is that **measured end-cut angles neve
 report** — the 60×40 stair job carries 54.14°/27.07°/62.93° and a two-region cut, but an operator
 reading `report.md` sees only lengths and start stations.
 
+### 2026-11-14 — five workshop-readiness gaps closed (`192737c` … `56ab4ed`)
+
+Five subagent-driven gaps, each with its own sub-plan under `.hermes/plans/briefs/gap-N-subplan.md`,
+each verified independently by the controller (re-run suites, own oracle, own probe).
+
+**Gap 1 — cut angles reach the operator (`192737c`).** `EndCut` was measured for every part and then
+dropped by `PlacedRow`/`PlanPlacement`. `report.md` §3 is now a per-stock cut schedule
+(seq/part/length/left cut/right cut/start/end + remnant) and `report.html` renders the same tables.
+`EndCutDto` lives in Application, not Domain, with a stable kind vocabulary
+`SQUARE/SIMPLE/COMPLEX/REVIEW_REQUIRED`; an unknown or null end becomes `REVIEW_REQUIRED` naming its
+runtime type, never a silent square. **Controller oracle: all 12 end angles on the 60×40 job reproduce
+the cutting list to 2 dp, including P6's two-region {35.862, 54.138} end.**
+
+**Gap 4 — square/rect export no longer hangs (`029bfbe`).** Measured: published `--smoke` nested in ~2 s
+then sat in the export worker's 360-ray sweep until killed at 300 s; reproduced from the repo build, so
+not a stale publish. Root cause `PartExporter.ParametricRoundSection` returned null unless
+`Family == "RoundPipe"`, so every square/rect definition paid `SolidMeasurement.ScanSection`.
+`SectionProfileAngle` (Domain, pure arithmetic) is now the ONE rule both the classifier and the export
+section call. **Result: 300 s timeout → 1.64 s, 4/4 stocks, 19/19 solids, zero ray scans; PIPE 1.42 s /
+5 solids unregressed; gate 54 s → 34 s.**
+
+Safety contract worth keeping: a section the reader HAS measured but cannot orient now **fails the
+placement by name** (no usable profile / axis-basis mismatch / unknown family) instead of falling into
+a multi-minute sweep. `null` is still possible, so the ray path remains the genuine fallback — it is
+just no longer reachable for a shape that has a parametric section.
+
+**Gap 2 — real shop cutting lists load (`d31ccd4`).** `CuttingList` demanded six exact headers and `,`
+only. Now: EN+TR header aliases (`Adet`/`Uzunluk`/`Sol Kesim`/`Dosya Adı`…), quote-aware `;` detection,
+per-field decimal commas (`54,14` → `54.14`), Profile optional, and `TryLoad` reports **every** bad row
+in one pass with the customer's own column name. **Controller probe: an independently written Turkish
+semicolon decimal-comma file produced a `plan.json` byte-identical to its clean English twin.** Bare
+`Kesim` is deliberately not aliased (ambiguous between length and end cut).
+
+**Gap 3 — finite multi-length rack with remnants (`d237556`).** `StockInventory`/`StockBatch`; the nester
+opens the **shortest** feasible bar with count left and reports
+`no stock available: 3 bars of 6000 mm are fully used` instead of silently planning a fourth.
+Remnants (≥ threshold, default 300 mm) are separated from waste and carry `remnantMm`/`wasteMm` with
+`remnant + waste == leftover` enforced in the `StockResult` ctor. **Controller check: unlimited
+inventory reproduces the pre-gap station list bit-for-bit; the `plan.json` diff is 21 added keys, 0
+removed, 1 changed — the 4471 mm offcut reclassified from waste to remnant.** Old plans (no
+`stockLengthMm`) still export.
+
+**Gap 5 — unseen shapes measured, not guessed (`56ab4ed`).** Nine synthetic shapes probed first, then
+fixed only from that evidence. Three real silent mis-measurements were found and are now refusals:
+a hexagon measured as `RectangularTube 38.971×44.138`, an oval as a rectangle, and a **bent tube
+measured as a straight `RoundPipe` of length 164.049**. Mechanism: a support-width peak-count screen
+(1 = curved, 2 = rectangle, 3 = hexagon), a prismatic gate (mid-span section reproduced at 40 % within
+0.1 mm), and a mid-span retry ladder for side holes. Bevel, 0.5 mm wall and cross-hole were already
+correct and are now pinned. 50-part job **2.15 s** (~30 ms/part).
+
+**Acceptance run from the published artifact** (`publish/`, rebuilt from scratch — 62 OCCT DLLs, 9
+licence files, no stale `Occt.NET.dll`): `--selftest` PASS; SQ 4 stocks/19 solids in **2.0 s** (the
+same run that timed out at 300 s the day before); 45×45×2, 60×40×3.2 and 32×2 all `written == stocks`
+in 1.2–1.9 s; **PIPE re-proven 5 solids, 553 481.590 mm³, worst pairwise common volume 0 mm³**.
+The one PIPE export warning (`P3 placed section extents 32.000 × 35.327`) is pre-existing from
+`e7f374c` and comes from the coped end, not from the export change.
+
+**Correction to my own plan, recorded so it is not repeated:** the gap-1 brief asserted "a square end
+reads 90° normal-vs-axis". That is wrong. `EndCutKind.Square` documents 0° (`EndCuts.cs:12`),
+`SimpleEndCut` rejects 90° (`EndCuts.cs:58`), and the cutting-list saw angle is `90 − normal`
+(`TestPaths.cs:40`). The child caught it, the brief was patched, and the report states the true
+convention — including that the number on a customer's cutting list is the saw setting, not the normal.
+
 ---
 
 ## 12. Backlog
 
 > **Next session starts at `TODO.md`** (repo root) — rewritten 2026-11-14 as the complete list of what
-> separates this from a **workshop-ready prototype**. It supersedes the old roadmap order below: the
-> section-by-contour work (old P0) is executed, and the biggest remaining *product* gap is that measured
-> end-cut angles never reach the plan or the report.
+> separates this from a **workshop-ready prototype**. All five code gaps (cut angles, export hang,
+> cutting-list formats, stock inventory, unseen shapes) are now **closed and verified**; what remains is
+> the deferred multi-stock **desktop UI**, a **real customer job**, miter/cope shared cuts, and a
+> third-party CAM opening an exported STEP.
 
 ### Roadmap v0.4 → a working, cuttable product (agreed 2026-11-08)
 
