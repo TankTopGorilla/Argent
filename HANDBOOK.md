@@ -510,6 +510,79 @@ Commits `0398949`, `77ed715`, `c07c34d`, `8475d2d`, `8458130` (branch `feat/occt
 - Fast suites at this point: Domain 151, CLI 52, Isolation 68, Import 9, Desktop 37 — all green.
   All four STEP fixtures nest in 1.2–1.8 s; SQ `plan.json` still `6ee485e3…`.
 
+### 2026-11-14 — section-by-contour recognition (A7), phases A–E
+
+Commits `ad58273`, `aa95ef2`, `e0581f0`, `0298190`, `1a215f7`, `b992c9c`, `05b15fe`, `2f30ce7`.
+
+- **The design defect was the face census.** `ParametricSectionReader` asked *"is this face a
+  cylinder?"* — a question whose answer is format-dependent. The same Ø32 pipe is
+  `Cylinder`+`Plane` as STEP and `SurfaceOfRevolution`+`BSplineSurface` as IGES. `TubesT_Extraction/
+  RECOGNITION.md` §5.1 had already shown TubesT reads a **2D contour polyline** and never a face-type
+  census (adoption item A7, ranked candidate #1 and never adopted). Phase A spiked the API
+  (`TechnicalDrawing.CreateSection` + `CopyPolylines`) and measured the constants; B built the
+  pure math (`SectionContour`), C the CAD bridge (`ContourSectionReader`), D wired it in.
+- **Path order is now**: import → **face census** (~1–15 ms, stays first) → **cross-section contour**
+  (6–1900 ms) → **face-count screen** → 360-ray fallback. The census keeps first refusal so every
+  STEP fixture keeps its exact measured numbers; the cut is confined to parts the census cannot read.
+- **What the cut actually delivers** (this is the surprise that mattered): `CreateSection` returns a
+  compound of bare **edges** (0 faces, 0 wires) and `CopyPolylines` returns one **open** polyline per
+  edge — `DrawingPolyline.Closed` was false on every polyline ever measured, including a 180° arc.
+  Loops exist only after endpoint stitching (`SectionContourMath.Stitch`). Winding is equally
+  untrustworthy (PIPE arrives both loops CCW, SQ45 and RECT both CW, SIGMA mixed), so orientation is
+  normalised from signed area and containment. Dimensions come from **support widths** in the stock
+  axis's `(u, v)` frame, not from face geometry: a square tube rolled 30° about its axis measures
+  61.5 × 61.5 mm in plain extents but still 45.000 in support width.
+- **The contour verdict replaces a face-count special case.** More than two loops *is* the
+  multi-interval verdict: sigma measures 6 loops and is refused semantically, where the old code
+  needed `MaxSectionFaces = 64` to notice a 257-face shape at all.
+- **Gate: 45+ min → 63 s.** Full `TPNA_V2.Geometry.IntegrationTests`: **115 total / 114 passed /
+  1 failed** (the pre-existing `ProseJunkStepIsHandledInsideTheChildProcessOnly`, which expects
+  `WorkerCrashed` and gets `LoadFailed` — reproduced with the phase D changes stashed before this
+  work, out of scope, assertion untouched). Slowest test 12.9 s
+  (`ExportWorkerRealTests.The_worker_exports_two_placements_into_one_step_stock`).
+- **IGES 45×45×2 job: 1.42 s**, `stocks=1 unplaced=0 blocked=0 review=0`, 28.1 % utilisation. That
+  path used to spend **28–95 s in `centre-offset` alone** before a 360-ray sweep. SQ `plan.json` is
+  still byte-identical (`6ee485e3…`).
+- **A second, independent cause was fixed on the way** (`b992c9c`): the flat-fit fallback in
+  `ClassifySurface` (reached only for IGES, whose saw-cut planes arrive as `BSplineSurface`)
+  canonicalised the fitted **normal** but stored the offset computed from the **unflipped** normal.
+  `Canonical()` flips a normal whose dominant component is negative, so for those faces `(n, d)`
+  described a different plane and `TryPlaneSection` read a span containing the part's axial *length*
+  instead of the wall — four approved IGES 40×40×4 fixtures measured **2036 × 4636 mm**. Fixed
+  inside `TryFlatFit` before `d` is computed; 7 regression cases pin all seven IGES square fixtures.
+
+**Reachability audit (phase E) — what was retired: nothing.** A disposable probe replayed
+`PartRecognizer.Observe`'s ladder over all **44** fixture files (`TestFiles/*/naming/{STEP,IGES}`,
+both readers forced on every part):
+
+| First stage that ends the part | Files | Verdict |
+|---|---:|---|
+| 1 — face census accepts | **36** | includes **all four IGES groups** — `b992c9c` fixed the census, so the census, not the cut, reads IGES square/rect now |
+| 2 — contour accepts | **0** | the accept branch is unreached by every current fixture |
+| 3 — face-count screen (257 > 64) | **8** | sigma, both formats |
+| 4 — `HasMultipleMaterialIntervals` reached | **0** | **no fixture reaches the 96-ray probe** |
+
+Both cheap readers agree wherever both accept: worst census-vs-contour delta **6.6E-03 mm** (round
+pipe, 31.9934 vs 32.0000 — inside the 0.05 mm dimension screen) and **≤2.8E-14 mm** on every
+square/rect. So the contour path is a **live safety net with no current customer**, not dead code:
+deleting it would turn a future census refusal on a ≤64-face part into 2 × 360-ray sweeps at up to
+450 ms/ray. `MaxSectionFaces` is *more* load-bearing than when it was written (8 of 44 files) and
+`HasMultipleMaterialIntervals` is the only cheap refusal left between a refused section and that
+scan. `ContourSectionReader.Approximate`/`SamplesPerCurve` are both referenced by the call site;
+the `sectionSource=contour` / `method=sectionCut` / `censusReason` evidence tokens are still emitted
+and still correct, but are **unobserved in production** until a part reaches stage 2.
+
+**Unverified, and worth saying out loud:** the contour **accept** branch has no committed test. The
+only tests that call `ContourSectionReader` exercise `TryClassify` on hand-built contours
+(`ContourSectionReaderTests`); nothing in `tests/` calls `TryRead` on a real solid — the integration
+test that once pinned `sectionSource=contour` was relaxed in `2f30ce7` to accept either cheap path
+when the census fix landed, and the probe above is now the only proof. Folding that probe into the
+suite as a `TryRead` agreement test is the obvious next step. Also stale: the comment at
+`ContourSectionIntegrationTests.cs:255` still says "phase E removes the screen that follows it" —
+phase E kept the screen deliberately.
+
+---
+
 ## 12. Backlog
 
 > **Next session starts at `TODO.md`** (repo root). Its P0 is the section-by-contour recognition

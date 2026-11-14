@@ -1,4 +1,4 @@
-# OcctSharp migration — branch status (session stopped 2026-11-11)
+# OcctSharp migration — branch status (session stopped 2026-11-14)
 
 **Branch:** `feat/occtsharp` — **master is untouched** at `a6f8511` (the working Occt.NET build).
 **Plan:** `.hermes/plans/2026-11-10_231600-occtsharp-migration.md`
@@ -92,11 +92,112 @@ separates a real profile from a fitted plane on a non-planar end.
 supported family. The bounded multi-interval rejection stays (it fails closed with a named reason),
 but no fixture acceptance depends on it.
 
+## Section-by-contour recognition (A7), phases A–E — 2026-11-14
+
+The ray fallback is gone from every measured path. This is the change that took the full CAD gate
+from **45+ minutes to 63 seconds**.
+
+**What it is.** `TechnicalDrawing.CreateSection` cuts the solid with a plane perpendicular to the
+stock axis at mid-span; `CopyPolylines` turns the cut into polylines; `SectionContourMath` stitches
+them into loops by endpoint identity, normalises winding from signed area and containment, and
+resamples into the same 360-sample θ basis the ray scan uses. `ContourSectionReader.TryClassify`
+then maps the loops onto the existing `ParametricSection` contract: ROUND / SQUARE / RECT / and
+**multi-interval by loop count** (>2 loops = a section the single-wall tube model cannot represent).
+
+**Where it sits in the recogniser's order** (`PartRecognizer.Observe`):
+
+```
+import
+  → face census          ParametricSectionReader.TryRead          ~1–15 ms    [first, unchanged]
+  → CONTOUR              ContourSectionReader.TryRead/TryClassify 6–1900 ms   [new, second]
+  → face-count screen    faces > MaxSectionFaces (64)             µs          [unchanged, third]
+  → ray fallback         DetectAxis / CentreOffset / ScanSection  seconds–minutes [unchanged, last]
+```
+
+The census keeps first refusal deliberately: it is the established, heavily-tested STEP path and
+costs 1–15 ms, so every STEP fixture keeps its exact measured numbers and its `sectionSource=parametric`
+/ `faces=` / `method=parametricBodyCoverage` evidence byte-for-byte. The cut is confined to parts the
+census cannot read and to parts the ray fallback would spend minutes on.
+
+**Measured (`32f249e`, Release, worker rebuilt first).**
+
+| What | Before | After |
+|---|---|---|
+| Full `Geometry.IntegrationTests` | 45+ min | **63 s** — 115 total, 114 passed, 1 known pre-existing failure |
+| IGES 45×45×2 nest (1 stock, 4 parts) | 28–95 s *per station* in `centre-offset`, then a 360-ray sweep | **1.42 s end-to-end**, `stocks=1 unplaced=0 blocked=0 review=0`, 28.1 % |
+| IGES Ø32 pipe recognition | 240 s | 260 ms (`ROUND`, `682.000`, identical to its STEP twin) |
+| Sigma refusal (257 faces) | 190–240 s | ~1 s (face-count screen; the cut's own verdict is 6 loops in 0.6–1.9 s) |
+| SQ `plan.json` | `6ee485e3…` | `6ee485e3…` **byte-identical** |
+
+Slowest single test in the gate: 12.9 s
+(`ExportWorkerRealTests.The_worker_exports_two_placements_into_one_step_stock`) — so a future
+regression is measurable against a known number.
+
+**A second cause worth recording (`b992c9c`).** Beyond the contour work, the IGES square/rect census
+failures had their own root cause: the flat-fit fallback in `ClassifySurface` (reached only for IGES,
+whose saw-cut planes arrive as `BSplineSurface`) canonicalised the fitted **normal** but stored the
+offset computed from the **unflipped** normal. Because `Canonical()` flips a normal whose dominant
+component is negative, `(n, d)` then described a different plane, and `TryPlaneSection` read a span
+containing the part's axial *length* instead of the wall — four approved IGES 40×40×4 fixtures
+measured **2036 × 4636 mm**. Fixed inside `TryFlatFit`, before `d` is computed. Consequence for the
+contour path: it is now taken **less** often than when it was written.
+
+**What was retired: nothing, and the audit says why.** A disposable probe (`scratch/phase-e-probe`,
+untracked, since deleted) replayed `Observe`'s ladder over all **44** fixture files
+(`TestFiles/*/naming/{STEP,IGES}`), forcing both cheap readers on every part:
+
+| First stage that ends the part | Files |
+|---|---:|
+| 1 — face census accepts | **36** (all four IGES groups included) |
+| 2 — contour accepts | **0** |
+| 3 — face-count screen (257 > 64) | **8** (sigma, both formats) |
+| 4 — `HasMultipleMaterialIntervals` reached | **0** |
+
+- `MaxSectionFaces` — **reachable, and now responsible for 8 of 44 fixture files.** Keep.
+- `SolidMeasurement.HasMultipleMaterialIntervals` — **reachable in principle** (a ≤64-face part that
+  both cheap readers refuse falls straight into it), **reached by no current fixture**. It is the last
+  cheap refusal before 2 × 360-ray sweeps at up to 450 ms/ray, so it is a guard rail for unseen
+  input, not dead code. Keep.
+- `ContourSectionReader.Approximate` / `SamplesPerCurve` — both used at the call site. Keep.
+- `sectionSource=contour` / `method=sectionCut` / `censusReason` evidence tokens — still emitted,
+  still accurate; **unobserved in production** until some part reaches stage 2 (none does today).
+  Their wording is unchanged and remains correct for the first part that gets there.
+
+Where both readers accept, they agree: worst census-vs-contour delta **6.6E-03 mm** on the round
+pipe (31.9934 vs 32.0000 — inside the 0.05 mm dimension screen) and **≤2.8E-14 mm** on every
+square/rect.
+
+**What remains unverified (do not over-read this section).**
+
+- **The contour accept branch has no committed test.** Nothing in `tests/` calls
+  `ContourSectionReader.TryRead` on a real solid — `ContourSectionReaderTests` exercises
+  `TryClassify` against hand-built contours, and the integration test that once pinned
+  `sectionSource=contour` was relaxed in `2f30ce7` to accept either cheap path once the census fix
+  landed. The probe above is currently the only proof that the cut still reproduces the census on
+  real fixtures. Promoting it to a suite test is the obvious next step.
+- **Coped and mitered stations were never section-probed.** The cut is taken at mid-span,
+  deliberately away from the outer 25 % of the span where miter/cope live, so the contour path says
+  nothing about end geometry. PIPE's cope still goes through the end classifier, unchanged.
+- **Shapes nobody has measured.** All conclusions above are over five fixtures (pipe, square 40,
+  square 45, rect 60×40, sigma). A hexagon, an oval, an open section or a multi-cavity extrusion has
+  never been through either reader; the loop-count and corner-radius rules are calibrated on the
+  fixtures listed and nothing else.
+- **One stale comment.** `ContourSectionIntegrationTests.cs:255` still says "phase E removes the
+  screen that follows it". Phase E kept the screen — see `MaxSectionFaces` above. Left in place
+  because editing a test comment in a cleanup phase buys nothing; fix it when that file next changes.
+
+**Superseded:** the "Remaining gap" note in *Ray-fallback stalls* above (IGES square/rect rejected by
+the parametric reader and falling into the ray scan) and the *Not done* item 1 below. The IGES
+square/rect gap is closed and the full Geometry gate is now a 63-second run, not a 45-minute one.
+
 ## Not done / known broken on this branch
 
-1. **Full 105-test Geometry suite** — started on the branch; record the exact `Passed!/Failed!`
-   line here when it lands. Pre-resume branch gates: Import 9/9, P1 1/1, P3 1/1, Export 4/4,
-   ParametricPipe 6/6.
+1. **Full Geometry suite — DONE 2026-11-14** (`32f249e`): `Failed! - Failed: 1, Passed: 114,
+   Skipped: 0, Total: 115, Duration: 1 m` in **63 s** wall clock. The one failure is
+   `IsolatedWorkerRealTests.ProseJunkStepIsHandledInsideTheChildProcessOnly` (expects
+   `WorkerCrashed`, gets `LoadFailed`) — reproduced with phase D's changes stashed, so it predates
+   this work; its assertion was deliberately not weakened. Fast suites on the same commit: Domain
+   **153**, Import **44**, CLI **52**, Isolation **68**, Desktop **37**, all green.
 2. **P8 acceptance not run yet:** `bash tools/publish-desktop.sh`, temp-copy `--selftest` /
    `--smoke`, and the four fixtures through the published app. PIPE's stock must re-read as
    5 solids with zero pairwise common volume.
@@ -121,9 +222,13 @@ but no fixture acceptance depends on it.
 
 ## Resume order
 
-1. Read the full Geometry gate result (background run started 2026-11-12 20:03).
-2. If green: `bash tools/publish-desktop.sh`; copy `publish/` to `%TEMP%` and run
-   `--selftest`, `--smoke` on SQ, then the four fixtures; check PIPE's 5 solids.
-3. Re-run fast suites once (Domain 151, CLI 51+, Isolation 68, Desktop 37, Import 9).
-4. Update this status doc with exact counts; tag the branch (`v0.6-occtsharp`).
-5. Do NOT merge to `master` until all of the above is green.
+1. ~~Read the full Geometry gate result~~ — **DONE 2026-11-14**: 115/114/1 in 63 s (see *Not done* 1).
+2. `bash tools/publish-desktop.sh`; copy `publish/` to `%TEMP%` and run `--selftest`, `--smoke` on
+   SQ, then the four fixtures; check PIPE's 5 solids. **Still open** — the desktop/publish path has
+   not been re-run since the .NET 10 retarget and the contour work.
+3. ~~Re-run fast suites~~ — **DONE 2026-11-14**: Domain 153, Import 44, CLI 52, Isolation 68,
+   Desktop 37, all green.
+4. Promote the phase E reachability probe into the suite as a real `ContourSectionReader.TryRead`
+   agreement test — the contour accept branch currently has no committed coverage (see *What remains
+   unverified*).
+5. Tag the branch (`v0.6-occtsharp`), then do NOT merge to `master` until 2 is green.
