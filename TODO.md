@@ -1,11 +1,61 @@
 # TODO — next session
 
-**Branch:** `feat/occtsharp` @ `8458130` · **master** untouched @ `a6f8511`
+**Branch:** `feat/occtsharp` @ `7af40c2` · **master** untouched @ `a6f8511` (fallback)
 **Status doc:** `docs/occtsharp-migration-status.md` · **Handbook:** `HANDBOOK.md` §11/§12
+
+> **P0 (section-by-contour) is DONE** as of 2026-11-14, commits `ad58273` → `7af40c2`.
+> Full gate now **1m 02s** (was 45+ min); IGES 45×45×2 job **1.5 s** (was a 120 s timeout);
+> SQ `plan.json` still `6ee485e3…`. The P0 text below is kept as the record of *why* it was built;
+> do not re-execute it.
 
 ---
 
-## P0 — Section-by-contour recognition (the one thing that ends the ray fallback)
+## Next: publish and accept (P8 — the only thing between here and a merge)
+
+Nothing has been built into a distributable folder since `8458130`'s predecessor. `publish/` on disk
+is dated **2026-11-10 22:07**, i.e. **before every fix in this session** — its worker still carries
+the old `Geometry.dll` and the old `occt/x64` layout.
+
+1. **Publish** — `bash tools/publish-desktop.sh` (script was updated in `bf9c1bc` for the OcctSharp
+   layout: `worker/occt/` + `worker/licenses/`, and it fails loudly if the notice bundle is missing).
+   Verify: `publish/TPNA_V2.Desktop.exe`, `publish/worker/TPNA_V2.Recognition.Worker.exe`,
+   `publish/worker/occt/*.dll` (62), `publish/worker/licenses/`.
+2. **Accept the artifact the user receives**, not the build tree: copy `publish/` to `%TEMP%`, then
+   run `--selftest` (renders every screen, exits 0) and `--smoke` on SQ.
+3. **All four fixtures through the published copy**, from outside the repo:
+   SQ (4 stocks / 19 parts), RECT (10 / 12), SQ45 (1 / 4), PIPE (1 / 5 — base 32×2 frame), and the
+   kerf + common-cuts run. PIPE's stock must re-read as **5 solids with 0.000000 mm³** pairwise
+   common volume (proven in a probe at `d56df92`, not re-proven since the contour work).
+4. **Tag + merge** — only after 1–3 pass. Suggested tag `v0.6-contour-sections`.
+
+---
+
+## Then: the known remaining items
+
+| Item | Why it matters | Size |
+|---|---|---|
+| **Miter/cope shared cuts** | `EndCut` has no handedness, so a miter pair cannot share one saw cut. Square/square shared cuts already work. This is the largest remaining *algorithm* gap. | 1.5–2 d |
+| **`EndCut` handedness** | A part whose two ends differ cannot be oriented deterministically; it must either export correctly or be refused by name. Blocker for the item above. | 0.5 d |
+| **Real shop jobs** | Everything so far is fixtures. The actual product proof is one non-fixture customer cutting list, and it will find things no fixture does. | unknown |
+| **Disposal in export** | The intermediate pre-centring `Transformed()` handle is not disposed (one handle per placement). Unverified ownership, not a crash. | 0.5 d |
+| **`ProseJunkStepIsHandledInsideTheChildProcessOnly`** | Pre-existing failure: expects `WorkerCrashed`, gets `LoadFailed`. Cosmetic but it is the only red test. | 0.25 d |
+
+---
+
+## Known limits (recorded so they are not rediscovered as bugs)
+
+- **Contour path accepts 0 of 44 fixture files** after `b992c9c` fixed the census. It is a live safety
+  net; its correctness rests on `ContourSectionTryReadTests`, not on production traffic.
+- **`HasMultipleMaterialIntervals` is reached by no fixture.** Kept deliberately — last cheap refusal
+  before two 360-ray sweeps.
+- **Only 5 fixture shapes ever measured** (pipe, 40 square, 45 square, 60×40 rect, sigma). A hexagon,
+  oval, open section or multi-cavity extrusion has never been through either reader.
+- **Coped/mitered stations never section-probed** — the cut is taken at mid-span by design.
+
+---
+
+## P0 — Section-by-contour recognition ✅ EXECUTED (kept as record)
+
 
 **Why.** The full CAD gate still takes 45+ min because **IGES square/rect fixtures** (18 faces,
 flat sides stored as `BSplineSurface`, corners as revolution bands) are rejected by the parametric
