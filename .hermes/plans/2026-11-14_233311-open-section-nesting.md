@@ -1,11 +1,17 @@
-# Open-Section Nesting (UNP / ANGLE / IPE) — Program Skeleton
+# Open-Section Nesting (UNP / ANGLE) — Program Skeleton
+
+> **Decisions locked 2026-11-14** (see §8 — do not reopen):
+> **D1** UNP sits as a real "U": the open face points DOWN (web up). **D2** mirror = different part,
+> no silent merges. **D3** IPE is OUT of scope. **D4** export strategy deferred — user is considering
+> porting TubesT's export side to emit CAM-native files alongside STEP/IGES. **D5** real UNP + ANGLE
+> STEP files to be supplied by the user; Phase 0 waits on them.
 
 > **For Hermes:** this is a *program skeleton*, not a per-phase implementation plan. Phases 1+ are
 > planned at implementation time by the subagent that executes them (see "Per-phase planning contract").
 
 **Status:** planning only — no product code has been changed.
 **Branch:** `feat/occtsharp` @ `56ab4ed` (clean tree)
-**Goal:** nest open welding profiles — UNP (channel), ANGLE (L), IPE (I-beam) — with true measured
+**Goal:** nest open welding profiles — UNP (channel) and ANGLE (L) — with true measured
 geometry, the same way round/square/rect tubes are nested today.
 
 ---
@@ -70,12 +76,12 @@ identity + export** program. The nesting algorithm does not change.
 
 | Requested | Phase that delivers it | Notes |
 |---|---|---|
-| UNP (channel) | P1, P2, P3, P4, P5 | **Recommended first target** — most common, convex-hull-hazardous (proves the identity fix) |
+| UNP (channel) | P1, P2, P3, P4, P5 | **First target** — most common, convex-hull-hazardous (proves the identity fix) |
 | ANGLE (L) | P2, P3, P4, P5 | Same machinery; simplest outline; also hull-hazardous |
-| IPE (I-beam) | P2, P3, P4, P5 | Outline works, but see open decision D3 — may be out of product scope |
-| Nesting a mixed job | P5 | Grouping by contour identity must keep UNP ≠ ANGLE ≠ IPE |
-| Cut angles on open profiles | P5 | `EndCut`/`EndProfile` are already shape-agnostic; needs verification only |
-| Export to STEP | P4 | New family convention + orientation rule |
+| Nesting a mixed UNP+ANGLE job | P5 | Grouping must keep UNP ≠ ANGLE ≠ solid bar |
+| Cut angles on open profiles | P5 | `EndCut`/`EndProfile` are already shape-agnostic; verification only |
+| Export to STEP | P4 | New family convention + the D1 facing rule |
+| **IPE (I-beam)** | **OUT OF SCOPE (D3)** | Not planned. Revisit only if the user asks. |
 
 ---
 
@@ -86,15 +92,16 @@ before its predecessor's gate passes.**
 
 ### Phase 0 — Fixture and falsification (blocking; no product code)
 
-**Scope:** obtain one real UNP, one ANGLE and one IPE STEP file; run each through the *current* build;
-record exactly what happens today.
+**Scope:** obtain one real UNP and one real ANGLE STEP file (**supplied by the user — D5; this phase
+waits on them**); run each through the *current* build; record exactly what happens today.
 
 **Files:** `TestFiles/OpenProfileFixtures/naming/STEP/*.step` (new fixture folder), plus a recording
 under `.hermes/plans/baselines/open-profiles/`.
 
-**Approach:** if the user supplies customer STEP files, use them. Otherwise generate the solids with
-OcctSharp in a throwaway probe under `scratch/` and export STEP — but mark them explicitly as synthetic
-and keep the real-file requirement for the final acceptance.
+**Approach:** use the user's real STEP files. Do **not** substitute synthetic solids for Phase 0 — this
+phase exists precisely to find out what real vendor CAD does, and the project's history says a fixture
+surprises you (gap 5 found three silent mis-measurements with synthetic shapes). If a synthetic probe
+is needed to *explain* a refusal, keep it clearly separate and labelled.
 
 **Tests:** none (no code change).
 
@@ -153,7 +160,7 @@ one loop today:
 Classification uses the real polyline (vertex count, concavity, symmetry), not width peaks — the gap-5
 peak-count screen cannot see a channel.
 
-**Tests (RED first):** UNP/ANGLE/IPE classified with correct H/W/thickness; solid bar still refused;
+**Tests (RED first):** UNP and ANGLE classified with correct H/W/thickness; solid bar still refused;
 sigma still refused `MultiInterval`; a closed tube still classified exactly as today.
 
 **Gate:** all four fixtures unchanged in output; the new shapes classified; refusal text a machinist can
@@ -189,8 +196,10 @@ empty inner widths is still **rejected**; an open payload is accepted; unknown f
 **Files:** `Export/PartExporter.cs` (`ExportFamily` + `SectionFromParametric`),
 `src/TPNA_V2.Domain/StockFrame.cs`, `StockOrientation.cs`.
 
-**Approach:** open profiles have no "thin direction" in the tube sense — they have a **facing**
-(which way the channel opens). That is a product decision (D1) and must be written down, not inferred.
+**Approach:** open profiles have no "thin direction" in the tube sense — they have a **facing**.
+**D1 (locked):** a UNP sits as a real "U" — the **open face points DOWN**, web up. ANGLE uses the same
+spirit: long leg horizontal, open corner facing up (confirm against the user's real part in Phase 4;
+if the shop says otherwise, change it there and record it, do not infer it per-part).
 
 **Tests (RED first):** exported stock re-imports with the right solid count; the profile faces the
 documented direction; disjoint at 0 mm³; a tube export is byte-identical to before the change.
@@ -203,7 +212,7 @@ new open-profile export proof.
 ### Phase 5 — Report, cut schedule, and mixed jobs
 
 **Scope:** the cut schedule already works off `EndCut` and is shape-agnostic; verify rather than build.
-Grouping must keep UNP ≠ ANGLE ≠ IPE ≠ solid bar in one job.
+Grouping must keep UNP ≠ ANGLE ≠ solid bar in one job.
 
 **Files:** `ReportWriter.cs` / `HtmlReportWriter.cs` (labels only), grouping tests.
 
@@ -241,13 +250,15 @@ P0 fixture ──► P1 identity ──► P2 recognition ──► P3 domain+pr
 
 ## 6. Definition of done
 
-1. A real UNP part nests from a real cutting list and exports a STEP that a third party can open.
-2. An ANGLE part does the same, and the two never group together in one job.
+1. A **real** UNP part nests from a real cutting list and exports a STEP (real file from D5).
+2. A **real** ANGLE part does the same, and the two never group together in one job.
 3. The existing tube matrix is **unchanged**: SQ `plan.json` hash, PIPE 5 solids / 0 mm³, RECT and SQ45
    counts, and every existing suite green.
 4. A solid bar is still refused, and a solid bar and a channel of the same bounding box are **never**
    treated as the same section.
-5. Every refusal names what it refused, in words a machinist can act on.
+5. A **mirrored** channel and its counterpart are never silently merged (D2).
+6. Every refusal names what it refused, in words a machinist can act on.
+7. **Not** part of done: IPE (D3), CAM-native output (D4).
 
 ---
 
@@ -272,31 +283,40 @@ Desktop **37**, Geometry.Integration **115** (114 pass + the known `ProseJunkSte
 
 ---
 
-## 8. Open decisions — need the user's answer before Phase 1
+## 8. Decisions — LOCKED 2026-11-14 (do not reopen)
 
-**D1 — Which face is "up" for an open profile?**
-A channel has a facing; an angle has an orientation; neither has a "thin direction". The stock frame
-must pick one, and it is a shop convention, not a geometry fact.
-*Recommendation:* UNP web vertical (opening horizontal), ANGLE long leg horizontal — but this must be
-your call, because it decides how the part sits on the machine.
+**D1 — Facing of an open profile.** *Answered:* "it does not matter that much. Imagine it like real U
+and make the up face the bottom one." → **UNP nests with the open face DOWN, web up.** ANGLE takes the
+same spirit (long leg horizontal, open corner up); Phase 4 confirms against the real part. This is a
+fixed convention in the stock frame, never inferred per part.
 
-**D2 — Is a mirrored profile the same part?**
-A channel that opens left and one that opens right have identical measurements but are physically
-different parts. Today the width profile cannot tell them apart.
-*Recommendation:* treat mirror as **different** (safer: forces a review instead of a silent merge).
+**D2 — Mirror is a different part.** *Answered:* "Treat mirror as a different part. No silent merges."
+→ A left-opening and a right-opening channel are **not** equivalent. The identity must distinguish them,
+and a mirrored-only match must go to **review**, never a silent merge. (This is exactly what the width
+profile cannot do — see §1 — so it is both a product rule and the proof that the new identity works.)
 
-**D3 — Is IPE actually in scope?**
-An I-beam is normally cut on a beam saw or band saw, not a tube laser, and its open flanges make the
-end-cut model quite different. It costs one more classifier arm.
-*Recommendation:* UNP and ANGLE first; decide IPE after Phase 2 with real geometry in hand.
+**D3 — IPE is out of scope.** *Answered:* "Lets not include IPE in the plan." → Removed from every
+phase. Do not add classifier arms for I-beams. Revisit only if asked.
 
-**D4 — Which CAM must open the export?**
-For tubes this was never verified either (TODO item D). If your machine's software is scriptable or
-you can send me one exported STEP's verdict, that closes it for both tubes and open profiles.
+**D4 — Export strategy is deferred.** *Answered:* "We will talk about this later. Im thinking about
+extracting the export side of TubesT directly to implement to our project so we can export cam ready
+files beside Step and Iges files."
+→ **This plan keeps Phase 4 minimal:** STEP out, correct orientation, proven geometry. It does **not**
+design a CAM-native exporter, and it must not be blocked on one. If TubesT's export side is ported
+later, that is a **separate program** and it will need its own extraction + measurement first — the
+same discipline as the recognition work. Note for that future program: `TubesT_Extraction/DATAFORMATS.md`
+already records the vendor's batch-import templates (`BatchImport1033.xlsx`,
+`BatchBevelImport_EN/CN.xlsx` with `JsPath | JsName | … | KerfWidth`) as starting evidence.
 
-**D5 — Do you have real UNP/ANGLE/IPE STEP files?**
-Phase 0 is blocked without them. Synthetic solids are acceptable for Phases 1–4; the final acceptance
-needs real customer CAD.
+**D5 — Fixtures come from the user, and Phase 0 waits.** *Answered:* "I can arrange UNP and Angle. You
+have to wait for me."
+→ **Phase 0 is BLOCKED until the user supplies real UNP and ANGLE STEP files.** Do not start Phase 1 on
+synthetic solids; the identity work is only meaningful against real vendor geometry. When the files
+arrive, Phase 0 runs unchanged as written.
+
+**D6 (new, implied by D4) — Which CAM is the target?** Still open, and now tied to D4: if the CAM-native
+export comes from porting TubesT, the target format is whatever that export produces. Until then, STEP
+remains the only output and is verified only by our own reader (TODO item D).
 
 ---
 
@@ -305,11 +325,13 @@ needs real customer CAD.
 | Risk | Why it matters | Mitigation |
 |---|---|---|
 | Width profile silently used for identity | Merges UNP with a solid bar — a wrong plan with no error | Phase 1 test 2 + mutation check; this is the plan's central hazard |
-| Mirror blindness | Left- and right-opening channels merge | D2, encoded as a test |
+| Mirror blindness | Left- and right-opening channels merge — **explicitly forbidden by D2** | D2 encoded as a required test; mirrored-only match → review |
 | Protocol loosening opens a hole | Empty inner widths accepted for tubes | Family-keyed rule + negative test in P3 |
-| Real UNP differs from my model | e.g. tapered flanges, root radii | Phase 0 measures first; live-RE fixture is the gate |
-| Scope creep into a beam-saw product | IPE drags in a different machine model | D3 |
+| Real UNP differs from any model | tapered flanges, root radii, non-square corners | Phase 0 measures the real files first; D5 supplies them |
+| Scope creep into a beam-saw product | IPE drags in a different machine model | **D3: out of scope** |
 | Wall/`(outer−inner)/2` reused for open | Meaningless number reported as a wall | Phase 2 measures thickness from the outline explicitly |
+| CAM-native export scope creep | D4's TubesT port is a program of its own | Phase 4 stays STEP-only; the port is explicitly a separate program |
+| Waiting on fixtures stalls progress | P0 is blocked on D5 | Nothing starts before P0; do not substitute synthetic solids |
 
 ---
 
@@ -317,5 +339,14 @@ needs real customer CAD.
 
 - It does not change the nesting kernel — it needs no change (verified).
 - It does not attempt bent/tubular arcs, closed non-tube shapes, or multi-cavity sections.
-- It does not promise IPE or sigma.
+- **It does not promise IPE (D3) or sigma.**
+- **It does not design a CAM-native exporter (D4)** — that is a separate program.
 - It does not touch the existing tube path's numbers; any change there is a defect, not progress.
+
+---
+
+## 11. Status
+
+**BLOCKED on D5** — waiting for real UNP and ANGLE STEP files from the user.
+Phase 0 cannot start without them, and Phase 1 must not be started on synthetic geometry.
+Nothing in this program is in progress; no product code has been modified.
