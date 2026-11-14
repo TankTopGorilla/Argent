@@ -49,6 +49,38 @@ public sealed record ExportStockOutcome(
     public const string Failed = "Failed";
 }
 
+/// <summary>How the export sectioned its parts: parametric sections measured, 360-ray scans
+/// run, valid parametric sections refused for an unusable profile, and shapes the parametric
+/// reader could not describe (the only case that may still scan rays).</summary>
+public readonly record struct ExportSectionTally(
+    long Parametric,
+    long RayScan,
+    long UnusableProfile,
+    long ReaderRefused);
+
+/// <summary>
+/// The outcome of one parametric section attempt, and the reason the export can never mistake
+/// "I could not read this shape" for "I read it and cannot use it":
+/// <list type="bullet">
+/// <item><see cref="FromSection"/> - a usable section;</item>
+/// <item><see cref="Refused"/> - the reader DESCRIBED the part but its profile cannot orient it:
+/// the placement fails by name (a bug report), never a multi-minute ray sweep;</item>
+/// <item><see cref="RayFallback"/> - the reader could not describe the part at all (not a
+/// prismatic tube): the one case that still takes the 360-ray path.</item>
+/// </list>
+/// </summary>
+internal readonly record struct ParametricExportSectionResult(SectionObservation? Section, string? Failure)
+{
+    public static ParametricExportSectionResult FromSection(SectionObservation section) => new(section, null);
+
+    public static ParametricExportSectionResult Refused(string reason) => new(null, reason);
+
+    public static ParametricExportSectionResult RayFallback() => new(null, null);
+
+    /// <summary>True only for a part the parametric reader could not describe at all.</summary>
+    public bool IsRayFallback => Section is null && Failure is null;
+}
+
 /// <summary>
 /// Writes one STEP stock per stock: the TRANSFORMED ORIGINAL part solids in the canonical
 /// stock frame - never a boolean-cut stock. This is the product deliverable's geometry
@@ -258,10 +290,15 @@ public static class PartExporter
     }
 
     /// <summary>
-    /// Import, axis, stations and the mid-station section. The section scan origin follows
-    /// the recognition recipe exactly (COM line at the mid station, then the measured
-    /// section-centre offset) - a different origin shifts the measured profile angle and
-    /// therefore the exported orientation.
+    /// Import, axis, stations and the mid-station section.
+    ///
+    /// <para><b>Which reader.</b> The parametric section (face topology, microseconds) is tried
+    /// first for round, square and rectangular tubes alike. Only a part that reader cannot
+    /// describe at all reaches <see cref="RaySection"/> (the 360-ray scan whose origin follows the
+    /// recognition recipe exactly: COM line at the mid station, then the measured section-centre
+    /// offset - a different origin shifts the measured profile angle and therefore the exported
+    /// orientation). A parametric section that cannot orient the part FAILS the placement by
+    /// name, so it can never fall through to a multi-minute sweep.</para>
     /// </summary>
     private static MeasuredPart Measure(string sourcePath)
     {
@@ -287,55 +324,75 @@ public static class PartExporter
         double station = tMin + 0.5 * span;
         var (u, v) = SolidMeasurement.SectionBasis(axis);
 
-        // A round pipe's section is rotation-invariant, so the ray scan's ONLY additional
-        // output - the profile angle - carries no information, while the 360-ray classifier
-        // costs minutes on a coped body. Take the parametric section the recognition path
-        // already trusts; square/rect keep the scan because there the angle orients the
-        // profile in the stock frame.
-        SectionObservation? parametric = ParametricRoundSection(shape, station);
-        SectionObservation section;
-        if (parametric is not null)
+        // The parametric section is the PRIMARY reader for every family it understands - round,
+        // square and rectangular tube alike. It now carries the 360-sample analytic
+        // support-width profile in the SAME section basis the ray scan uses, so the profile
+        // angle the classifier measures is derivable without rays (SectionProfileAngle). The
+        // 360-ray sweep stays as the fallback for a part the parametric reader cannot describe,
+        // but it is no longer reachable for a shape that HAS a parametric section: a section
+        // that cannot orient the part fails the placement by name instead of paying minutes.
+        ParametricExportSectionResult parametric = ParametricExportSection(shape, station, axis);
+        if (parametric.Failure is not null)
         {
-            section = parametric;
+            solid.Dispose();
+            return new MeasuredPart(null, axis, tMin, span, null, u, v, parametric.Failure);
         }
-        else
-        {
-            ShapeInspectionProperties props = shape.InspectProperties(InspectionPropertyKind.Volume);
-            GpPoint com = props.CenterOfMass;
-            double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
-            var comLine = new GpPoint(
-                com.X + axis.X * (station - tCom),
-                com.Y + axis.Y * (station - tCom),
-                com.Z + axis.Z * (station - tCom));
-            var off = SolidMeasurement.CentreOffset(shape, comLine, axis);
-            var origin = new GpPoint(comLine.X + off.X, comLine.Y + off.Y, comLine.Z + off.Z);
-            var scan = SolidMeasurement.ScanSection(shape, origin, axis, station);
-            section = SolidMeasurement.ClassifySection(scan);
-        }
+
+        SectionObservation section = parametric.Section ?? RaySection(shape, axis, station);
 
         GC.KeepAlive(solid);
         return new MeasuredPart(solid, axis, tMin, span, section, u, v, null);
     }
 
+    /// <summary>Axis skew above which the parametric profile is refused, as a cosine: 1 - 1e-9
+    /// is about 0.0026 degrees, i.e. far below the 0.01 degree the exported orientation is held
+    /// to. A genuine axis agreement measures exactly 1.0 on every fixture.</summary>
+    private const double AxisAgreementCos = 1 - 1e-9;
+
+    private static long _parametricSections;
+    private static long _rayScans;
+    private static long _unusableProfiles;
+    private static long _readerRefusals;
+
     /// <summary>
-    /// The parametric ROUND section, or null when the part is not a round pipe or the reader
-    /// cannot describe it. Never throws for geometry reasons: any failure degrades to the
-    /// established ray path instead of failing an export that would otherwise succeed.
+    /// How the export sectioned its parts in this process: parametric sections measured, full
+    /// 360-ray scans run, valid parametric sections refused for an unusable profile, and shapes
+    /// the parametric reader could not describe (the only case that may still scan rays).
+    /// <para>Instrumentation, not control flow: the CLI and the worker report it for diagnosis,
+    /// and a test asserts that a square job never increments <c>RayScan</c>.</para>
     /// </summary>
-    private static SectionObservation? ParametricRoundSection(Shape shape, double station)
+    public static ExportSectionTally SectionTally => new(
+        Interlocked.Read(ref _parametricSections),
+        Interlocked.Read(ref _rayScans),
+        Interlocked.Read(ref _unusableProfiles),
+        Interlocked.Read(ref _readerRefusals));
+
+    /// <summary>Zeroes <see cref="SectionTally"/> (one export batch per worker process; tests reset).</summary>
+    public static void ResetSectionTally()
+    {
+        Interlocked.Exchange(ref _parametricSections, 0);
+        Interlocked.Exchange(ref _rayScans, 0);
+        Interlocked.Exchange(ref _unusableProfiles, 0);
+        Interlocked.Exchange(ref _readerRefusals, 0);
+    }
+
+    /// <summary>
+    /// The section attempt for one part: the parametric reader first, and only when that reader
+    /// cannot describe the shape at all does the caller fall back to the ray scan.
+    /// </summary>
+    private static ParametricExportSectionResult ParametricExportSection(
+        Shape shape, double stationMm, (double X, double Y, double Z) axis)
     {
         try
         {
-            if (!ParametricSectionReader.TryRead(shape, out ParametricSection? p, out _) ||
-                p is null ||
-                !string.Equals(p.Family, "RoundPipe", StringComparison.Ordinal))
+            if (!ParametricSectionReader.TryRead(shape, out ParametricSection? section, out _) || section is null)
             {
-                return null;
+                // Not a prismatic tube this reader understands: the documented ray fallback.
+                Interlocked.Increment(ref _readerRefusals);
+                return ParametricExportSectionResult.RayFallback();
             }
 
-            return new SectionObservation(
-                "ROUND", p.D1Mm, p.D2Mm, p.Wall1Mm, p.Wall2Mm,
-                ProfileAngleDeg: 0, p.OuterWidthsMm, p.InnerWidthsMm, StationMm: station);
+            return SectionFromParametric(section, axis, stationMm);
         }
         catch (NativeEnvironmentException)
         {
@@ -343,9 +400,115 @@ public static class PartExporter
         }
         catch
         {
-            return null;
+            // The reader threw on a shape it could not describe - the same class as a refusal,
+            // so the established fallback stands. Counted so a silent multi-minute scan of a
+            // shape that "should" have been parametric is visible.
+            Interlocked.Increment(ref _readerRefusals);
+            return ParametricExportSectionResult.RayFallback();
         }
     }
+
+    /// <summary>
+    /// The export section for a parametric section, or a NAMED refusal. Pure - no CAD call - so
+    /// the whole safety contract is testable without the kernel.
+    ///
+    /// <para><b>Round pipe</b> is rotation-invariant: the profile angle carries no information, so
+    /// it stays exactly 0 and no profile is required (unchanged behaviour).</para>
+    ///
+    /// <para><b>Square / rectangular tube</b> is oriented by its THIN direction, which is the
+    /// minimum of the analytic support-width profile, so the angle comes from the same
+    /// <see cref="SectionProfileAngle"/> rule the 360-ray classifier uses - no rays needed.</para>
+    ///
+    /// <para><b>Why a refusal and not null.</b> "No section" hands the part to the ray sweep,
+    /// which costs minutes on a coped body. A section the reader HAS measured but whose profile
+    /// cannot orient the part is a defect to report by name, never a licence to scan.</para>
+    /// </summary>
+    internal static ParametricExportSectionResult SectionFromParametric(
+        ParametricSection section, (double X, double Y, double Z) axis, double stationMm)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+
+        if (string.Equals(section.Family, "RoundPipe", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref _parametricSections);
+            return ParametricExportSectionResult.FromSection(new SectionObservation(
+                "ROUND", section.D1Mm, section.D2Mm, section.Wall1Mm, section.Wall2Mm,
+                ProfileAngleDeg: 0, section.OuterWidthsMm, section.InnerWidthsMm, StationMm: stationMm));
+        }
+
+        string? family = ExportFamily(section.Family);
+        if (family is null)
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(
+                $"parametric section family '{section.Family}' has no export convention");
+        }
+
+        // The profile was sampled in SectionBasis(section.Axis); the stock frame is built in
+        // SectionBasis(axis). An angle transfers only between the SAME axis - a different one
+        // mirrors the profile, and a mirrored angle is not a rotation of the part.
+        double cos = Dot(section.Axis, axis);
+        if (!(cos >= AxisAgreementCos))
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(FormattableString.Invariant(
+                $"parametric section axis ({section.Axis.X:F6},{section.Axis.Y:F6},{section.Axis.Z:F6}) disagrees with the measured axis ({axis.X:F6},{axis.Y:F6},{axis.Z:F6}) (cos={cos:F9}, required >= {AxisAgreementCos:F12}) - the support profile is in a different section basis"));
+        }
+
+        double[] outer = section.OuterWidthsMm;
+        if (outer is null || outer.Length < SectionProfileAngle.Samples)
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(FormattableString.Invariant(
+                $"parametric section has no usable support profile (family={section.Family}, samples={outer?.Length ?? 0}, need {SectionProfileAngle.Samples})"));
+        }
+
+        if (!SectionProfileAngle.TryFromSupportWidths(outer, out double angleDeg, out _))
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(FormattableString.Invariant(
+                $"parametric section has no usable support profile (family={section.Family}, samples={outer.Length}, the profile carries a non-finite sample)"));
+        }
+
+        Interlocked.Increment(ref _parametricSections);
+        return ParametricExportSectionResult.FromSection(new SectionObservation(
+            family, section.D1Mm, section.D2Mm, section.Wall1Mm, section.Wall2Mm,
+            angleDeg, outer, section.InnerWidthsMm, StationMm: stationMm));
+    }
+
+    /// <summary>Parametric family → the observation vocabulary <c>ClassifySection</c> reports.</summary>
+    private static string? ExportFamily(string parametricFamily) => parametricFamily switch
+    {
+        "Square" => "SQUARE",
+        "RectangularTube" => "RECT",
+        _ => null,
+    };
+
+    /// <summary>
+    /// The 360-ray section: COM line at the mid station, then the measured section-centre
+    /// offset, then <c>ScanSection</c> + <c>ClassifySection</c>. This is the genuine FALLBACK for
+    /// a part the parametric reader cannot describe - kept on purpose, and only reachable when
+    /// <see cref="ParametricExportSection"/> reports "not a prismatic tube".
+    /// </summary>
+    internal static SectionObservation RaySection(
+        Shape shape, (double X, double Y, double Z) axis, double station)
+    {
+        Interlocked.Increment(ref _rayScans);
+        ShapeInspectionProperties props = shape.InspectProperties(InspectionPropertyKind.Volume);
+        GpPoint com = props.CenterOfMass;
+        double tCom = com.X * axis.X + com.Y * axis.Y + com.Z * axis.Z;
+        var comLine = new GpPoint(
+            com.X + axis.X * (station - tCom),
+            com.Y + axis.Y * (station - tCom),
+            com.Z + axis.Z * (station - tCom));
+        var off = SolidMeasurement.CentreOffset(shape, comLine, axis);
+        var origin = new GpPoint(comLine.X + off.X, comLine.Y + off.Y, comLine.Z + off.Z);
+        SectionScan scan = SolidMeasurement.ScanSection(shape, origin, axis, station);
+        return SolidMeasurement.ClassifySection(scan);
+    }
+
+    private static double Dot((double X, double Y, double Z) a, (double X, double Y, double Z) b) =>
+        a.X * b.X + a.Y * b.Y + a.Z * b.Z;
 
     /// <summary>
     /// One placement: length gate, canonical frame, rigid transform, Y/Z centring and the

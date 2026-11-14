@@ -334,8 +334,11 @@ public static class SolidMeasurement
             d1 = wOut[i1]; d2 = wOut[j1];
             wall1 = (wOut[i1] - wIn[i1]) / 2; wall2 = (wOut[j1] - wIn[j1]) / 2;
             family = Math.Abs(d1 - d2) <= 0.5 ? "SQUARE" : "RECT";
-            profileAngle = i1 * 2 * Math.PI / Rays * 180 / Math.PI;
-            if (profileAngle > 90) profileAngle -= 180;
+            // The ONE rule: sample index -> degrees -> flipped by 180 above 90. Shared with the
+            // parametric export section (TPNA_V2.Domain.SectionProfileAngle) so the two paths
+            // cannot drift; i1 is still found here because minW also feeds the round gate above
+            // and d1/d2 below.
+            profileAngle = SectionProfileAngle.FromMinimumIndex(i1, Rays);
         }
 
         return new SectionObservation(family, d1, d2, wall1, wall2, profileAngle,

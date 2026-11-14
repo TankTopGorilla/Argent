@@ -17,6 +17,13 @@
     <PackageReference Include="OcctSharp" Version="8.0.1-preview.85" />
   </ItemGroup>
 
+  <!-- The import suite proves the export's section DECISION (PartExporter.SectionFromParametric)
+       and its instrumentation directly; both are internal on purpose so no caller outside this
+       slice can construct an export section by hand. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="TPNA_V2.Geometry.ImportTests" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\TPNA_V2.Domain\TPNA_V2.Domain.csproj" />
     <!-- Occt-free observation/mapping records + ContourEvidence + DomainMapper live in
