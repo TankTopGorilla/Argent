@@ -641,6 +641,24 @@ correct and are now pinned. 50-part job **2.15 s** (~30 ms/part).
 licence files, no stale `Occt.NET.dll`): `--selftest` PASS; SQ 4 stocks/19 solids in **2.0 s** (the
 same run that timed out at 300 s the day before); 45×45×2, 60×40×3.2 and 32×2 all `written == stocks`
 in 1.2–1.9 s; **PIPE re-proven 5 solids, 553 481.590 mm³, worst pairwise common volume 0 mm³**.
+
+Every exported stock was then re-read and checked pairwise with `BRepAlgoAPI_Common` (`scratch/final-accept`,
+a controller-written probe that bypasses the one-part-per-file import guard because a stock file is
+deliberately multi-root). All disjoint, all counts exact:
+
+| Stock file | solids | volume mm³ | worst pairwise common |
+|---|---:|---:|---:|
+| `RoundPipe-32x2_1_001` (coped) | 5 | 553 481.590 | **0** |
+| `RectangularTube-40x40x4_1_001` | 4 | 3 123 211.253 | **0** |
+| `RectangularTube-40x40x4_1_002` | 5 | — | **0** |
+| `RectangularTube-40x40x4_1_003` | 6 | — | **0** |
+| `RectangularTube-40x40x4_1_004` | 4 | — | **0** |
+| `RectangularTube-45x45x2_1_001` | 4 | 500 548.668 | **0** |
+
+A first run of this table reported `VERDICT: FAIL` on all six — that was **my probe invoked with
+`expected=0`**, so only the count assertion failed while the load-bearing overlap check passed. Re-run
+with the true counts (4/5/6/4 from `export.json`), every stock passes. Recorded because a FAIL line in
+an acceptance log is exactly the kind of thing a later reader trusts without re-reading the command.
 The one PIPE export warning (`P3 placed section extents 32.000 × 35.327`) is pre-existing from
 `e7f374c` and comes from the coped end, not from the export change.
 
