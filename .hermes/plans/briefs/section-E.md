@@ -7,11 +7,31 @@
 
 ## Repo facts (do not re-derive)
 
-- Root: `C:/Users/Berke/Desktop/TPNA_V2`, branch `feat/occtsharp`. HEAD is whatever `git log -1` says.
+- Root: `C:/Users/Berke/Desktop/TPNA_V2`, branch `feat/occtsharp`, HEAD `2f30ce7`.
 - Shell is **git-bash** (POSIX); native tools need `C:/...` paths.
-- Baselines at phase D's commit — **confirm each yourself before you start**:
-  `ImportTests` 37, `Domain` 151, `Cli` 52, `Isolation` 68, `Desktop` 37,
-  `Geometry.IntegrationTests` **110 + phase D's new cases**.
+- **Baselines at phase D's commit — controller-verified, re-measure each yourself before you start:**
+  `Domain` **153**, `Import` **44**, `Cli` **52**, `Isolation` **68**, `Desktop` **37**,
+  `Geometry.IntegrationTests` **115**, of which **114 pass**.
+
+## KNOWN pre-existing failure — do NOT try to fix it
+
+`IsolatedWorkerRealTests.ProseJunkStepIsHandledInsideTheChildProcessOnly` expects `WorkerCrashed` and
+gets `LoadFailed`. The controller reproduced it with phase D's changes stashed, so it predates this
+work and is out of scope. **Report it as the single expected failure; do not "fix" it and do not
+weaken its assertion.** If any OTHER test fails, that is new and must be reported, not worked around.
+
+## The stale-binary trap that cost the controller two cycles today
+
+`dotnet test --no-build` will happily run a `Geometry.dll` from 13 minutes ago while you debug a fix
+that IS working. Before any measurement that matters:
+
+```bash
+dotnet build tests/TPNA_V2.Geometry.IntegrationTests -c Release   # not just the worker
+dotnet build src/TPNA_V2.Recognition.Worker -c Release            # worker carries its own copy
+```
+
+Check with `ls -la --time-style=+%H:%M:%S <dll>` that the timestamp is newer than your edit. Do not
+report a number you did not confirm against a fresh DLL.
 
 ## Mandated first step
 
@@ -21,33 +41,51 @@ exists.** Report its path.
 
 ## Your job — four parts
 
-### 1. Retire what the contour path made redundant (only what is provably dead)
+### 1. Retire what the contour path made redundant — **the controller already checked this**
 
-Candidates, in order of confidence. For each, **grep for callers and tests first** and put the grep
-output in your sub-plan before deleting anything:
+I grepped both candidates at `2f30ce7` before briefing you. **Neither is dead.** Do not delete them
+on the assumption that they are; verify the specific reachability question below and record your
+finding either way.
 
-| Candidate | Why it may be dead | Check |
+| Candidate | Call site | Reachable? |
 |---|---|---|
-| `PartRecognizer.MaxSectionFaces` + its pre-screen block | the contour classifier refuses multi-interval by loop count, which is the semantic verdict | does the face-count screen still fire for any supported part? If it now shadows the contour path for a shape the contour could classify, **keep it** and say why |
-| the multi-interval ray probe `SolidMeasurement.HasMultipleMaterialIntervals` | it is only reached if sigma survives the contour refusal | grep its callers; if unreachable, delete; if reachable, keep and document |
+| `PartRecognizer.MaxSectionFaces` + pre-screen (lines ~193–208) | fires when the face census AND the contour both refused | **Yes.** It is the fast refusal for a 257-face sigma before any axis/scan work. |
+| `SolidMeasurement.HasMultipleMaterialIntervals` (called at ~line 266) | runs on the ray path for parts **under** 64 faces that both cheap readers refused | **Yes**, by construction — but is it reachable *for any real fixture*? |
 
-**Do not delete on suspicion.** A path that still fires for one real input is not dead, and deleting it
-turns a refusal into a 4-minute scan. If you cannot prove a path unreachable, leave it and record why
-in the sub-plan.
+**The one honest question to answer:** after the contour reader exists, is
+`HasMultipleMaterialIntervals` reachable by any fixture? If a part survives the face screen (<64 faces),
+is refused by the census, and is refused by the contour, does it then reach the probe?
+- If **no fixture reaches it**, that is a finding — say which stage refuses each fixture first, and
+  leave the code in place (it is a live safety net for unseen input; deleting it would turn a fast
+  refusal into a multi-minute scan for a shape nobody has measured yet).
+- If **some part reaches it**, report that part by name.
+
+Prefer keeping a cheap, reachable refusal over deleting it. "Unreachable by the current fixtures" is
+not "dead code" — these are guard rails for input we have not seen.
+
+Also check these, which are more likely to be genuinely stale:
+
+| Candidate | Question |
+|---|---|
+| `SectionSourceContour`'s `method=sectionCut` evidence token | is it still emitted and still useful, or did the census fix make the contour path rarely taken? |
+| the `censusReason` quoted into contour evidence ("the face census refused this part") | still accurate now that the census is fixed and refuses less often? |
+| `ContourSectionReader.Approximate` / `SamplesPerCurve` constants | used, or dead after wiring? |
 
 ### 2. Prove the full gate — the actual deliverable
 
 ```bash
-dotnet build src/TPNA_V2.Recognition.Worker -c Release    # MANDATORY: worker carries its own Geometry.dll
-dotnet test tests/TPNA_V2.Geometry.IntegrationTests -c Release --nologo > out/gate-final.log 2>&1
+dotnet build tests/TPNA_V2.Geometry.IntegrationTests -c Release
+dotnet build src/TPNA_V2.Recognition.Worker -c Release
+dotnet test tests/TPNA_V2.Geometry.IntegrationTests -c Release --no-build --nologo > out/gate-final.log 2>&1
 ```
 
 **Redirect to a file — never pipe through `grep`/`tail`.** Piping buffers until exit and hides all
 progress; the controller lost two 45+ minute runs to that this session.
 
-Report the exact `Passed! - Failed: ... - Total: ...` line and the wall clock. **Time budget: it should
-now be a few minutes, not 45.** If it is still > 15 minutes, that is a finding — say which test is slow
-and paste its duration; do not declare the phase green.
+Expected now: **115 total, 114 passed, 1 failed** (the known junk-STEP test). Report the exact
+`Passed! - Failed: ... - Total: ...` line and the wall clock. Measured at phase D: **56 s**. Time
+budget: a few minutes. If it is > 15 minutes, that is a finding — name the slow test and its duration
+rather than declaring the phase green.
 
 ### 3. Prove the plan is byte-identical
 
