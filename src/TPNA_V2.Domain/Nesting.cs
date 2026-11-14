@@ -118,7 +118,34 @@ public sealed record StockResult
 
     public ImmutableArray<Placement> Placements { get; }
 
-    public StockResult(int index, IEnumerable<Placement> placements)
+    /// <summary>
+    /// Length of the bar this stock was cut from (mm). <c>0</c> means the result does not record
+    /// it — a hand-built stock in a test, never a plan the nester produced.
+    /// </summary>
+    public double StockLengthMm { get; }
+
+    /// <summary>Usable span minus the used span: what is left of the bar (mm).</summary>
+    public double LeftoverMm { get; }
+
+    /// <summary>
+    /// The reusable part of <see cref="LeftoverMm"/>: the leftover itself when it reaches the job's
+    /// remnant threshold, otherwise 0 (Gap 3).
+    /// </summary>
+    public double RemnantMm { get; }
+
+    /// <summary>
+    /// The part of <see cref="LeftoverMm"/> that is too short to reuse: leftover below the remnant
+    /// threshold. <c>RemnantMm + WasteMm == LeftoverMm</c> for every stock the nester produced.
+    /// </summary>
+    public double WasteMm { get; }
+
+    public StockResult(
+        int index,
+        IEnumerable<Placement> placements,
+        double stockLengthMm = 0,
+        double leftoverMm = 0,
+        double remnantMm = 0,
+        double wasteMm = 0)
     {
         if (index < 1)
             throw new ArgumentException("Stock index must be 1-based.", nameof(index));
@@ -129,11 +156,29 @@ public sealed record StockResult
             throw new ArgumentException("A stock result needs at least one placement.", nameof(placements));
         if (collected.Select(p => p.InstanceId).Distinct().Count() != collected.Length)
             throw new ArgumentException("A stock result cannot place the same instance twice.");
+        if (!double.IsFinite(stockLengthMm) || stockLengthMm < 0)
+            throw new ArgumentException("Stock length must be finite and non-negative.", nameof(stockLengthMm));
+        if (!double.IsFinite(leftoverMm) || leftoverMm < 0
+            || !double.IsFinite(remnantMm) || remnantMm < 0
+            || !double.IsFinite(wasteMm) || wasteMm < 0)
+            throw new ArgumentException("Leftover, remnant and waste must be finite and non-negative.");
+        if (Math.Abs(leftoverMm - (remnantMm + wasteMm)) > LengthMath.EpsilonMm)
+        {
+            throw new ArgumentException(
+                $"Remnant and waste must add up to the leftover (got {remnantMm} + {wasteMm} != {leftoverMm}).");
+        }
 
         Index = index;
         Placements = collected;
+        StockLengthMm = stockLengthMm;
+        LeftoverMm = leftoverMm;
+        RemnantMm = remnantMm;
+        WasteMm = wasteMm;
     }
 }
+
+/// <summary>Bars of one length a plan consumed: the answer to "how many 6 m bars does this job take".</summary>
+public sealed record StockConsumption(double LengthMm, int Count);
 
 /// <summary>
 /// Nesting result of one job: every part instance is placed exactly once across
@@ -144,6 +189,13 @@ public sealed record NestResult
     public JobId Job { get; }
     public ImmutableArray<StockResult> Stocks { get; }
     public ImmutableArray<PartInstanceId> UnplacedInstanceIds { get; }
+
+    /// <summary>
+    /// Bars consumed per length, ascending. Derived from <see cref="Stocks"/> — one stock row is
+    /// one consumed bar — so it cannot disagree with the plan or double count. Empty for a
+    /// hand-built result whose stocks do not record their bar length.
+    /// </summary>
+    public ImmutableArray<StockConsumption> ConsumedByLength { get; }
 
     public NestResult(
         JobId job,
@@ -171,5 +223,11 @@ public sealed record NestResult
         Job = job;
         Stocks = collectedStocks;
         UnplacedInstanceIds = collectedUnplaced;
+        ConsumedByLength = collectedStocks
+            .Where(s => s.StockLengthMm > 0)
+            .GroupBy(s => s.StockLengthMm)
+            .OrderBy(g => g.Key)
+            .Select(g => new StockConsumption(g.Key, g.Count()))
+            .ToImmutableArray();
     }
 }

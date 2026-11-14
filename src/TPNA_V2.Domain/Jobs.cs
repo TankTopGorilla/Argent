@@ -30,6 +30,24 @@ public sealed record JobSettings
     public double KerfMm { get; }
 
     /// <summary>
+    /// What is on the rack: the bar lengths the nester may open, and how many of each. When the
+    /// caller supplies none this is <see cref="StockInventory.Unlimited"/> at
+    /// <see cref="StockLengthMm"/>, which is exactly the pre-inventory behaviour (one length, as
+    /// many bars as the job needs). <see cref="StockLengthMm"/> stays the reference length of the
+    /// run and the bar length of that default inventory; <see cref="Inventory"/> is authoritative
+    /// for the nester.
+    /// </summary>
+    public StockInventory Inventory { get; }
+
+    /// <summary>
+    /// Leftover at a bar's right-hand end that is worth putting back on the rack. At or above this
+    /// length the leftover is a remnant; below it, it is waste (Gap 3). Default 300 mm — a policy
+    /// default, not a measurement: it is the length below which this shop treats an offcut as
+    /// scrap rather than stock. It is a setting, so a shop with a different rack rule changes it.
+    /// </summary>
+    public double RemnantThresholdMm { get; }
+
+    /// <summary>
     /// Separation required between two separately-cut neighbouring parts: the requested
     /// clearance plus the material the cut removes before the next part begins.
     /// </summary>
@@ -41,7 +59,9 @@ public sealed record JobSettings
         double interPartGapMm,
         double rightClampDeadzoneMm,
         bool allowCommonCuts = false,
-        double kerfMm = 0)
+        double kerfMm = 0,
+        StockInventory? inventory = null,
+        double remnantThresholdMm = 300)
     {
         if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
             throw new ArgumentException("Stock length must be finite and positive.", nameof(stockLengthMm));
@@ -55,6 +75,8 @@ public sealed record JobSettings
                 "Start gap + right clamp deadzone must leave a positive usable span " +
                 $"(got {startGapMm} + {rightClampDeadzoneMm} >= {stockLengthMm}).");
         }
+        if (!double.IsFinite(remnantThresholdMm) || remnantThresholdMm < 0)
+            throw new ArgumentException("Remnant threshold must be finite and non-negative.", nameof(remnantThresholdMm));
 
         StockLengthMm = stockLengthMm;
         StartGapMm = startGapMm;
@@ -62,13 +84,21 @@ public sealed record JobSettings
         RightClampDeadzoneMm = rightClampDeadzoneMm;
         AllowCommonCuts = allowCommonCuts;
         KerfMm = kerfMm;
+        Inventory = inventory ?? StockInventory.Unlimited(stockLengthMm);
+        RemnantThresholdMm = remnantThresholdMm;
     }
 
+    /// <summary>X where the right clamp exclusion starts on a bar of <paramref name="stockLengthMm"/>.</summary>
+    public double RightClampStartFor(double stockLengthMm) => stockLengthMm - RightClampDeadzoneMm;
+
+    /// <summary>Usable span of a bar of <paramref name="stockLengthMm"/>: [StartGapMm, length − clamp].</summary>
+    public double UsableLengthFor(double stockLengthMm) => stockLengthMm - StartGapMm - RightClampDeadzoneMm;
+
     /// <summary>X where the right clamp exclusion starts: [RightClampStartMm, StockLengthMm].</summary>
-    public double RightClampStartMm => StockLengthMm - RightClampDeadzoneMm;
+    public double RightClampStartMm => RightClampStartFor(StockLengthMm);
 
     /// <summary>Usable span for part geometry: [StartGapMm, RightClampStartMm].</summary>
-    public double UsableLengthMm => StockLengthMm - StartGapMm - RightClampDeadzoneMm;
+    public double UsableLengthMm => UsableLengthFor(StockLengthMm);
 
     private static void ValidateNonNegative(double value, string paramName)
     {

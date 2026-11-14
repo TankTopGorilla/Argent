@@ -103,6 +103,10 @@ public sealed class SetupViewModel : ObservableObject
         }
     }
 
+    // TODO(gap-3): this screen still edits ONE stock length (an unlimited supply of it). The
+    // domain, the nester, the CLI (--stock-batch) and the reports already plan against a real
+    // rack with finite counts and reusable remnants; the missing piece is a list of stock rows
+    // here, persisted through AppSettings. See .hermes/plans/briefs/gap-3.md.
     public double StockLengthMm
     {
         get => _stockLengthMm;

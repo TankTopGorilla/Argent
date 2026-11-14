@@ -63,15 +63,22 @@ public static class Nester
         int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm,
         CommonCutPair? CommonCut);
 
+    /// <summary>One open bar: its fit state plus the length of the bar it was cut from.</summary>
+    private readonly record struct AllocatedTube(TubePlan Plan, double StockLengthMm);
+
     private static NestOutcome RunJob(
         Job job,
         List<(PartInstance Instance, double Length)> order,
         FitMode mode,
         IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
     {
-        var tubes = new List<TubePlan>();
+        var tubes = new List<AllocatedTube>();
         var placements = new List<PlanSlot>();
         var unplaced = ImmutableArray.CreateBuilder<UnplacedPart>();
+
+        // What the rack still has, per declared batch. int.MaxValue stays MaxValue: an unlimited
+        // batch is never counted down to a shortage.
+        int[] remaining = job.Settings.Inventory.Batches.Select(b => b.Count).ToArray();
 
         foreach ((PartInstance instance, double length) in order)
         {
@@ -81,7 +88,7 @@ public static class Nester
 
             for (int t = 0; t < tubes.Count; t++)
             {
-                if (!tubes[t].TryFindStart(length, mode, out double start, out double residual))
+                if (!tubes[t].Plan.TryFindStart(length, mode, out double start, out double residual))
                     continue;
 
                 if (chosen < 0 || residual < chosenResidual - LengthMath.EpsilonMm)
@@ -97,27 +104,21 @@ public static class Nester
 
             if (chosen < 0)
             {
-                var tube = new TubePlan(
-                    job.Settings.StartGapMm,
-                    job.Settings.RightClampStartMm,
-                    job.Settings.InterPartGapMm,
-                    job.Settings.KerfMm);
-                if (!tube.TryFindStart(length, FitMode.FirstFit, out double start, out _))
+                if (!TryOpenStock(job, remaining, length, out int batch, out AllocatedTube tube, out double start, out string reason))
                 {
-                    unplaced.Add(new UnplacedPart(
-                        instance.Id,
-                        length,
-                        $"part length {length.ToString("F3", CultureInfo.InvariantCulture)} mm does not fit the usable stock span " +
-                        $"{job.Settings.UsableLengthMm.ToString("F3", CultureInfo.InvariantCulture)} mm"));
+                    unplaced.Add(new UnplacedPart(instance.Id, length, reason));
                     continue;
                 }
+
+                if (remaining[batch] != int.MaxValue)
+                    remaining[batch]--;
 
                 tubes.Add(tube);
                 chosen = tubes.Count - 1;
                 chosenStart = start;
             }
 
-            tubes[chosen].Add(chosenStart, length);
+            tubes[chosen].Plan.Add(chosenStart, length);
             placements.Add(new PlanSlot(chosen, instance.Id, chosenStart, length, null));
         }
 
@@ -155,6 +156,87 @@ public static class Nester
         }
 
         return Build(job, tubes, placements, unplaced.ToImmutable());
+    }
+
+    /// <summary>
+    /// Opens a bar from the rack. The shortest bar that can physically take the part and still has
+    /// stock wins: a workshop uses the offcut before cutting a new full bar, so the preference is
+    /// by bar length and never by the inventory's declaration order.
+    ///
+    /// <para>When nothing can be opened the reason names the shortage — every bar that could have
+    /// taken the part is used up, or the part is longer than the longest bar. A part is never
+    /// placed on a bar the rack does not have.</para>
+    /// </summary>
+    private static bool TryOpenStock(
+        Job job,
+        int[] remaining,
+        double partLengthMm,
+        out int openedBatch,
+        out AllocatedTube tube,
+        out double startMm,
+        out string reason)
+    {
+        openedBatch = -1;
+        tube = default;
+        startMm = 0;
+        reason = string.Empty;
+
+        StockInventory inventory = job.Settings.Inventory;
+
+        // Ascending by bar length; a stable tie-break keeps the plan deterministic when two
+        // batches are (illegally) the same length.
+        var feasible = new List<(int Batch, TubePlan Plan, double Start)>(inventory.Batches.Length);
+        foreach (int batch in Enumerable.Range(0, inventory.Batches.Length)
+                     .OrderBy(i => inventory.Batches[i].LengthMm)
+                     .ThenBy(i => i))
+        {
+            if (!TryNewTube(job.Settings, inventory.Batches[batch].LengthMm, out TubePlan plan))
+                continue;
+            if (plan.TryFindStart(partLengthMm, FitMode.FirstFit, out double start, out _))
+                feasible.Add((batch, plan, start));
+        }
+
+        foreach ((int batch, TubePlan plan, double start) in feasible)
+        {
+            if (remaining[batch] <= 0)
+                continue;
+
+            openedBatch = batch;
+            tube = new AllocatedTube(plan, inventory.Batches[batch].LengthMm);
+            startMm = start;
+            return true;
+        }
+
+        reason = feasible.Count == 0
+            ? TooLongReason(job.Settings, inventory, partLengthMm)
+            : "no stock available: " + inventory.DescribeExhausted();
+        return false;
+    }
+
+    /// <summary>A fresh bar of the given length, or false when the settings leave it no usable span.</summary>
+    private static bool TryNewTube(JobSettings settings, double stockLengthMm, out TubePlan plan)
+    {
+        plan = null!;
+
+        double usableEnd = settings.RightClampStartFor(stockLengthMm);
+        if (!double.IsFinite(usableEnd) || usableEnd <= settings.StartGapMm)
+            return false;
+
+        plan = new TubePlan(settings.StartGapMm, usableEnd, settings.InterPartGapMm, settings.KerfMm);
+        return true;
+    }
+
+    /// <summary>"This part fits no bar we have, and the longest one is N mm."</summary>
+    private static string TooLongReason(JobSettings settings, StockInventory inventory, double partLengthMm)
+    {
+        if (inventory.IsEmpty)
+            return "no stock available: " + inventory.DescribeExhausted();
+
+        double longest = inventory.LongestMm;
+        return
+            $"part length {partLengthMm.ToString("F3", CultureInfo.InvariantCulture)} mm does not fit any stock: " +
+            $"the longest bar is {longest.ToString("0.###", CultureInfo.InvariantCulture)} mm " +
+            $"(usable span {settings.UsableLengthFor(longest).ToString("F3", CultureInfo.InvariantCulture)} mm)";
     }
 
     private static NestOutcome RunRandomized(
@@ -204,7 +286,12 @@ public static class Nester
         {
             double used = stock.Placements.Max(p => p.StartXMm + lengths[p.InstanceId])
                           - stock.Placements.Min(p => p.StartXMm);
-            waste += Math.Max(0, job.Settings.UsableLengthMm - used);
+
+            // A mixed rack wastes against each bar's own span, not the run's reference length.
+            double usable = stock.StockLengthMm > 0
+                ? job.Settings.UsableLengthFor(stock.StockLengthMm)
+                : job.Settings.UsableLengthMm;
+            waste += Math.Max(0, usable - used);
         }
 
         return (outcome.Result.UnplacedInstanceIds.Length, outcome.Result.Stocks.Length, Math.Round(waste, 6));
@@ -212,16 +299,20 @@ public static class Nester
 
     private static NestOutcome Build(
         Job job,
-        List<TubePlan> tubes,
+        List<AllocatedTube> tubes,
         List<PlanSlot> placements,
         ImmutableArray<UnplacedPart> unplaced)
     {
+        JobSettings settings = job.Settings;
         var stocks = new List<StockResult>(tubes.Count);
         for (int t = 0; t < tubes.Count; t++)
         {
-            List<Placement> stockPlacements = placements
+            List<PlanSlot> slots = placements
                 .Where(p => p.TubeIndex == t)
                 .OrderBy(p => p.StartMm)
+                .ToList();
+
+            List<Placement> stockPlacements = slots
                 .Select(p => new Placement(
                     p.InstanceId,
                     PlacementTransform.StockFrame(p.StartMm),
@@ -229,7 +320,42 @@ public static class Nester
                     p.StartMm))
                 .ToList();
 
-            stocks.Add(new StockResult(stocks.Count + 1, stockPlacements));
+            // What the bar actually gives up: the part solids plus the real separation between
+            // neighbouring stations. A merged boundary is one kerf, a separate cut is gap + kerf,
+            // so the span is read from the placements, never from a stored total.
+            double used = slots.Sum(s => s.LengthMm);
+            for (int i = 1; i < slots.Count; i++)
+                used += slots[i].StartMm - (slots[i - 1].StartMm + slots[i - 1].LengthMm);
+
+            double stockLengthMm = tubes[t].StockLengthMm;
+            double leftover = Math.Max(0, settings.UsableLengthFor(stockLengthMm) - used);
+            double remnant = leftover >= settings.RemnantThresholdMm ? leftover : 0;
+
+            stocks.Add(new StockResult(
+                stocks.Count + 1,
+                stockPlacements,
+                stockLengthMm,
+                leftover,
+                remnant,
+                leftover - remnant));
+        }
+
+        // The plan may never claim more bars than the rack declared: consumption is derived from
+        // the stocks, so this is the one place a mis-accounted batch could hide.
+        foreach (IGrouping<double, StockResult> byLength in stocks.GroupBy(s => s.StockLengthMm))
+        {
+            StockBatch? batch = settings.Inventory.Batches.FirstOrDefault(b => b.LengthMm == byLength.Key);
+            if (batch is null)
+            {
+                throw new InvalidOperationException(
+                    $"nesting opened a {byLength.Key} mm bar that the inventory does not declare");
+            }
+
+            if (!batch.IsUnlimited && byLength.Count() > batch.Count)
+            {
+                throw new InvalidOperationException(
+                    $"nesting consumed {byLength.Count()} bars of {byLength.Key} mm from a batch of {batch.Count}");
+            }
         }
 
         var placed = placements.Select(p => p.InstanceId).ToHashSet();

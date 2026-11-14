@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using TPNA_V2.Application;
+using TPNA_V2.Domain;
 
 [assembly: InternalsVisibleTo("TPNA_V2.Cli.Tests")]
 
@@ -11,7 +13,8 @@ internal static class Program
     /// <summary>The complete option surface; anything else is a usage error (exit 2), never ignored.</summary>
     private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--parts", "--cutting-list", "--stock", "--gap", "--start-gap", "--clamp",
+        "--parts", "--cutting-list", "--stock", "--stock-batch", "--remnant-min",
+        "--gap", "--start-gap", "--clamp",
         "--strategy", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
         "--kerf",
     };
@@ -79,6 +82,7 @@ internal static class Program
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var repairs = new List<string>();
+        var stockBatches = new List<string>();
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -93,6 +97,8 @@ internal static class Program
             string value = args[++i];
             if (key.Equals("--repair", StringComparison.OrdinalIgnoreCase))
                 repairs.Add(value);
+            else if (key.Equals("--stock-batch", StringComparison.OrdinalIgnoreCase))
+                stockBatches.Add(value);
             else
                 values[key] = value;
         }
@@ -128,10 +134,16 @@ internal static class Program
         if (!double.IsFinite(kerf) || kerf < 0)
             throw new ArgumentException("--kerf must be finite and non-negative");
 
+        ImmutableArray<StockBatch> batches = ParseStockBatches(stockBatches, values);
+
+        double remnantMin = Number("--remnant-min", 300);
+        if (!double.IsFinite(remnantMin) || remnantMin < 0)
+            throw new ArgumentException("--remnant-min must be finite and non-negative");
+
         return new PrototypeOptions(
             PartsDirectory: Path.GetFullPath(Required("--parts")),
             CuttingListPath: Path.GetFullPath(Required("--cutting-list")),
-            StockLengthMm: Number("--stock", 6000),
+            StockLengthMm: batches.IsDefaultOrEmpty ? Number("--stock", 6000) : batches.Max(b => b.LengthMm),
             StartGapMm: Number("--start-gap", 0),
             InterPartGapMm: Number("--gap", 3),
             RightClampDeadzoneMm: Number("--clamp", 0),
@@ -141,7 +153,67 @@ internal static class Program
             Timeout: timeout,
             OutputDirectory: Path.GetFullPath(values.TryGetValue("--out", out string? o) ? o : "out"),
             AllowCommonCuts: commonCuts,
-            KerfMm: kerf);
+            KerfMm: kerf,
+            StockBatches: batches,
+            RemnantThresholdMm: remnantMin);
+    }
+
+    /// <summary>
+    /// <c>--stock-batch 6000x4</c> declares four 6 m bars; <c>--stock-batch 6000</c> declares the
+    /// length with no count, which is the unlimited default. The flag repeats, once per length.
+    /// </summary>
+    private static ImmutableArray<StockBatch> ParseStockBatches(
+        List<string> raw, Dictionary<string, string> values)
+    {
+        if (raw.Count == 0)
+            return default;
+
+        if (values.ContainsKey("--stock"))
+        {
+            throw new ArgumentException(
+                "--stock and --stock-batch cannot be combined: --stock is the unlimited single-length " +
+                "shorthand, --stock-batch declares what is on the rack");
+        }
+
+        var batches = ImmutableArray.CreateBuilder<StockBatch>(raw.Count);
+        foreach (string spec in raw)
+        {
+            string[] parts = spec.Split('x', 'X', '*');
+            if (parts.Length > 2
+                || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double length))
+            {
+                throw new ArgumentException(
+                    $"--stock-batch must be <length>x<count> (e.g. 6000x4) or <length> for unlimited (got '{spec}')");
+            }
+
+            if (!double.IsFinite(length) || length <= 0)
+                throw new ArgumentException($"--stock-batch length must be finite and positive (got '{spec}')");
+
+            int count = int.MaxValue;
+            if (parts.Length == 2)
+            {
+                if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out count)
+                    || count < 1)
+                {
+                    throw new ArgumentException(
+                        $"--stock-batch count must be a positive integer (got '{spec}')");
+                }
+            }
+
+            batches.Add(new StockBatch(length, count));
+        }
+
+        // The rack itself rejects two rows of the same length; name the option that caused it.
+        try
+        {
+            _ = new StockInventory(batches);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException("--stock-batch " + ex.Message);
+        }
+
+        return batches.ToImmutable();
     }
 
     private static void PrintUsage()
@@ -169,7 +241,11 @@ internal static class Program
                                        ',' or ';', decimal comma, Profile optional)
 
             Optional:
-              --stock <mm>             stock length (default 6000)
+              --stock <mm>             stock length, unlimited supply (default 6000)
+              --stock-batch <l>x<n>    what is on the rack, once per length (e.g. 6000x4 12000x2);
+                                       <l> alone means unlimited. Cannot be combined with --stock.
+              --remnant-min <mm>       shortest leftover that goes back on the rack as an offcut
+                                       (default 300); shorter leftovers are waste
               --gap <mm>               inter-part gap (default 3)
               --kerf <mm>              cut width removed at every cut (default 0)
               --start-gap <mm>         start clearance (default 0)

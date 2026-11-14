@@ -114,7 +114,8 @@ public static class HtmlReportWriter
     private static void AppendStock(
         StringBuilder sb, JobReport job, StockRow stock, PrototypeRunSettings settings, int section)
     {
-        double stockLength = settings.StockLengthMm;
+        // A mixed rack draws each bar to its own length; a single-length plan is unchanged.
+        double stockLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : settings.StockLengthMm;
         PlacedRow[] rows = stock.Placements.OrderBy(p => p.StartMm).ToArray();
         double used = rows.Sum(p => p.LengthMm);
         double utilization = stockLength <= 0 ? 0 : used / stockLength;
@@ -224,8 +225,14 @@ public static class HtmlReportWriter
         El(sb, "</table>");
 
         double usable = stockLength - settings.StartGapMm - settings.RightClampDeadzoneMm;
+        // A classified stock says whether its offcut is worth putting back (Gap 3); an
+        // unclassified, hand-built row keeps the pre-Gap-3 sentence.
+        double reusable = stock.RemnantMm ?? stock.WasteMm;
+        string remnantLabel = stock.RemnantMm is double remnant && remnant <= 0
+            ? $"Waste at the right-hand end: <b>{Mm3(stock.WasteMm)} mm</b>"
+            : $"Remnant at the right-hand end: <b>{Mm3(reusable)} mm</b>";
         El(sb,
-            $"<p class=\"remnant\">Remnant at the right-hand end: <b>{Mm3(stock.WasteMm)} mm</b> " +
+            $"<p class=\"remnant\">{remnantLabel} " +
             $"({Mm3(usable)} mm usable - {Mm3(Math.Max(0, usable - stock.WasteMm))} mm used).</p>");
     }
 

@@ -459,6 +459,58 @@ public class PlanDocumentTests
         }
     }
 
+    [Fact]
+    public void A_plan_with_inventory_and_remnant_keys_still_loads_for_export()
+    {
+        // Gap 3 adds stockInventory/remnantThresholdMm/consumed/leftoverMm/remnantMm to plan.json.
+        // `tpna export` reads placements and source paths only, so the new keys must be ignored —
+        // proven here against a plan the only writer actually produced, not a hand-written one.
+        var rows = ImmutableArray.Create(
+            new PlacedRow("A#1", "A", 1000, 0),
+            new PlacedRow("A#2", "A", 1000, 1003));
+        var job = new JobReport(
+            "J1", "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(
+                1, rows, WasteMm: 3997, CommonCutCount: 0, RemnantMm: 3997, StockLengthMm: 6000)),
+            ImmutableArray<UnplacedPart>.Empty,
+            0.33,
+            ImmutableArray.Create(new StockConsumption(6000, 1)));
+        var result = new PrototypeResult(
+            new PrototypeRunSettings(
+                "best-fit", 6000, 0, 3, 0, "STEP", 0,
+                Inventory: StockInventory.Of(new StockBatch(6000, 2), new StockBatch(12000, 1)),
+                RemnantThresholdMm: 300),
+            ImmutableArray.Create(new DefinitionReport(
+                "A", "A", SourceA, 2, 1000, 1000, true,
+                ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.Contains("\"count\": 2", json);
+
+            ExportPlan plan = PlanDocument.Load(Path.Combine(directory, "plan.json"));
+            PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+            Assert.Equal(2, stock.Placements.Length);
+            Assert.Equal(1003, stock.Placements[1].StartMm);
+
+            ExportRequest request = ExportService.BuildRequest(plan, directory);
+            ExportStockDto exportStock = Assert.Single(request.Stocks);
+            Assert.Equal(2, exportStock.Items.Length);
+            Assert.Equal(SourceA, exportStock.Items[0].SourcePath);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>
     /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
     /// optional extra settings (each fragment must carry its own leading comma).

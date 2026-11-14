@@ -18,11 +18,28 @@ public sealed record PlacedRow(
     EndCutDto? RightEnd = null);
 
 /// <summary>
-/// One stock bar with its ordered placements, its unusable span and how many of its boundaries
-/// are shared cuts. <see cref="CommonCutCount"/> is a count only: the per-placement link is on
-/// <see cref="PlacedRow.CommonCutPartnerId"/>.
+/// One stock bar with its ordered placements, how much of the bar is left at its right-hand end,
+/// and how many of its boundaries are shared cuts. <see cref="WasteMm"/> keeps its historic meaning
+/// — the leftover span (usable length minus used span) — so every existing rendering and test keeps
+/// its number. <see cref="RemnantMm"/> splits that leftover: when the producer classified it, it is
+/// the reusable part (leftover at or above the job's remnant threshold) and
+/// <c>WasteMm − RemnantMm</c> is the part too short to reuse. <c>null</c> means "not classified" —
+/// a hand-built row — and the report then keeps the pre-Gap-3 wording.
 /// </summary>
-public sealed record StockRow(int Index, ImmutableArray<PlacedRow> Placements, double WasteMm, int CommonCutCount);
+public sealed record StockRow(
+    int Index,
+    ImmutableArray<PlacedRow> Placements,
+    double WasteMm,
+    int CommonCutCount,
+    double? RemnantMm = null,
+    double StockLengthMm = 0)
+{
+    /// <summary>The reusable offcut this bar returns to the rack (0 when below the threshold).</summary>
+    public double ReusableMm => RemnantMm ?? 0;
+
+    /// <summary>The part of the leftover that is too short to reuse.</summary>
+    public double PureWasteMm => Math.Max(0, WasteMm - ReusableMm);
+}
 
 /// <summary>One nested job.</summary>
 public sealed record JobReport(
@@ -30,7 +47,8 @@ public sealed record JobReport(
     string CrossSection,
     ImmutableArray<StockRow> Stocks,
     ImmutableArray<UnplacedPart> Unplaced,
-    double Utilization);
+    double Utilization,
+    ImmutableArray<StockConsumption> Consumed = default);
 
 /// <summary>One definition through the binding gate.</summary>
 public sealed record DefinitionReport(
@@ -55,7 +73,13 @@ public sealed record PrototypeRunSettings(
     double InterPartGapMm,
     double RightClampDeadzoneMm,
     string Format,
-    double KerfMm);
+    double KerfMm,
+    StockInventory? Inventory = null,
+    double RemnantThresholdMm = 300)
+{
+    /// <summary>The rack this run planned against; a null inventory is the unlimited single length.</summary>
+    public StockInventory EffectiveInventory => Inventory ?? StockInventory.Unlimited(StockLengthMm);
+}
 
 /// <summary>Everything one prototype run produced.</summary>
 public sealed record PrototypeResult(
@@ -74,6 +98,22 @@ public sealed record PrototypeResult(
 
     /// <summary>Boundaries on every stock that one cut serves for both neighbours.</summary>
     public int TotalCommonCuts => Jobs.Sum(j => j.Stocks.Sum(s => s.CommonCutCount));
+
+    /// <summary>Leftovers the plan returns to the rack as reusable offcuts (Gap 3).</summary>
+    public int TotalRemnants => Jobs.Sum(j => j.Stocks.Count(s => s.RemnantMm > 0));
+
+    /// <summary>Their total length (mm).</summary>
+    public double TotalRemnantMm => Jobs.Sum(j => j.Stocks.Sum(s => s.RemnantMm ?? 0));
+
+    /// <summary>Bars used per stock length across every job, ascending by length.</summary>
+    public ImmutableArray<StockConsumption> TotalConsumedByLength => Jobs
+        .SelectMany(j => j.Consumed.IsDefault
+            ? Enumerable.Empty<StockConsumption>()
+            : (IEnumerable<StockConsumption>)j.Consumed)
+        .GroupBy(c => c.LengthMm)
+        .OrderBy(g => g.Key)
+        .Select(g => new StockConsumption(g.Key, g.Sum(c => c.Count)))
+        .ToImmutableArray();
 
     /// <summary>Definitions, not instances, that the binding gate did not accept.</summary>
     public int TotalReview => Definitions.Count(d => !d.PlacementReady);

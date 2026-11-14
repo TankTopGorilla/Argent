@@ -25,13 +25,19 @@ public static class PrototypeRunner
 
         // Validate the run settings first: a bad --stock must fail in milliseconds, not after the
         // whole recognition batch has already run.
+        StockInventory? inventory = options.StockBatches.IsDefaultOrEmpty
+            ? null
+            : new StockInventory(options.StockBatches);
+
         var settings = new JobSettings(
             stockLengthMm: options.StockLengthMm,
             startGapMm: options.StartGapMm,
             interPartGapMm: options.InterPartGapMm,
             rightClampDeadzoneMm: options.RightClampDeadzoneMm,
             allowCommonCuts: options.AllowCommonCuts,
-            kerfMm: options.KerfMm);
+            kerfMm: options.KerfMm,
+            inventory: inventory,
+            remnantThresholdMm: options.RemnantThresholdMm);
 
         IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath);
         var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(rows.Count);
@@ -68,7 +74,9 @@ public static class PrototypeRunner
             options.InterPartGapMm,
             options.RightClampDeadzoneMm,
             options.Format,
-            options.KerfMm);
+            options.KerfMm,
+            Inventory: settings.Inventory,
+            RemnantThresholdMm: settings.RemnantThresholdMm);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, CuttingListRow Row)>();
@@ -271,11 +279,19 @@ public static class PrototypeRunner
 
             int sharedCuts = stock.Placements.Count(p => p.CommonCut is not null);
             used += stockUsed;
+
+            // The leftover, the reusable remnant and the waste are the nester's verdict on this
+            // bar: recomputing them here would let the report disagree with the plan.
             rows.Add(new StockRow(
-                stock.Index, placed, Math.Max(0, job.Settings.UsableLengthMm - stockUsed), sharedCuts));
+                stock.Index,
+                placed,
+                stock.LeftoverMm,
+                sharedCuts,
+                RemnantMm: stock.RemnantMm,
+                StockLengthMm: stock.StockLengthMm));
         }
 
-        double capacity = outcome.Result.Stocks.Length * job.Settings.UsableLengthMm;
+        double capacity = outcome.Result.Stocks.Sum(s => job.Settings.UsableLengthFor(s.StockLengthMm));
         double utilization = capacity <= 0 ? 0 : used / capacity;
 
         return new JobReport(
@@ -283,7 +299,8 @@ public static class PrototypeRunner
             label,
             rows.ToImmutableArray(),
             outcome.Unplaced,
-            utilization);
+            utilization,
+            outcome.Result.ConsumedByLength);
     }
 
     private static string CrossSectionLabel(CrossSectionIdentity identity)

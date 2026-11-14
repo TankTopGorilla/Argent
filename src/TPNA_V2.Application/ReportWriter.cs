@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Application;
 
@@ -33,6 +35,15 @@ public static class ReportWriter
         sb.AppendLine($"- review instances: **{result.TotalReviewQuantity}** ({result.TotalReview} definitions not placement-ready)");
         sb.AppendLine($"- inter-part gap: **{Compact(result.Settings.InterPartGapMm)}** mm");
         sb.AppendLine($"- kerf: **{Compact(result.Settings.KerfMm)}** mm");
+        sb.AppendLine($"- stock inventory: **{result.Settings.EffectiveInventory.Describe()}**");
+        if (result.TotalStocks > 0)
+        {
+            sb.AppendLine($"- bars used: {Bars(result.TotalConsumedByLength)}");
+            sb.AppendLine(
+                $"- remnants: **{Pieces(result.TotalRemnants)}, total {Mm3(result.TotalRemnantMm)} mm** " +
+                $"(leftovers of at least {Compact(result.Settings.RemnantThresholdMm)} mm go back on the rack)");
+        }
+
         sb.AppendLine();
 
         sb.AppendLine("## 1. Recognition and binding");
@@ -61,8 +72,10 @@ public static class ReportWriter
             sb.AppendLine($"### {Escape(job.JobId)} — {Escape(job.CrossSection)}");
             sb.AppendLine();
             sb.AppendLine($"stocks **{job.Stocks.Length}**, material utilization **{job.Utilization.ToString("P1", CultureInfo.InvariantCulture)}**{SharedCuts(job)}");
+            if (!job.Consumed.IsDefaultOrEmpty)
+                sb.AppendLine($"bars consumed: {Bars(job.Consumed)}");
             sb.AppendLine();
-            sb.AppendLine("| Stock | Part | Length (mm) | Start (mm) | End (mm) | Stock waste (mm) |");
+            sb.AppendLine("| Stock | Part | Length (mm) | Start (mm) | End (mm) | Stock leftover (mm) |");
             sb.AppendLine("|---:|---|---:|---:|---:|---:|");
             foreach (StockRow stock in job.Stocks)
             {
@@ -169,7 +182,9 @@ public static class ReportWriter
             foreach (StockRow stock in job.Stocks)
             {
                 sb.AppendLine();
-                sb.AppendLine($"### Stock {stock.Index} — {Escape(job.JobId)} · {Escape(job.CrossSection)}");
+                sb.AppendLine(stock.StockLengthMm > 0
+                    ? $"### Stock {stock.Index} ({Compact(stock.StockLengthMm)} mm) — {Escape(job.JobId)} · {Escape(job.CrossSection)}"
+                    : $"### Stock {stock.Index} — {Escape(job.JobId)} · {Escape(job.CrossSection)}");
                 sb.AppendLine();
                 sb.AppendLine("| Seq | Part | Length (mm) | Left cut | Right cut | Starts at (mm) | Ends at (mm) |");
                 sb.AppendLine("|----:|------|---:|---|---|---:|---:|");
@@ -184,12 +199,34 @@ public static class ReportWriter
                         $"{Mm3(row.StartMm)} | {Mm3(row.StartMm + row.LengthMm)} |");
                 }
 
-                // WasteMm is already the usable length minus the used span (PrototypeRunner
-                // computes it that way), so the remnant and its arithmetic cannot disagree.
+                // WasteMm is already the usable length minus the used span (the nester computes it
+                // from the placements), so the remnant and its arithmetic cannot disagree. A
+                // classified stock says which of the two the leftover is; a hand-built row without
+                // a classification keeps the pre-Gap-3 wording.
+                double barUsableMm = stock.StockLengthMm > 0
+                    ? stock.StockLengthMm - result.Settings.StartGapMm - result.Settings.RightClampDeadzoneMm
+                    : usableMm;
+                double usedMm = Math.Max(0, barUsableMm - stock.WasteMm);
                 sb.AppendLine();
-                sb.AppendLine(
-                    $"Remnant at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
-                    $"({Mm3(usableMm)} mm usable - {Mm3(Math.Max(0, usableMm - stock.WasteMm))} mm used).");
+                if (stock.RemnantMm is not double remnant)
+                {
+                    sb.AppendLine(
+                        $"Remnant at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
+                        $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used).");
+                }
+                else if (remnant > 0)
+                {
+                    sb.AppendLine(
+                        $"Remnant at the right-hand end: **{Mm3(remnant)} mm** " +
+                        $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used) — reusable, back on the rack.");
+                }
+                else
+                {
+                    sb.AppendLine(
+                        $"Waste at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
+                        $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used), below the " +
+                        $"{Compact(result.Settings.RemnantThresholdMm)} mm reusable minimum.");
+                }
             }
         }
     }
@@ -244,6 +281,14 @@ public static class ReportWriter
                 rightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
                 kerfMm = Round(result.Settings.KerfMm),
                 format = result.Settings.Format,
+                // What the plan was allowed to consume: one entry per bar length, `count: null`
+                // meaning unlimited. `tpna export` ignores both keys (it reads placements only).
+                stockInventory = result.Settings.EffectiveInventory.ByLength.Select(b => new
+                {
+                    lengthMm = Round(b.LengthMm),
+                    count = b.IsUnlimited ? (int?)null : b.Count,
+                }),
+                remnantThresholdMm = Round(result.Settings.RemnantThresholdMm),
             },
             totals = new
             {
@@ -252,6 +297,13 @@ public static class ReportWriter
                 blocked = result.TotalBlocked,
                 definitionsNotReady = result.TotalReview,
                 commonCuts = result.TotalCommonCuts,
+                remnants = result.TotalRemnants,
+                remnantMm = Round(result.TotalRemnantMm),
+                barsByLength = result.TotalConsumedByLength.Select(c => new
+                {
+                    lengthMm = Round(c.LengthMm),
+                    count = c.Count,
+                }),
             },
             definitions = result.Definitions.Select(d => new
             {
@@ -278,10 +330,21 @@ public static class ReportWriter
                 id = j.JobId,
                 crossSection = j.CrossSection,
                 utilization = Round(j.Utilization),
+                // The bars this job actually took from the rack, per length: the count the
+                // operator checks against the stock list.
+                consumed = (j.Consumed.IsDefaultOrEmpty
+                        ? Enumerable.Empty<StockConsumption>()
+                        : (IEnumerable<StockConsumption>)j.Consumed)
+                    .Select(c => new { lengthMm = Round(c.LengthMm), count = c.Count }),
                 stocks = j.Stocks.Select(s => new
                 {
                     index = s.Index,
-                    wasteMm = Round(s.WasteMm),
+                    // The bar this stock was cut from, so a mixed rack plan is readable.
+                    stockLengthMm = s.StockLengthMm > 0 ? Round(s.StockLengthMm) : (double?)null,
+                    // Leftover at the right-hand end, split into what is reusable and what is not.
+                    leftoverMm = Round(s.WasteMm),
+                    remnantMm = s.RemnantMm is double remnant ? Round(remnant) : (double?)null,
+                    wasteMm = Round(s.PureWasteMm),
                     placements = s.Placements.Select(p => new
                     {
                         instanceId = p.InstanceId,
@@ -328,6 +391,14 @@ public static class ReportWriter
         int shared = job.Stocks.Sum(s => s.CommonCutCount);
         return shared > 0 ? $", shared cuts **{shared}**" : string.Empty;
     }
+
+    /// <summary>"2 × 6000 mm, 1 × 12000 mm" — bars consumed, per length.</summary>
+    private static string Bars(ImmutableArray<StockConsumption> consumed) =>
+        consumed.IsDefaultOrEmpty
+            ? "—"
+            : string.Join(", ", consumed.Select(c => $"**{c.Count} × {Compact(c.LengthMm)} mm**"));
+
+    private static string Pieces(int count) => count == 1 ? "1 piece" : $"{count} pieces";
 
     private static double Round(double value) => Math.Round(value, 3);
 

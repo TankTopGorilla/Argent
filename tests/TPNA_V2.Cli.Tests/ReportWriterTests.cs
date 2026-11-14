@@ -281,6 +281,66 @@ public class ReportWriterTests
         Assert.DoesNotContain(DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), markdown);
     }
 
+    [Fact]
+    public void The_report_separates_remnants_from_waste_and_states_the_inventory()
+    {
+        // Gap 3: one bar keeps a 4000 mm offcut (a remnant at a 300 mm minimum), the other leaves
+        // 120 mm (waste). The report must say which is which instead of calling both "waste".
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 40x40x4",
+            ImmutableArray.Create(
+                new StockRow(
+                    1, ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0)),
+                    WasteMm: 4000, CommonCutCount: 0, RemnantMm: 4000, StockLengthMm: 6000),
+                new StockRow(
+                    2, ImmutableArray.Create(new PlacedRow("A#2", "A", 5880, 0)),
+                    WasteMm: 120, CommonCutCount: 0, RemnantMm: 0, StockLengthMm: 6000)),
+            ImmutableArray<UnplacedPart>.Empty,
+            Utilization: 0.57,
+            Consumed: ImmutableArray.Create(new StockConsumption(6000, 2)));
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray.Create(Ready("A", quantity: 2)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        Assert.Equal(1, result.TotalRemnants);
+        Assert.Equal(4000, result.TotalRemnantMm);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-report-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            string markdown = File.ReadAllText(Path.Combine(directory, "report.md"));
+            Assert.Contains("- stock inventory: **unlimited × 6000 mm**", markdown);
+            Assert.Contains("- bars used: **2 × 6000 mm**", markdown);
+            Assert.Contains("- remnants: **1 piece, total 4000.000 mm**", markdown);
+            Assert.Contains("bars consumed: **2 × 6000 mm**", markdown);
+            Assert.Contains("Remnant at the right-hand end: **4000.000 mm**", markdown);
+            Assert.Contains("Waste at the right-hand end: **120.000 mm**", markdown);
+            Assert.Contains("below the 300 mm reusable minimum", markdown);
+            Assert.Contains("### Stock 2 (6000 mm)", markdown);
+
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.Contains("\"stockInventory\"", json);
+            Assert.Contains("\"remnantThresholdMm\": 300", json);
+            Assert.Contains("\"leftoverMm\": 4000", json);
+            Assert.Contains("\"remnantMm\": 4000", json);
+            Assert.Contains("\"wasteMm\": 0", json);
+            Assert.Contains("\"stockLengthMm\": 6000", json);
+            Assert.Contains("\"consumed\": [", json);
+            Assert.Contains("\"remnants\": 1", json);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>
     /// One definition, one job, one stock of the given rows. Waste is the usable length minus
     /// the used span, computed the way <c>PrototypeRunner</c> computes it.

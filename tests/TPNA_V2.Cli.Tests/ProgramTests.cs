@@ -64,6 +64,35 @@ public class ProgramTests
         Assert.DoesNotContain("unknown option", stderr);
     }
 
+    [Theory]
+    [InlineData("6000x")]
+    [InlineData("abc")]
+    [InlineData("0x2")]
+    [InlineData("-6000x2")]
+    [InlineData("6000x0")]
+    [InlineData("6000x-2")]
+    [InlineData("6000x2x3")]
+    public async Task An_invalid_stock_batch_is_a_usage_error(string spec)
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--cutting-list", "y", "--stock-batch", spec);
+
+        Assert.Equal(2, exitCode);
+        // The option must be understood and its VALUE rejected, not the flag itself.
+        Assert.Contains("--stock-batch", stderr);
+        Assert.DoesNotContain("unknown option", stderr);
+    }
+
+    [Fact]
+    public async Task Stock_and_stock_batch_together_are_a_usage_error()
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--cutting-list", "y", "--stock", "6000", "--stock-batch", "6000x4");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("cannot be combined", stderr);
+    }
+
     [Fact]
     public async Task An_unknown_nest_option_is_still_a_usage_error()
     {
@@ -71,6 +100,18 @@ public class ProgramTests
 
         Assert.Equal(2, exitCode);
         Assert.Contains("unknown option '--bogus'", stderr);
+    }
+
+    [Fact]
+    public async Task A_duplicated_stock_batch_length_is_a_usage_error()
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--cutting-list", "y",
+            "--stock-batch", "6000x4", "--stock-batch", "6000x2");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--stock-batch", stderr);
+        Assert.Contains("6000", stderr);
     }
 
     [Fact]

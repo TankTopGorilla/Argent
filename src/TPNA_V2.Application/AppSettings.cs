@@ -16,6 +16,12 @@ public sealed record RecentJob(
 /// The last run's settings, as a host UI remembers them between sessions. Defaults match the CLI
 /// defaults so a first launch with no settings file behaves like an unflagged run. The recent-job
 /// history lives in the same record, so one file carries both.
+///
+/// <para>TODO(gap-3): a run can plan against a multi-length rack with finite counts
+/// (<c>--stock-batch</c>, <see cref="TPNA_V2.Domain.JobSettings.Inventory"/>), but this record still remembers a
+/// single <see cref="StockLengthMm"/>. Adding a <c>StockBatch[]</c> member here is the remaining
+/// settings/UI work named in .hermes/plans/briefs/gap-3.md; it is deliberately deferred so the old
+/// settings file keeps loading unchanged.</para>
 /// </summary>
 public sealed record AppSettings(
     string PartsDirectory = "",

@@ -43,6 +43,13 @@ public static class NestPlanValidator
         var placedIds = new HashSet<PartInstanceId>();
         foreach (StockResult stock in result.Stocks)
         {
+            // A bar's clamp sits at its own far end: a 12 m bar does not end where the 6 m
+            // reference length does. Hand-built stocks that do not record their length fall back
+            // to the job's single reference length, which is what every pre-inventory plan meant.
+            double rightClampStartMm = stock.StockLengthMm > 0
+                ? job.Settings.RightClampStartFor(stock.StockLengthMm)
+                : job.Settings.RightClampStartMm;
+
             List<Placement> ordered = stock.Placements.OrderBy(p => p.StartXMm).ToList();
             double previousEnd = double.NegativeInfinity;
             ImportedPartDefinition? previousDefinition = null;
@@ -75,14 +82,14 @@ public static class NestPlanValidator
                 }
 
                 double rightMaterial = start + length + EndProfileMath.RightStockOvershoot(definition.RightProfile);
-                if (!LengthMath.LessEquals(rightMaterial, job.Settings.RightClampStartMm))
+                if (!LengthMath.LessEquals(rightMaterial, rightClampStartMm))
                 {
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' ends at " +
                         $"{rightMaterial.ToString("F3", CultureInfo.InvariantCulture)} mm" +
                         DescribeProfileOffset(definition.RightProfile.Max, "right end-profile") +
                         $", beyond the right clamp boundary " +
-                        $"{job.Settings.RightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                        $"{rightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
                 if (i > 0)
