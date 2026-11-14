@@ -1,0 +1,183 @@
+using OcctSharp;
+
+namespace TPNA_V2.Geometry.ImportTests;
+
+/// <summary>
+/// SYNTHETIC solids for the Gap-5 shape tests — built in the test process from analytic sketch
+/// primitives (segments, circles, ellipses) extruded/revolved, plus boolean cuts for the welded
+/// and drilled cases. Nothing is read from <c>TestFiles/</c>: these are shapes the project has
+/// never seen, which is the point — the question is whether the classifiers make a SAFE decision
+/// on them, and a committed customer file cannot ask that question.
+/// <para>Every nominal below is the number the test asserts, not a value read back from a
+/// constant, so a change to a tolerance or a family rule cannot move both sides at once.</para>
+/// </summary>
+internal static class Gap5Solids
+{
+    private const double FaceTolerance = 1e-7;
+
+    /// <summary>D32x2 pipe: the OD and wall every tube case in this file is measured against.</summary>
+    public const double PipeOuterDiameterMm = 32.0;
+    public const double PipeWallMm = 2.0;
+
+    // ------------------------------------------------------------------ construction kit
+
+    private static SketchPoint2d P(double x, double y) => new(x, y);
+
+    private static SketchCurveChain2d Polygon(IReadOnlyList<SketchPoint2d> points)
+    {
+        var curves = new List<SketchCurve2d>(points.Count);
+        for (int i = 0; i < points.Count; i++)
+        {
+            curves.Add(SketchCurve2d.Segment(points[i], points[(i + 1) % points.Count]));
+        }
+
+        return SketchCurveChain2d.Create(curves, requireClosed: true, tolerance: FaceTolerance);
+    }
+
+    private static SketchCurveChain2d Circle(double cx, double cy, double radius) =>
+        SketchCurveChain2d.Create(new[] { SketchCurve2d.Circle(P(cx, cy), radius) },
+                                  requireClosed: true, tolerance: FaceTolerance);
+
+    private static SketchCurveChain2d Ellipse(double cx, double cy, double major, double minor) =>
+        SketchCurveChain2d.Create(new[] { SketchCurve2d.Ellipse(P(cx, cy), major, minor) },
+                                  requireClosed: true, tolerance: FaceTolerance);
+
+    /// <summary>Regular polygon, first vertex at angle 0.</summary>
+    private static SketchCurveChain2d RegularPolygon(int sides, double circumradius)
+    {
+        var points = new List<SketchPoint2d>(sides);
+        for (int i = 0; i < sides; i++)
+        {
+            double angle = i * 2 * Math.PI / sides;
+            points.Add(P(circumradius * Math.Cos(angle), circumradius * Math.Sin(angle)));
+        }
+
+        return Polygon(points);
+    }
+
+    private static Shape Extrude(
+        SketchCurveChain2d outer, IReadOnlyList<SketchCurveChain2d>? holes, double length) =>
+        SketchProfile2d.Create(outer, holes, FaceTolerance).Extrude(SketchPlane.XY, length);
+
+    /// <summary>A 3D planar face extruded along a direction: the boolean tool for an inclined cut.</summary>
+    private static Shape Prism(IReadOnlyList<GpPoint> polygon, GpVec direction)
+    {
+        Shape wire = ShapeFactory.CreatePolygonWire(polygon, close: true);
+        Shape face = ShapeFactory.CreatePlanarFace(wire);
+        return face.Extrude(direction);
+    }
+
+    // ------------------------------------------------------------------ the shapes
+
+    /// <summary>
+    /// Regular hexagon tube: 45 mm ACROSS CORNERS (circumradius 22.5, across flats 38.971), 3 mm
+    /// wall, 200 mm long. A well-defined section the domain has no profile for.
+    /// </summary>
+    public static Shape HexagonTube()
+    {
+        const double acrossCorners = 45.0, wall = 3.0, length = 200.0;
+        return Extrude(RegularPolygon(6, acrossCorners / 2),
+                       new[] { RegularPolygon(6, acrossCorners / 2 - wall) },
+                       length);
+    }
+
+    /// <summary>Elliptical tube: 50 x 30 mm outside, 2 mm wall, 200 mm long.</summary>
+    public static Shape OvalTube()
+    {
+        const double length = 200.0;
+        return Extrude(Ellipse(0, 0, 25, 15), new[] { Ellipse(0, 0, 23, 13) }, length);
+    }
+
+    /// <summary>Open section: C-channel 100 x 50 x 10, 300 mm long. A closed OUTLINE with NO bore.</summary>
+    public static Shape Channel()
+    {
+        const double length = 300.0;
+        var points = new List<SketchPoint2d>
+        {
+            P(0, 0), P(100, 0), P(100, 10), P(10, 10),
+            P(10, 40), P(100, 40), P(100, 50), P(0, 50),
+        };
+        return Extrude(Polygon(points), null, length);
+    }
+
+    /// <summary>Multi-cavity extrusion: 80 x 40 outside, two r12 bores, 300 mm long.</summary>
+    public static Shape TwoBore()
+    {
+        const double length = 300.0;
+        var points = new List<SketchPoint2d> { P(-40, -20), P(40, -20), P(40, 20), P(-40, 20) };
+        return Extrude(Polygon(points), new[] { Circle(-20, 0, 12), Circle(20, 0, 12) }, length);
+    }
+
+    /// <summary>
+    /// 40 x 40 x 4 square tube, 200 mm long, with ONE end bevelled 30 degrees: a wedge is cut from
+    /// the top end, so that end face is inclined by 40*tan(30) = 23.094 mm across the width.
+    /// </summary>
+    public static Shape BevelledSquareTube()
+    {
+        const double side = 40.0, wall = 4.0, length = 200.0, bevelDegrees = 30.0;
+        double drop = side * Math.Tan(bevelDegrees * Math.PI / 180.0);
+
+        var outer = new List<SketchPoint2d>
+        {
+            P(-side / 2, -side / 2), P(side / 2, -side / 2), P(side / 2, side / 2), P(-side / 2, side / 2),
+        };
+        var inner = new List<SketchPoint2d>
+        {
+            P(-side / 2 + wall, -side / 2 + wall), P(side / 2 - wall, -side / 2 + wall),
+            P(side / 2 - wall, side / 2 - wall), P(-side / 2 + wall, side / 2 - wall),
+        };
+        using Shape tube = Extrude(Polygon(outer), new[] { Polygon(inner) }, length);
+
+        var wedge = new List<GpPoint>
+        {
+            new(-side, -side / 2, length),
+            new(-side, side / 2, length),
+            new(-side, side / 2, length - drop),
+        };
+        using Shape tool = Prism(wedge, GpVec.Create(2 * side, 0, 0));
+        return tube.Cut(tool);
+    }
+
+    /// <summary>
+    /// D32 x 2 tube bent 90 degrees on a 100 mm centre-line radius: a real elbow, revolved from an
+    /// annular profile. Not prismatic in any direction.
+    /// </summary>
+    public static Shape BentTube()
+    {
+        const double od = 32.0, wall = 2.0, bendRadius = 100.0;
+        SketchProfile2d profile = SketchProfile2d.Create(
+            Circle(bendRadius, 0, od / 2), new[] { Circle(bendRadius, 0, od / 2 - wall) }, FaceTolerance);
+        return profile.Revolve(SketchPlane.XY, P(0, 0), SketchDirection2d.Create(0, 1), Math.PI / 2);
+    }
+
+    /// <summary>D32 tube with a 0.5 mm wall, 200 mm long.</summary>
+    public static Shape ThinWallPipe()
+    {
+        const double od = PipeOuterDiameterMm, wall = 0.5, length = 200.0;
+        return Extrude(Circle(0, 0, od / 2), new[] { Circle(0, 0, od / 2 - wall) }, length);
+    }
+
+    /// <summary>Solid round bar at the same OD: a round section with NO bore.</summary>
+    public static Shape SolidBar()
+    {
+        const double od = PipeOuterDiameterMm, length = 200.0;
+        return Extrude(Circle(0, 0, od / 2), null, length);
+    }
+
+    /// <summary>
+    /// D32 x 2 pipe, 300 mm long, with a D12 hole drilled through BOTH walls exactly at mid-span:
+    /// a real laser-cut feature that removes the bore exactly where the section cut is taken.
+    /// </summary>
+    public static Shape SideHolePipe()
+    {
+        const double od = PipeOuterDiameterMm, wall = PipeWallMm, length = 300.0, holeRadius = 6.0;
+
+        using Shape tube = Extrude(Circle(0, 0, od / 2), new[] { Circle(0, 0, od / 2 - wall) }, length);
+        using Shape drill = ShapeFactory.CreateCylinder(holeRadius, 4 * od);
+        using GpTrsf layAlongX = GpTrsf.Create(0, 0, 0, 0, 1, 0, Math.PI / 2);
+        using Shape rotated = drill.Transformed(layAlongX);
+        using GpTrsf raiseToMidSpan = GpTrsf.Create(0, 0, length / 2);
+        using Shape placed = rotated.Transformed(raiseToMidSpan);
+        return tube.Cut(placed);
+    }
+}

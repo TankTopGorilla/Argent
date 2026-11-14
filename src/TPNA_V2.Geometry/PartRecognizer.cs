@@ -27,6 +27,26 @@ public static class PartRecognizer
     /// </summary>
     internal const int MaxSectionFaces = 64;
 
+    /// <summary>
+    /// What one attempt at the contour path produced. Three outcomes, and the difference between
+    /// the last two is the whole safety argument of this path: a refusal that merely says "this
+    /// reader could not settle the part" may fall through to the established ray path, while a
+    /// refusal that is a VERDICT about the part may not — the ray width model would otherwise
+    /// fabricate the profile the cut just disproved (measured: hexagon -> RECT 38.971x44.138,
+    /// ellipse -> RECT 29.982x49.876, 90-degree elbow -> straight pipe 164.049 mm long).
+    /// </summary>
+    private enum ContourAttempt
+    {
+        /// <summary>A section was measured, classified and corroborated at a second station.</summary>
+        Classified,
+
+        /// <summary>This reader could not settle the part: keep falling through to the ray path.</summary>
+        FallThrough,
+
+        /// <summary>The cut settled it: the part is not a straight tube of a supported section.</summary>
+        Verdict,
+    }
+
     /// <summary>Evidence token for a section measured from the face census (A6).</summary>
     private const string SectionSourceParametric = "parametric";
 
@@ -157,11 +177,13 @@ public static class PartRecognizer
                 tStage = Phase2ADiag.Ts();
                 try
                 {
-                    if (TryContourSection(shape, out ParametricSection? contoured,
-                                          out string? contourReason, out int contourLoops)
-                        && contoured is not null)
+                    ContourAttempt attempt = TryContourSection(
+                        shape, evidence, out ParametricSection? contoured,
+                        out string? contourReason, out int contourLoops);
+
+                    Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
+                    if (attempt == ContourAttempt.Classified && contoured is not null)
                     {
-                        Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
                         Console.Error.WriteLine($"[phase] contour done {phase.ElapsedMilliseconds}ms ok=True");
                         return ObserveParametric(
                             path, format, shape, contoured, evidence, phase,
@@ -169,7 +191,20 @@ public static class PartRecognizer
                             contourLoopCount: contourLoops);
                     }
 
-                    Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
+                    if (attempt == ContourAttempt.Verdict)
+                    {
+                        // The cut SUCCEEDED and the section it measured is not a straight tube of
+                        // a supported section. That is a verdict about the PART, not a statement
+                        // that this reader could not settle it: falling through would let the ray
+                        // width model fabricate a profile (measured before this gate: a hexagon
+                        // read as 38.971x44.138 RECT, a 50x30 ellipse as 29.982x49.876 RECT, and a
+                        // 90-degree elbow as a straight 32x2 pipe 164.049 mm long).
+                        evidence.Add($"sectionSource={SectionSourceContour} verdict " +
+                                     $"reason={contourReason ?? "contour: rejected without a reason"}");
+                        return new PartObservation(path, format, RecognitionStatus.MeasurementFailed,
+                            contourReason, null, null, null, false, null, null, evidence.ToImmutable());
+                    }
+
                     Console.Error.WriteLine($"[phase] contour done {phase.ElapsedMilliseconds}ms ok=False");
                     evidence.Add($"sectionSource={SectionSourceContour} refused " +
                                  $"reason={contourReason ?? "contour: rejected without a reason"}");
@@ -490,20 +525,31 @@ public static class PartRecognizer
     /// face group — that field is the census's own concept, and <c>TryClassify</c> only screens it
     /// for a negative value. <c>AxisExtentMm</c> is passed the measured span itself, so the
     /// coverage figure the evidence reports is 1.0 <b>by construction</b>, not a measurement: a cut
-    /// says nothing about how much of the part a face group covers. The contour path's own
-    /// prismatic evidence is the standoff (the cut is taken at mid-span) plus the fact that the
-    /// section is prismatic by definition of a tube; the reader's family/wall/multi-interval
-    /// rejections are its gate.</para>
+    /// says nothing about how much of the part a face group covers.</para>
     ///
-    /// <para><b>Failure never fails the part.</b> Every refusal is a named reason and every
-    /// exception except a <see cref="NativeEnvironmentException"/> is folded into one, so the
-    /// caller always falls through to the established path. A native environment failure is a
-    /// statement about the machine, never about this part's geometry, and must escape untouched.</para>
+    /// <para><b>Prismaticity is MEASURED here, not assumed.</b> One cut at mid-span describes the
+    /// whole part only while the part is straight, so an accepted mid-span section is corroborated
+    /// at the 40 % station with the same tolerance the ray path uses
+    /// (<see cref="ContourEquivalence.CoincidenceToleranceMm"/>) before it may be issued. Probe
+    /// evidence (Gap 5): a 90-degree D32x2 elbow's mid-span chord is perpendicular to the tube, so
+    /// the mid-span cut reads a perfect 31.973 x 31.973 section while the 40 % cut is 0.4509 mm
+    /// away — without this gate the elbow became a verified straight pipe 164.049 mm long.</para>
+    ///
+    /// <para><b>Refusals are two different things.</b> A refusal that says "this reader could not
+    /// settle the part" (the cut failed, a multi-interval section the topology screen must speak
+    /// for, ...) keeps the caller's fall-through to the established path. A refusal that is a
+    /// VERDICT about the part — its outline is not a rectangle, or its section changes along the
+    /// axis — must NOT fall through, because the ray width model would then fabricate the very
+    /// profile this reader just proved wrong. <see cref="ContourAttempt"/> carries that distinction
+    /// so no caller has to parse a message. A native environment failure is a statement about the
+    /// machine, never about this part's geometry, and is never folded into either.</para>
     /// </summary>
     /// <param name="contourLoopCount">Loops the accepted cut produced (0 when it was refused).</param>
-    /// <returns>True with a classified section; false with a reason that starts <c>contour:</c>.</returns>
-    private static bool TryContourSection(
+    /// <param name="evidence">Receives the station / prismaticity lines this method measures, so
+    /// the trajectory shows WHERE the section was taken and how far the two stations disagreed.</param>
+    private static ContourAttempt TryContourSection(
         Shape shape,
+        ImmutableArray<string>.Builder evidence,
         out ParametricSection? section,
         out string? reason,
         out int contourLoopCount)
@@ -523,27 +569,190 @@ public static class PartRecognizer
             reason = $"contour: the part has no positive axial extent ({span:R} mm along " +
                      $"({axis.X:F5},{axis.Y:F5},{axis.Z:F5}), weight {axisWeight:E2}) - there is no " +
                      "station to cut at";
-            return false;
+            return ContourAttempt.FallThrough;
         }
 
-        if (!ContourSectionReader.TryRead(shape, axis, tMin + 0.5 * span, out SectionContour? contour, out reason)
-            || contour is null)
+        // ---- station 1: mid-span, exactly as before ------------------------------------------
+        // The cut has FIRST refusal on the mid-span section, so every part that classifies today
+        // keeps its exact station and its exact numbers.
+        SectionAt mid = CutAt(shape, axis, tMin + 0.5 * span, span);
+        contourLoopCount = mid.Loops;
+
+        if (mid.Classified && mid.Section is not null)
         {
-            return false;   // TryRead already names the refusal; it never throws for a verdict
+            // ---- prismatic gate ---------------------------------------------------------------
+            // A cross-section describes the WHOLE part only while the part is straight. The cut is
+            // one station; the ray path corroborates its two stations (40 %/50 %) before it
+            // publishes contour evidence, and this path must demand the same, because nothing
+            // downstream can tell a straight tube from a bent one once the section is issued.
+            // Probe evidence (Gap 5, synthetic 90-degree D32x2 elbow on a 100 mm radius): the
+            // mid-span chord of a symmetric bend is perpendicular to the tube, so mid-span reads a
+            // PERFECT 31.973 x 31.973 section and the bend became a "verified" straight pipe
+            // 164.049 mm long; the 40 % station measures 31.971 x 32.422, 0.4509 mm away.
+            SectionAt check = CutAt(shape, axis, tMin + 0.4 * span, span);
+            double deviation = WidthDeviation(mid.Section, check.Section);
+
+            evidence.Add(check.Section is null
+                ? "station=50% prismatic=False (the 40 % station did not measure a tube section: " +
+                  $"{check.Reason ?? "no section"})"
+                : $"station=50% prismatic={deviation <= ContourEquivalence.CoincidenceToleranceMm} " +
+                  $"midVs40Deviation={deviation:F4}mm limit={ContourEquivalence.CoincidenceToleranceMm:F2}mm");
+
+            if (!(deviation <= ContourEquivalence.CoincidenceToleranceMm))
+            {
+                reason =
+                    $"contour: the cross-section is not the same along the part: at mid-span it " +
+                    $"measures {mid.Section.D1Mm:F3} x {mid.Section.D2Mm:F3} mm wall " +
+                    $"{mid.Section.Wall1Mm:F3} mm, at 40 % of the length " +
+                    (check.Section is null
+                        ? $"the cut does not measure a tube section ({check.Reason ?? "no section"})"
+                        : $"it measures {check.Section.D1Mm:F3} x {check.Section.D2Mm:F3} mm wall " +
+                          $"{check.Section.Wall1Mm:F3} mm - {deviation:F3} mm apart") +
+                    " - a bent or tapered part is not prismatic and cannot be cut from straight stock";
+                return ContourAttempt.Verdict;
+            }
+
+            section = mid.Section;
+            return ContourAttempt.Classified;
         }
 
-        contourLoopCount = contour.Loops.IsDefault ? 0 : contour.Loops.Length;
+        if (!mid.Read)
+        {
+            // The cut itself failed: not a statement about this part's section. Unchanged.
+            reason = mid.Reason;
+            return ContourAttempt.FallThrough;
+        }
 
-        return ContourSectionReader.TryClassify(
-            contour,
-            axis,
-            // No body face group exists on this path (see the summary): 0 is the honest value, and
-            // TryClassify screens only for a negative count.
-            bodyFaceCount: 0,
-            // The cut's own span. `coverage` in the evidence is therefore 1.0 by construction.
-            axisExtentMm: span,
-            out section,
-            out reason);
+        if (mid.Refusal == ContourSectionReader.ContourRefusal.NotRectangular)
+        {
+            // The cut succeeded and the OUTLINE is not a rectangle (hexagonal, elliptical, ...).
+            // Nothing downstream can represent it, so this refusal is the part's verdict.
+            reason = mid.Reason;
+            return ContourAttempt.Verdict;
+        }
+
+        if (mid.Refusal == ContourSectionReader.ContourRefusal.NoBore)
+        {
+            // A cut exactly at mid-span lands on whatever feature sits there: a hole through both
+            // walls of a tube removes the bore exactly at the middle, so the mid-span section has
+            // no inner loop although the part is a plain pipe (probe: a D32x2 pipe with a D12
+            // cross-hole read 1 loop at 50 %, and clean 31.973 mm / 1.998 mm sections at 40 % and
+            // 60 %, agreeing to 0.0000 mm). Re-cut clear of mid and accept only when the two clean
+            // stations AGREE, so a genuinely solid or open part still falls through unchanged.
+            SectionAt low = CutAt(shape, axis, tMin + 0.4 * span, span);
+            SectionAt high = CutAt(shape, axis, tMin + 0.6 * span, span);
+            if (low.Section is not null && high.Section is not null)
+            {
+                double agreement = WidthDeviation(low.Section, high.Section);
+                if (agreement <= ContourEquivalence.CoincidenceToleranceMm)
+                {
+                    evidence.Add(
+                        "station=40% (the mid-span cut found no bore: a laser feature breaks the " +
+                        $"section there) lowVsHighDeviation={agreement:F4}mm");
+                    contourLoopCount = low.Loops;
+                    section = low.Section;
+                    return ContourAttempt.Classified;
+                }
+
+                evidence.Add(
+                    "station=40% midCutNoBore " +
+                    $"lowVsHighDeviation={agreement:F4}mm " +
+                    $"(above the {ContourEquivalence.CoincidenceToleranceMm:F2} mm limit)");
+            }
+        }
+
+        // Multi-interval (the topology screen owns sigma's product message), a mid-span cut that
+        // cannot measure, and every other refusal keep the established fall-through.
+        reason = mid.Reason;
+        return ContourAttempt.FallThrough;
+    }
+
+    /// <summary>One station's attempt: did the cut READ, how many loops, and did they classify.</summary>
+    private readonly record struct SectionAt(
+        bool Read,
+        int Loops,
+        ParametricSection? Section,
+        string? Reason,
+        ContourSectionReader.ContourRefusal Refusal)
+    {
+        public bool Classified => Section is not null;
+    }
+
+    /// <summary>
+    /// Cuts <paramref name="shape"/> at one station and classifies the resulting section. Never
+    /// throws for a verdict: a reader exception is folded into the reason (a
+    /// <see cref="NativeEnvironmentException"/> escapes untouched — it is a statement about the
+    /// machine).
+    /// </summary>
+    private static SectionAt CutAt(
+        Shape shape, (double X, double Y, double Z) axis, double stationMm, double axisExtentMm)
+    {
+        SectionContour? contour;
+        string? why;
+        try
+        {
+            if (!ContourSectionReader.TryRead(shape, axis, stationMm, out contour, out why) || contour is null)
+                return new SectionAt(false, 0, null, why, ContourSectionReader.ContourRefusal.None);
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SectionAt(false, 0, null,
+                $"contour: reader threw {ex.GetType().Name}: {ex.Message}",
+                ContourSectionReader.ContourRefusal.None);
+        }
+
+        int loops = contour.Loops.IsDefault ? 0 : contour.Loops.Length;
+        try
+        {
+            bool ok = ContourSectionReader.TryClassify(
+                contour, axis,
+                // No body face group exists on this path (see TryContourSection's summary): 0 is
+                // the honest value, and TryClassify screens only for a negative count.
+                bodyFaceCount: 0,
+                // The cut's own span. `coverage` in the evidence is therefore 1.0 by construction.
+                axisExtentMm: axisExtentMm,
+                out ParametricSection? section, out why, out ContourSectionReader.ContourRefusal refusal);
+            return ok && section is not null
+                ? new SectionAt(true, loops, section, null, ContourSectionReader.ContourRefusal.None)
+                : new SectionAt(true, loops, null, why, refusal);
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SectionAt(true, loops, null,
+                $"contour: classifier threw {ex.GetType().Name}: {ex.Message}",
+                ContourSectionReader.ContourRefusal.Degenerate);
+        }
+    }
+
+    /// <summary>
+    /// Worst per-sample difference between two stations' support-width profiles (outer and inner),
+    /// mm, or <see cref="double.PositiveInfinity"/> when either profile is missing or they are not
+    /// the same length — an incomparable pair is never "in agreement".
+    /// </summary>
+    private static double WidthDeviation(ParametricSection? a, ParametricSection? b)
+    {
+        if (a is null || b is null) return double.PositiveInfinity;
+        double[] outerA = a.OuterWidthsMm, outerB = b.OuterWidthsMm;
+        double[] innerA = a.InnerWidthsMm, innerB = b.InnerWidthsMm;
+        if (outerA.Length == 0 || outerB.Length != outerA.Length) return double.PositiveInfinity;
+        if (innerA.Length != outerA.Length || innerB.Length != outerA.Length) return double.PositiveInfinity;
+
+        double worst = 0;
+        for (int i = 0; i < outerA.Length; i++)
+        {
+            worst = Math.Max(worst, Math.Abs(outerA[i] - outerB[i]));
+            worst = Math.Max(worst, Math.Abs(innerA[i] - innerB[i]));
+        }
+
+        return worst;
     }
 
     /// <summary>Per-ray material-transition histogram, e.g. "transitions[2]=358 [3]=2" —

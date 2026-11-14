@@ -404,6 +404,90 @@ public sealed class ContourSectionReaderTests
         Assert.Equal(345.0, section.AxisExtentMm, 12);
     }
 
+    // ---------------------------------------------------------------- 7. the outline screen
+
+    [Fact]
+    public void C_hexagonal_ring_is_refused_as_not_rectangular()
+    {
+        // A REAL hexagon tube (six sides, not a finely sampled circle): 45 mm across corners,
+        // 3 mm wall. Its two perpendicular minima are 38.971 and 44.138, so it used to fall into
+        // the RECT branch and read as a "verified" 38.971 x 44.138 rectangular tube with
+        // 2.598/2.943 mm walls. The outline screen counts its six flats and refuses it by name.
+        var hexagon = ImmutableArray.CreateBuilder<(double U, double V)>(6);
+        var hexagonBore = ImmutableArray.CreateBuilder<(double U, double V)>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            double theta = i * Math.PI / 3;
+            hexagon.Add((22.5 * Math.Cos(theta), 22.5 * Math.Sin(theta)));
+            hexagonBore.Add((19.5 * Math.Cos(theta), 19.5 * Math.Sin(theta)));
+        }
+
+        string reason = AssertRefused(
+            Normalised(Outer(hexagon.ToImmutable()), Hole(hexagonBore.ToImmutable())), out _);
+
+        Assert.Contains("not a rectangular tube", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("3 maximum(s) per half turn", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("hexagonal", reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void C_elliptical_ring_is_refused_as_a_curved_section()
+    {
+        // A 50 x 30 elliptical tube, 2 mm wall. It has NO straight side, so the same screen names
+        // the outline as curved instead of reading it as a 29.982 x 49.876 rectangular tube.
+        static ImmutableArray<(double U, double V)> Ellipse(double major, double minor, int samples)
+        {
+            var ring = ImmutableArray.CreateBuilder<(double U, double V)>(samples);
+            for (int i = 0; i < samples; i++)
+            {
+                double theta = i * 2 * Math.PI / samples;
+                ring.Add((major * Math.Cos(theta), minor * Math.Sin(theta)));
+            }
+
+            return ring.ToImmutable();
+        }
+
+        string reason = AssertRefused(
+            Normalised(Outer(Ellipse(25, 15, 180)), Hole(Ellipse(23, 13, 180))), out _);
+
+        Assert.Contains("not a rectangular tube", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("curved", reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void C_the_screen_names_the_refusal_kind_so_the_caller_can_tell_verdicts_from_doubts()
+    {
+        // The reader distinguishes "this is not a rectangular tube" (a verdict the caller must
+        // refuse) from "there is no bore" and "multi-interval" (which the caller may still hand to
+        // the established path). That distinction is an enum, never a message substring.
+        var hexagon = ImmutableArray.CreateBuilder<(double U, double V)>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            double theta = i * Math.PI / 3;
+            hexagon.Add((22.5 * Math.Cos(theta), 22.5 * Math.Sin(theta)));
+        }
+
+        ContourSectionReader.TryClassify(
+            Normalised(Outer(hexagon.ToImmutable()), Hole(Rectangle(30, 30))),
+            AxisZ, BodyFaceCount, AxisExtentMm, out _, out _,
+            out ContourSectionReader.ContourRefusal notRectangular);
+        Assert.Equal(ContourSectionReader.ContourRefusal.NotRectangular, notRectangular);
+
+        ContourSectionReader.TryClassify(
+            Normalised(Outer(Rectangle(45, 45))), AxisZ, BodyFaceCount, AxisExtentMm,
+            out _, out _, out ContourSectionReader.ContourRefusal noBore);
+        Assert.Equal(ContourSectionReader.ContourRefusal.NoBore, noBore);
+
+        bool ok = ContourSectionReader.TryClassify(
+            Normalised(Outer(Rectangle(60, 40)), Hole(Rectangle(53.6, 33.6))),
+            AxisZ, BodyFaceCount, AxisExtentMm, out ParametricSection? section, out string? reason,
+            out ContourSectionReader.ContourRefusal none);
+        Assert.True(ok, reason);
+        Assert.NotNull(section);
+        Assert.Equal(ContourSectionReader.ContourRefusal.None, none);
+    }
+
+
     [Fact]
     public void C_refuses_a_non_finite_axis_extent_instead_of_storing_it()
     {

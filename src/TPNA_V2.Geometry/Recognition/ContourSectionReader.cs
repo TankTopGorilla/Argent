@@ -33,6 +33,44 @@ namespace TPNA_V2.Geometry.Recognition;
 /// </summary>
 public static class ContourSectionReader
 {
+    /// <summary>
+    /// Why a contour was refused, in the terms the CALLER needs: it decides whether the
+    /// established ray path could still rescue the part. This is deliberately not a message
+    /// substring — the caller must not have to parse prose to know whether a refusal is a
+    /// verdict about the part or a statement that this reader could not settle it.
+    /// </summary>
+    public enum ContourRefusal
+    {
+        /// <summary>Not refused: the contour classified.</summary>
+        None = 0,
+
+        /// <summary>
+        /// More than two loops — a multi-interval section. The caller deliberately falls through
+        /// to the established path so the topology screen can issue its own product message
+        /// (sigma cannot be laser cut); the loop count is already in the evidence.
+        /// </summary>
+        MultiInterval,
+
+        /// <summary>
+        /// One loop and no bore: there is no wall to measure. A solid bar, or an open section
+        /// (channel/angle). The caller may re-cut clear of mid-span before refusing, because a
+        /// laser feature at exactly mid-span removes the bore there.
+        /// </summary>
+        NoBore,
+
+        /// <summary>
+        /// The cut succeeded and the section's own OUTLINE is not a rectangular tube (a hexagonal,
+        /// elliptical or other polygon section). No downstream path can represent it as a round
+        /// pipe or a rectangular tube, so the caller must refuse the part by this reason instead
+        /// of letting the width model fabricate a rectangle.
+        /// </summary>
+        NotRectangular,
+
+        /// <summary>Degenerate measurement: empty/all-collinear loop, no area, bad axis, a
+        /// non-positive wall, or an axial extent that is not a length.</summary>
+        Degenerate,
+    }
+
     /// <summary>Production sampling from Phase A's measurements (delta &lt;= 0.0099 mm, 10x margin).</summary>
     public const bool Approximate = true;
 
@@ -79,6 +117,13 @@ public static class ContourSectionReader
 
     /// <summary>Minimum |cos| between two profile directions for them to count as perpendicular.</summary>
     private const double PerpendicularCos = 0.05;
+
+    /// <summary>
+    /// Height a support-width maximum must stand above the nearer of its two neighbouring minima
+    /// to count as a CORNER of the section, mm. Below this the profile is smooth: it is the same
+    /// 0.05 mm quantum the product's dimension screen uses, applied to a shape question.
+    /// </summary>
+    private const double PeakProminenceMm = 0.05;
 
     // ------------------------------------------------------------------ TryRead
 
@@ -285,9 +330,24 @@ public static class ContourSectionReader
         double axisExtentMm,
         out ParametricSection? section,
         out string? reason)
+        => TryClassify(contour, axis, bodyFaceCount, axisExtentMm, out section, out reason, out _);
+
+    /// <inheritdoc cref="TryClassify(SectionContour, ValueTuple{double,double,double}, int, double, out ParametricSection?, out string?)"/>
+    /// <param name="refusal">Why it refused, in the caller's terms — see <see cref="ContourRefusal"/>.
+    /// <see cref="ContourRefusal.None"/> when the method returns true.</param>
+    public static bool TryClassify(
+        SectionContour contour,
+        (double X, double Y, double Z) axis,
+        int bodyFaceCount,
+        double axisExtentMm,
+        out ParametricSection? section,
+        out string? reason,
+        out ContourRefusal refusal)
     {
         section = null;
         reason = null;
+        // Every early return is an unusable measurement unless a branch names a stronger reason.
+        refusal = ContourRefusal.Degenerate;
 
         if (contour is null)
         {
@@ -310,6 +370,7 @@ public static class ContourSectionReader
             reason = Refuse(
                 $"multi-interval section: {loopCount} loops (a tube section has 2 - one outer " +
                 "contour and one bore)");
+            refusal = ContourRefusal.MultiInterval;
             return false;
         }
 
@@ -318,6 +379,7 @@ public static class ContourSectionReader
             reason = Refuse(
                 "1 loop and no bore: a tube needs an inner loop to measure a wall, and a solid " +
                 "bar is not a tube");
+            refusal = ContourRefusal.NoBore;
             return false;
         }
 
@@ -508,6 +570,34 @@ public static class ContourSectionReader
         }
         else
         {
+            // THE RECTANGLE SCREEN. Until this existed, the RECT branch was the catch-all: any
+            // section whose widths were neither constant (ROUND) nor equal (SQUARE) became a
+            // "rectangular tube" with fabricated dimensions. Probe evidence (Gap 5, synthetic
+            // solids, 40/50/60 % stations): a regular hexagon tube read 38.971 x 44.138 with
+            // 2.598/2.943 mm walls, an elliptical tube 29.982 x 49.876 with 2.000 mm walls, and
+            // both were issued as VERIFIED profiles. A rectangle's support width has exactly TWO
+            // maxima per half turn whatever its corner radius and however it is rolled; a
+            // hexagon has three, an ellipse one. The count is a property of the SHAPE — not of
+            // the polyline density, which is why it names a smooth oval honestly instead of
+            // calling it a "63-sided polygon".
+            int overFullTurn = CountWidthPeaks(outerWidths);
+            int perHalfTurn = Math.Max(1, overFullTurn / 2);
+            if (overFullTurn % 2 != 0 || perHalfTurn != 2)
+            {
+                reason = Refuse(
+                    "the section is not a rectangular tube: " +
+                    (overFullTurn % 2 != 0
+                        ? $"its support width has {overFullTurn} maxima over a full turn, which is " +
+                          "not even centrally symmetric"
+                        : $"its support width has {perHalfTurn} maximum(s) per half turn, and a " +
+                          "plain or rounded rectangle has exactly 2") +
+                    $" - {SectionOutlineName(perHalfTurn)} - measured extents {d1:F3} x {d2:F3} mm; " +
+                    "only round-pipe and rectangular-tube sections are supported, so no verified " +
+                    "profile is issued");
+                refusal = ContourRefusal.NotRectangular;
+                return false;
+            }
+
             // Each wall is measured against its OWN loop's minimum bin on that direction, so a
             // bore cannot be paired with the other axis (which reads 6.4 and 0.0 on 60x40).
             family = FamilyRect;
@@ -559,10 +649,69 @@ public static class ContourSectionReader
             OuterWidthsMm = outerWidths,
             InnerWidthsMm = innerWidths,
         };
+        refusal = ContourRefusal.None;
         return true;
     }
 
     // ------------------------------------------------------------------ pure helpers
+
+    /// <summary>
+    /// Support-width maxima over a FULL turn: 2 for a curved section (an ellipse, an obround), 4
+    /// for a rectangle (sharp or rounded, any roll — two per half turn), 6 for a hexagon, 8 for an
+    /// octagon. Prominence-filtered, so numerical ripple on a smooth profile is not counted as a
+    /// corner; an ODD count means the section is not centrally symmetric at all, which no tube is.
+    /// </summary>
+    private static int CountWidthPeaks(double[] widths)
+    {
+        int samples = widths.Length;
+        if (samples < 8) return 0;
+
+        var peaks = new List<int>();
+        for (int i = 0; i < samples; i++)
+        {
+            int before = (i - 1 + samples) % samples, after = (i + 1) % samples;
+            // >= on one side and > on the other keeps exactly one sample of a flat plateau.
+            if (widths[i] >= widths[before] && widths[i] > widths[after]) peaks.Add(i);
+        }
+
+        int kept = 0;
+        foreach (int peak in peaks)
+        {
+            // Walk both ways to the neighbouring minima; the LOWER dip is the peak's prominence
+            // floor, so a shoulder that never descends is not a corner.
+            double leftMini = widths[peak], rightMini = widths[peak];
+            for (int step = 1; step < samples / 2; step++)
+            {
+                double value = widths[(peak - step + samples) % samples];
+                if (value > leftMini) break;
+                leftMini = value;
+            }
+
+            for (int step = 1; step < samples / 2; step++)
+            {
+                double value = widths[(peak + step) % samples];
+                if (value > rightMini) break;
+                rightMini = value;
+            }
+
+            if (widths[peak] - Math.Max(leftMini, rightMini) >= PeakProminenceMm) kept++;
+        }
+
+        return kept;
+    }
+
+    /// <summary>What a section whose support width peaks <paramref name="perHalfTurn"/> times most
+    /// likely IS, in the words a machinist uses — so the refusal names the shape instead of only
+    /// rejecting it.</summary>
+    private static string SectionOutlineName(int perHalfTurn) => perHalfTurn switch
+    {
+        1 => "a curved (elliptical/oval) outline, not a four-sided one",
+        3 => "a hexagonal (three-fold) outline",
+        4 => "an octagonal (four-fold) outline",
+        5 => "a ten-fold polygonal outline",
+        6 => "a twelve-fold polygonal outline",
+        _ => $"a {2 * perHalfTurn}-fold polygonal outline",
+    };
 
     /// <summary>
     /// A unit axis with <c>DetectAxis</c>'s canonical sign (X-dominant, then +Y, then +Z), so the
