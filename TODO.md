@@ -1,174 +1,116 @@
 # TODO — to a workshop-ready prototype
 
-**Branch:** `feat/occtsharp` @ `fe7f781` · **master** @ `a6f8511` (fallback)
+**Branch:** `feat/occtsharp` @ `56ab4ed` · **master** @ `a6f8511` (fallback, untouched)
 **Status:** `docs/occtsharp-migration-status.md` · **History:** `HANDBOOK.md` §11
 
 **Definition of done for this list:** you can hand someone the published folder, they point it at a
 real job's STEP folder + cutting list, it nests, and it tells them **what to cut, at what angle, in
 what order** — without opening a console or reading a `.json`.
 
-Every gap below was verified in the code today; sizes are estimates.
+---
+
+## What is DONE (2026-11-14, five gaps, each independently verified)
+
+| Gap | Commit | What it delivers |
+|---|---|---|
+| **1** Cut angles | `192737c` | `report.md` §3 cut schedule + `report.html`; every end angle reaches the operator; all 12 angles on the 60×40 job reproduce the cutting list to 2 dp |
+| **4** Export hang | `029bfbe` | square/rect export **300 s timeout → 1.64 s**; `SectionProfileAngle` is the one rule both paths share |
+| **2** Cutting lists | `d31ccd4` | EN+TR header aliases, `;` detection, decimal commas, optional Profile, **all** bad rows in one pass |
+| **3** Stock inventory | `d237556` | multi-length finite rack, shortest-bar-first, named shortage, remnant vs waste |
+| **5** Unseen shapes | `56ab4ed` | hexagon/oval/bent **refused by name** instead of silently mis-measured; bevel, 0.5 mm wall, cross-hole correctly handled |
+
+Measured state at `56ab4ed`: Domain **170**, Import **76**, Cli **89**, Isolation **68**, Desktop **37**,
+Geometry.Integration **114/115** (only the known pre-existing `ProseJunkStep…`), gate **39 s**.
+Published artifact: `--selftest` PASS, SQ 4 stocks/19 solids in **2.0 s**, four-fixture matrix all
+`written == stocks`, PIPE **5 solids / worst pairwise common volume 0 mm³**.
 
 ---
 
-## BLOCKER 0 — Publish and accept (hours, not days)
+## Still required before calling the prototype complete
 
-`publish/` on disk is dated **2026-11-10 22:07** — before every fix in the contour work. Its worker
-carries the old `Geometry.dll` and the old `occt/x64` layout.
+### A. Desktop cannot edit a multi-length rack (deferred from gap 3)
 
-- [ ] `bash tools/publish-desktop.sh` → verify `TPNA_V2.Desktop.exe`, `worker/TPNA_V2.Recognition.Worker.exe`, `worker/occt/*.dll` (62), `worker/licenses/`
-- [ ] Copy `publish/` to `%TEMP%`, run **from outside the repo**: `--selftest` (exit 0) + `--smoke` on SQ
-- [ ] Four fixtures through the *published* copy: SQ 4/19, RECT 10/12, SQ45 1/4, PIPE 1/5
-- [ ] PIPE stock re-reads as **5 solids, pairwise common volume 0.000000 mm³** (last proven at `d56df92`)
-- [ ] Kerf + common-cuts run (4 stocks, 5 shared cuts)
-- [ ] Tag `v0.6-contour-sections`, merge to master
+The domain, CLI (`--stock-batch 6000x2 --stock-batch 12000x1`) and report all support a real rack, but
+`SetupViewModel` still edits **one** stock length — an unlimited supply of it. A workshop operator
+cannot enter "3 bars of 6 m and 2 of 12 m" by clicking.
+`TODO(gap-3)` is marked in `src/TPNA_V2.Application/AppSettings.cs:20` and
+`src/TPNA_V2.Desktop/ViewModels/SetupViewModel.cs:106`.
 
----
+- [ ] Repeatable stock rows in Setup (length + count, add/remove)
+- [ ] Remnant threshold field
+- [ ] Persist both in `AppSettings`; `--selftest` renders the new screen
+- [ ] Prove end-to-end via the published copy, not the build tree
 
-## BLOCKER 1 — The operator cannot see the cut angles (biggest product gap)
+### B. A real customer job has never been run
 
-**Verified:** `EndCut` is measured and stored on every definition (`Parts.cs:19–20`) and checked by
-`PrototypeRunner`, but **it never reaches the plan, the report or the HTML**. `PlanDocument` and
-`ReportWriter` drop it. `plan.json` definitions carry only
-`id/name/quantity/sourcePath/measuredLengthMm/cuttingListLengthMm/placementReady/failures/warnings`.
+Everything above is fixtures. All five shapes and all 44 files are ours.
+- [ ] One non-fixture cutting list + STEP set from a real shop
+- [ ] Record: recognition verdicts, wall clock, export solids, and anything that needed a workaround
 
-The 60×40 stair job has cuts of **90°, 54.14°, 27.07°, 62.93° and a two-region 54.14 + 35.86°**, yet
-the stock list says only "P1, 3460 mm, starts at 0". **An operator cannot cut that from what the tool
-prints today.** This is the line between a nesting demo and a shop tool.
+### C. Miter/cope shared cuts and `EndCut` handedness (unchanged, largest algorithm gap)
 
-- [ ] Carry measured `LeftEnd`/`RightEnd` (kind + angle + regions) into `PlanDocument`
-- [ ] Per-stock **cut schedule** in physical order left→right: seq no., instance id, length, left cut,
-      right cut, cumulative station, remnant length at the bar end
-- [ ] Render it in `report.md` and `report.html` as a table readable at the saw
-- [ ] Show **common-cut** pairs explicitly ("these two share one cut at station X") — one cut, not two
-- [ ] Test: every placement row carries its end angles, and they match the cutting list
+Square/square shared cuts work. A miter pair cannot share one saw cut, and `EndCut` has no handedness,
+so a part whose two ends differ may export axially mirrored. `StockFrame.cs:18` says so explicitly.
+- [ ] `EndCut` handedness (prerequisite)
+- [ ] Miter/cope shared cuts
 
-## BLOCKER 2 — Real jobs will break on cutting-list variations (0.5–1 d)
+### D. Export is proven only by our own reader
 
-`CuttingList.cs` requires exactly six headers, case-insensitive:
-`File Name, Profile, Quantity, Part Length, Left End Cut, Right End Cut`. Anything else throws.
+The stock STEP re-imports correctly (`5 solids`, `common volume 0`), but OCCT agrees with itself by
+construction. **No third-party CAM has opened one of these files.**
+- [ ] Open a stock STEP in the customer's CAM / a neutral viewer
+- [ ] Confirm the frame a tube-laser expects (axis along X, stock start at 0) — currently asserted by
+      our own `StockFrameBuilder`, not by a machine
 
-Real PartTables differ: `Qty`, `Length`, `Adet`/`Adedi` (Turkish shops), `Uzunluk`, `Kesim`,
-semicolon separators, comma decimals (`54,14`), or no Profile column at all.
+### E. Small known items
 
-- [ ] Header **aliases** (EN + TR) with an error naming the missing/unknown column
-- [ ] `;` delimiter detection and decimal-comma tolerance
-- [ ] **Dry-run validation** listing every unbindable row *before* nesting, instead of failing the job
-- [ ] Fixture: a deliberately messy cutting list that must be accepted
+- [ ] `ProseJunkStepIsHandledInsideTheChildProcessOnly` — only red test; expects `WorkerCrashed`, gets
+      `LoadFailed`. Pre-existing, assertion untouched.
+- [ ] Export handle disposal — intermediate `Transformed()` handle not disposed, one per placement
+- [ ] Cut-schedule cells repeat `(normal-vs-axis)` and wrap; the header already states the convention
+- [ ] Desktop exe has no icon or version stamp; no installer
+- [ ] cp1254/ANSI cutting lists (Excel's default "CSV" on Turkish Windows) decode as U+FFFD and miss
+      every alias (gap 2 finding)
+- [ ] Quoted embedded newlines in a cutting list remain unsupported
 
-## BLOCKER 3 — Stock inventory and remnants (1 d)
+### F. Release steps
 
-`JobSettings` takes **one** `StockLengthMm`. No stock count, no mixed lengths, no remnant concept
-(`grep Remnant|Offcut` → nothing).
-
-A workshop has 6 m and 12 m bars, a finite rack, and offcuts worth reusing.
-
-- [ ] Multiple stock lengths in one job (6 m + 12 m), each reported separately
-- [ ] **Available stock count** — report "needs 4 bars, you have 3" instead of silently planning 4
-- [ ] Carry the offcut as a named remnant in the report so it goes back on the rack
-- [ ] Never plan a bar longer than the longest stock
-
-## BLOCKER 4 — Export is unproven for a real machine (1 d)
-
-Export writes one STEP per stock with the transformed original solids — proven by re-import and
-boolean volume, but **never opened in the customer's CAM**.
-
-**NEW, measured 2026-11-14 (controller): export of a SQUARE job does not finish.** A published
-`--smoke` on the 40×40×4 SQ fixture nested in ~2 s (`stocks=4 unplaced=0 blocked=0 review=0`) and then
-sat in the export worker's 360-ray scan — `rays=180/360 fine=0 elapsed=250248ms` — until killed at
-300 s. Reproduced from the repo build too (`tpna export --plan …`), so it is **not** a stale publish.
-Root cause: `PartExporter.ParametricRoundSection` (`src/TPNA_V2.Geometry/Export/PartExporter.cs:329-334`)
-returns null unless `Family == "RoundPipe"`, and the `else` branch at line 312 runs
-`SolidMeasurement.ScanSection` — the full 360-ray sweep — for every square/rect definition.
-The round PIPE export at 1.9 s measured earlier succeeded precisely because it took the parametric path.
-
-This makes gap 4 the **highest-priority code gap**, not a documentation task:
-
-- [ ] **Fix square/rect export cost** — the recognition path already classifies square (parametric
-      census, 659 ms); export must reuse it instead of the ray sweep
-- [ ] Re-prove PIPE's 5 solids / 0.000000 mm³ after the contour change
-- [ ] Verify a stock STEP opens in a **third-party** reader (OCCT is our own reader and agrees with
-      itself by construction)
-- [ ] Confirm the exported frame matches what a tube-laser CAM expects (axis along X, stock start at 0)
-      and document it
-- [ ] File names let the operator match each STEP to its report row (stock index + profile + length)
-
-## BLOCKER 5 — Robustness on input we have never seen (1–2 d)
-
-Every conclusion so far rests on **5 shapes** (Ø32 pipe, 40 square, 45 square, 60×40 rect, sigma) and
-**44 files**.
-
-- [ ] Hexagon / oval / open section / multi-cavity: measure, then accept-or-refuse **by name**
-- [ ] A part with a **weld bevel or groove** — TubesT's `TGeCompositeCurve3D` bevel path suggests it matters
-- [ ] A **bent** or non-prismatic tube must be refused by name, not mis-measured
-- [ ] Multi-solid, wrong-unit and inch-IGES inputs: confirm still refused/coerced correctly
-- [ ] Batch of ~50 parts: correctness and wall clock (current: 19 parts / 2 s)
-
-## KNOWN SMALL ITEMS
-
-- [ ] **`EndCut` handedness** (0.5 d) — prerequisite for miter/cope shared cuts
-- [ ] **Miter/cope shared cuts** (1.5–2 d) — square/square works; miter pairs cannot share one saw cut
-- [ ] **Export handle disposal** (0.5 d) — intermediate `Transformed()` handle not disposed, one per placement
-- [ ] **`ProseJunkStepIsHandledInsideTheChildProcessOnly`** — only red test; expects `WorkerCrashed`, gets `LoadFailed`
-- [ ] Desktop exe has **no icon or version stamp**
-- [ ] No installer — a folder copy works, but operators expect an Add/Remove Programs entry
-
-## NOT AT PROTOTYPE SCOPE (explicitly out)
-
-- Sigma profiles — cannot be laser cut (product decision; refused in ~1 s)
-- Real-time nesting, 3D preview
-- Nesting different profiles on one bar (physically meaningless)
-- Licensing, telemetry, auto-update
+- [ ] Tag `v0.6-workshop-prototype`, merge to `master` (currently `a6f8511`)
+- [ ] Re-run the acceptance matrix after any further Geometry change — the published worker carries
+      its **own** `Geometry.dll`
 
 ---
 
-## Known limits (recorded so they are not rediscovered as bugs)
+## Deliberately refused, do not "fix"
 
-- **Contour path accepts 0 of 44 fixtures** after `b992c9c` fixed the census. Live safety net; its
-  correctness rests on `ContourSectionTryReadTests`, not on production traffic.
-- **`HasMultipleMaterialIntervals` reached by no fixture.** Kept — last cheap refusal before two
-  360-ray sweeps at ≤450 ms/ray.
-- **Only 5 fixture shapes ever measured.** The classifier's rules are calibrated on those and nothing else.
-- **Coped/mitered stations never section-probed** — the cut is taken at mid-span by design.
-- **The 45 min → 62 s win came from fixing two bugs** (50× IGES section error, float-noise rejection),
-  not from the contour architecture, which now fires on zero fixtures.
+- **Sigma profiles** (257 faces) — cannot be laser cut; refused in ~1 s by the face-count screen.
+- **Hexagon / oval / bent / tapered** — refused by name since gap 5. Not a limitation to remove
+  without a machine that can cut them.
+- **Open channel, solid bar, two-bore** — refused, but **slowly** (153 s / 74 s / 5 s) because they fall
+  through to the ray path. Making them terminal would change sigma's review reason, which
+  `ContourSectionIntegrationTests` pins to the face-count screen.
+
+---
+
+## Limits recorded so they are not rediscovered as bugs
+
+- **Square sections are 4-fold degenerate**: the axial angle is ambiguous (parametric picks sample 0,
+  the old ray path picked 90 by float noise). Harmless — a 90° roll maps a square onto itself.
+  Rectangles have a unique minimum and are pinned absolutely (verified Y=60/Z=40).
+- **Contour path accepts 0 of 44 fixtures** after `b992c9c`. Live safety net, pinned by
+  `ContourSectionTryReadTests`.
+- **`HasMultipleMaterialIntervals` reached by no fixture.** Kept — last cheap refusal before
+  two 360-ray sweeps.
+- **The 45 min → 62 s contour win came from two bug fixes** the work exposed, not from the
+  architecture, which fires on zero fixtures.
+- **Fixture-derived knowledge** is now 5 real shapes + 9 synthetic. Real customer CAD may still surprise
+  us — see item B.
 
 ---
 
 ## Suggested order
 
-**0 → 1 → first half of 4 (re-prove PIPE) → 3 → 5 → small items.**
+**A → B → C → D → E → F.**
 
-A published build you can hold; then the thing that makes it a shop tool (cut angles); then the input
-formats real customers send; then stock reality. The rest is polish.
-
----
-
-## Appendix — section-by-contour refactor (EXECUTED 2026-11-14, `ad58273` → `7af40c2`)
-
-Kept only as the record of *why*, so the reasoning is not re-derived. Do not re-execute.
-
-Face-census recognition was format-dependent: the same Ø32 pipe is `Cylinder`+`Plane` in STEP and
-`SurfaceOfRevolution`+`BSplineSurface` in IGES, so every IGES part fell to the 360-ray scan (up to
-450 ms/ray, 28–95 s in `centre-offset` alone). TubesT reads a 2D contour polyline and never asks what
-surface a face is (`TubesT_Extraction/RECOGNITION.md` §5.1, adoption item A7).
-
-Delivered: `SectionContourMath` (stitch/orient/resample, package-free), `ContourSectionReader`
-(cut → loops → classify), wired as the second attempt after the census. Result: gate **45 min → 62 s**;
-IGES 45×45×2 job **1.5 s** (was a 120 s timeout); SQ hash byte-identical.
-
-**The speed win came from two bug fixes the work exposed**, not from the contour path itself:
-`b992c9c` (flat-fit offset sign mismatch reported a 40×40 tube as 2036×4636 mm) and `05b15fe`
-(sub-micron profile residue rejected valid 3 mm gaps). The contour path now fires on **0** fixtures —
-it is a live safety net, pinned by `ContourSectionTryReadTests`.
-
-Other settled facts:
-
-- **Sigma is out of scope** — cannot be laser cut; refused in ~1 s.
-- **Cope ends** are measured from patch surfaces (`ProfileKind=BOUNDARY`), never a fitted plane.
-- **Never gate logic on `SurfaceGeometryType`** — it is format-dependent.
-- **Never pipe the full gate** through `grep`/`tail` — it buffers until exit. Redirect to a file.
-- **`dotnet test --no-build` can run a stale DLL.** Rebuild the test project *and* the worker, then
-  check the timestamp.
-- `InspectRadius()` casts to `Geom_Circle` and throws on revolution surfaces — measure the radius
-  geometrically.
+A makes the published tool configurable by the person who owns the rack. B is the only test that
+matters. C and D are the remaining engineering. E and F are polish and release.
