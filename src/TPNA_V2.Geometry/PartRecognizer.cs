@@ -27,6 +27,18 @@ public static class PartRecognizer
     /// </summary>
     internal const int MaxSectionFaces = 64;
 
+    /// <summary>Evidence token for a section measured from the face census (A6).</summary>
+    private const string SectionSourceParametric = "parametric";
+
+    /// <summary>
+    /// Evidence token for a section measured from a cross-section CUT (phase D). Deliberately
+    /// distinct from <see cref="SectionSourceParametric"/>: a contour-derived section carries no
+    /// body face group (<c>BodyFaceCount</c> is 0), so reusing the census token would have to
+    /// either publish a misleading <c>faces=0</c> or drop the field, and a reviewer could no
+    /// longer tell from the evidence alone which path classified a part.
+    /// </summary>
+    private const string SectionSourceContour = "contour";
+
     public static RecognitionOutcome Recognize(PartDefinitionId id, string name, string path) =>
         RecognizeBatch(new[] { (id, name, path) })[0];
 
@@ -131,6 +143,46 @@ public static class PartRecognizer
                 if (parametricOk && parametric is not null)
                 {
                     return ObserveParametric(path, format, shape, parametric, evidence, phase);
+                }
+
+                // ---- Section-by-contour (phase D) -------------------------------------
+                // SECOND attempt, and only because the census refused: the census costs ~1 ms and
+                // is the established, heavily-tested STEP path, so it keeps first refusal and every
+                // parametric STEP behaviour stays bit-for-bit. The contour cut costs 6-1450 ms
+                // measured on the fixtures, which is 1000x under where the old fallback sat, and it
+                // is confined to parts the census cannot read (IGES square/rect today: an IGES
+                // surface-of-revolution/BSpline export defeats the face census) and to parts the
+                // 360-ray fallback would spend minutes on. A section is the one representation STEP
+                // and IGES agree on, so the cut answers family and multi-interval directly.
+                tStage = Phase2ADiag.Ts();
+                try
+                {
+                    if (TryContourSection(shape, out ParametricSection? contoured,
+                                          out string? contourReason, out int contourLoops)
+                        && contoured is not null)
+                    {
+                        Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
+                        Console.Error.WriteLine($"[phase] contour done {phase.ElapsedMilliseconds}ms ok=True");
+                        return ObserveParametric(
+                            path, format, shape, contoured, evidence, phase,
+                            sectionSource: SectionSourceContour, censusReason: parametricReason,
+                            contourLoopCount: contourLoops);
+                    }
+
+                    Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
+                    Console.Error.WriteLine($"[phase] contour done {phase.ElapsedMilliseconds}ms ok=False");
+                    evidence.Add($"sectionSource={SectionSourceContour} refused " +
+                                 $"reason={contourReason ?? "contour: rejected without a reason"}");
+                }
+                catch (NativeEnvironmentException)
+                {
+                    throw; // environment failure — never folded into a geometry verdict
+                }
+                catch (Exception ex)
+                {
+                    // A reader defect must degrade to the established path, never fail the part.
+                    evidence.Add($"sectionSource={SectionSourceContour} refused " +
+                                 $"reason=contour: reader threw {ex.GetType().Name}: {ex.Message}");
                 }
 
                 evidence.Add($"sectionSource=rayFallback reason={parametricReason ?? "parametric: rejected without a reason"}");
@@ -291,22 +343,36 @@ public static class PartRecognizer
     }
 
     /// <summary>
-    /// Parametric measurement path (A6): the section comes from face topology, the length
-    /// from edge-sampled stations, the ends from the existing end classifier. Deliberately
-    /// short: no axis vote, no station scans, no COM, no ray scan, and NOT the ray-profile
-    /// gate (<see cref="UnsupportedProfileReason"/>) — that gate reads ray transitions this
-    /// path never produces; the parametric reader's own family/wall/prismatic rejections are
-    /// its gate instead.
+    /// Section measurement path shared by the face census (A6) and the contour cut (phase D): the
+    /// length comes from edge-sampled stations and the ends from the existing end classifier.
+    /// Deliberately short: no axis vote, no station scans, no COM, no ray scan, and NOT the
+    /// ray-profile gate (<see cref="UnsupportedProfileReason"/>) — that gate reads ray transitions
+    /// this path never produces; the reader's own family/wall/prismatic rejections are its gate
+    /// instead.
+    /// <para><b>Why one method for both sources.</b> A <see cref="ParametricSection"/> built from a
+    /// cut and one built from the face census carry the same contract (axis, section, support
+    /// widths, axial extent), so the ends, the length and the section observation must be derived
+    /// identically — otherwise a STEP part and its IGES twin would be placed from different end
+    /// data. Only the EVIDENCE lines differ, and <paramref name="sectionSource"/> selects them with
+    /// the census form unchanged byte-for-byte.</para>
     /// </summary>
+    /// <param name="sectionSource"><see cref="SectionSourceParametric"/> (face census, default) or
+    /// <see cref="SectionSourceContour"/> (cross-section cut).</param>
+    /// <param name="censusReason">The census's refusal reason, quoted in contour evidence so the
+    /// trajectory stays greppable; unused on the census path.</param>
     private static PartObservation ObserveParametric(
         string path,
         string format,
         Shape shape,
         ParametricSection parametric,
         ImmutableArray<string>.Builder evidence,
-        System.Diagnostics.Stopwatch phase)
+        System.Diagnostics.Stopwatch phase,
+        string sectionSource = SectionSourceParametric,
+        string? censusReason = null,
+        int contourLoopCount = 0)
     {
         var axis = parametric.Axis;
+        bool fromContour = sectionSource == SectionSourceContour;
 
         long tStage = Phase2ADiag.Ts();
         var (tMin, tMax) = SolidMeasurement.Stations(shape, axis);
@@ -325,17 +391,44 @@ public static class PartRecognizer
         Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
 
         double coverage = span > 0 ? parametric.AxisExtentMm / span : 0;
-        evidence.Add($"sectionSource=parametric faces={parametric.BodyFaceCount} " +
-                     $"extent={parametric.AxisExtentMm:F3} family={parametric.Family}");
-        evidence.Add($"axis=({axis.X:F5},{axis.Y:F5},{axis.Z:F5}) source=parametricBodyFaceGroup " +
-                     "(largest AXIAL EXTENT group, not largest area)");
-        evidence.Add($"wallFromCoaxialBodyFaces outer={(parametric.D1Mm / 2):F4} " +
-                     $"inner={(parametric.D1Mm / 2 - parametric.Wall1Mm):F4} wall={parametric.Wall1Mm:F4} " +
-                     "(radii of non-body axis groups are never used)");
-        evidence.Add($"section: {SectionFamily(parametric.Family)} {parametric.D1Mm:F4}x{parametric.D2Mm:F4} " +
-                     $"wall {parametric.Wall1Mm:F4}/{parametric.Wall2Mm:F4} " +
-                     $"rawDoubles=({parametric.D1Mm:R},{parametric.D2Mm:R},{parametric.Wall1Mm:R},{parametric.Wall2Mm:R})");
-        evidence.Add($"prismaticBetweenStations=True method=parametricBodyCoverage coverage={coverage:P1} (no ray scan)");
+        if (fromContour)
+        {
+            // A contour part has NO body face group: the section came from a cut at one station,
+            // so faces= is not a meaningful field here and `coverage` is 1.0 BY CONSTRUCTION
+            // (AxisExtentMm was passed the same span the station derivation measured) — the line
+            // says so instead of pretending the body group covers the part.
+            evidence.Add($"sectionSource={SectionSourceContour} loops={contourLoopCount} " +
+                         $"method=sectionCut family={parametric.Family}");
+            if (!string.IsNullOrWhiteSpace(censusReason))
+            {
+                evidence.Add($"sectionSource={SectionSourceContour}: the face census refused this part: {censusReason}");
+            }
+
+            evidence.Add($"axis=({axis.X:F5},{axis.Y:F5},{axis.Z:F5}) source=DetectAxis " +
+                         "(the contour path derives the axis itself: the census produced none)");
+            evidence.Add($"wallFromContour outer={(parametric.D1Mm / 2):F4} " +
+                         $"inner={(parametric.D1Mm / 2 - parametric.Wall1Mm):F4} wall={parametric.Wall1Mm:F4} " +
+                         "(support widths of the cut loops, r(theta)+r(theta+180))");
+            evidence.Add($"section: {SectionFamily(parametric.Family)} {parametric.D1Mm:F4}x{parametric.D2Mm:F4} " +
+                         $"wall {parametric.Wall1Mm:F4}/{parametric.Wall2Mm:F4} " +
+                         $"rawDoubles=({parametric.D1Mm:R},{parametric.D2Mm:R},{parametric.Wall1Mm:R},{parametric.Wall2Mm:R})");
+            evidence.Add($"prismaticBetweenStations=True method=contourStandoff coverage={coverage:P1} (no ray scan)");
+        }
+        else
+        {
+            evidence.Add($"sectionSource={SectionSourceParametric} faces={parametric.BodyFaceCount} " +
+                         $"extent={parametric.AxisExtentMm:F3} family={parametric.Family}");
+            evidence.Add($"axis=({axis.X:F5},{axis.Y:F5},{axis.Z:F5}) source=parametricBodyFaceGroup " +
+                         "(largest AXIAL EXTENT group, not largest area)");
+            evidence.Add($"wallFromCoaxialBodyFaces outer={(parametric.D1Mm / 2):F4} " +
+                         $"inner={(parametric.D1Mm / 2 - parametric.Wall1Mm):F4} wall={parametric.Wall1Mm:F4} " +
+                         "(radii of non-body axis groups are never used)");
+            evidence.Add($"section: {SectionFamily(parametric.Family)} {parametric.D1Mm:F4}x{parametric.D2Mm:F4} " +
+                         $"wall {parametric.Wall1Mm:F4}/{parametric.Wall2Mm:F4} " +
+                         $"rawDoubles=({parametric.D1Mm:R},{parametric.D2Mm:R},{parametric.Wall1Mm:R},{parametric.Wall2Mm:R})");
+            evidence.Add($"prismaticBetweenStations=True method=parametricBodyCoverage coverage={coverage:P1} (no ray scan)");
+        }
+
         evidence.Add($"ends: A={endA.Kind}{AngleText(endA)} B={endB.Kind}{AngleText(endB)}");
         evidence.Add($"endProfiles: A={EndProfileEvidence(endA)} B={EndProfileEvidence(endB)}");
         evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
@@ -354,8 +447,9 @@ public static class PartRecognizer
 
         GC.KeepAlive(shape);
 
-        // Prismatic by construction: the reader rejected any part whose body faces do not
-        // cover ≥95 % of the axial extent, so the section is measured clear of the cut ends.
+        // Prismatic by construction, on both sources: the census rejects any part whose body faces
+        // do not cover >=95 % of the axial extent, and the contour is cut at mid-span away from the
+        // cut ends (and measured prismatic at the 40 %/50 % stations on every fixture).
         return new PartObservation(path, format, RecognitionStatus.Observed, null,
             section, endA, endB, true, null, span, evidence.ToImmutable());
     }
@@ -367,6 +461,90 @@ public static class PartRecognizer
         "Square" => "SQUARE",
         _ => "RECT",
     };
+
+    // ------------------------------------------------------------------ section-by-contour (D)
+
+    /// <summary>
+    /// SECOND-attempt section reader (phase D): cuts the solid with a plane perpendicular to a
+    /// freshly detected stock axis at mid-span, turns the cut's edges into normalised loops and
+    /// classifies those loops into the existing <see cref="ParametricSection"/> contract.
+    ///
+    /// <para><b>Why it exists.</b> The face census (<see cref="ParametricSectionReader"/>) reads a
+    /// STEP tube's section from its surface topology in about a millisecond, and it stays FIRST:
+    /// it is the established, heavily-tested path and every STEP fixture keeps its exact measured
+    /// numbers. It is also incomplete — the same geometry exported as IGES carries
+    /// <c>SurfaceOfRevolution</c>/<c>BSplineSurface</c> faces whose census fails on real fixtures
+    /// (SQ45 IGES: "cylinder body radii are not coaxial (axis origins 52.326 mm apart)"; RECT IGES:
+    /// "planar body walls disagree (36.800 vs 56.800 mm)"), which dropped those parts into the
+    /// 360-ray fallback at tens of seconds per scan. A CROSS-SECTION is the one representation STEP
+    /// and IGES agree on, so the cut settles what the census could not.</para>
+    ///
+    /// <para><b>Axis and station.</b> The census may have refused before producing an axis (it
+    /// fails inside <c>TryRead</c> and returns none), so the axis is derived here with
+    /// <see cref="SolidMeasurement.DetectAxis"/> and the station from
+    /// <see cref="SolidMeasurement.Stations"/> at mid-span — deliberately far from any miter or
+    /// cope, which occupy the outer 25 % of the span each.</para>
+    ///
+    /// <para><b>Body face count and axial extent.</b> <c>BodyFaceCount: 0</c> is passed to
+    /// <see cref="ContourSectionReader.TryClassify"/> because a contour-derived section has NO body
+    /// face group — that field is the census's own concept, and <c>TryClassify</c> only screens it
+    /// for a negative value. <c>AxisExtentMm</c> is passed the measured span itself, so the
+    /// coverage figure the evidence reports is 1.0 <b>by construction</b>, not a measurement: a cut
+    /// says nothing about how much of the part a face group covers. The contour path's own
+    /// prismatic evidence is the standoff (the cut is taken at mid-span) plus the fact that the
+    /// section is prismatic by definition of a tube; the reader's family/wall/multi-interval
+    /// rejections are its gate.</para>
+    ///
+    /// <para><b>Failure never fails the part.</b> Every refusal is a named reason and every
+    /// exception except a <see cref="NativeEnvironmentException"/> is folded into one, so the
+    /// caller always falls through to the established path. A native environment failure is a
+    /// statement about the machine, never about this part's geometry, and must escape untouched.</para>
+    /// </summary>
+    /// <param name="contourLoopCount">Loops the accepted cut produced (0 when it was refused).</param>
+    /// <returns>True with a classified section; false with a reason that starts <c>contour:</c>.</returns>
+    private static bool TryContourSection(
+        Shape shape,
+        out ParametricSection? section,
+        out string? reason,
+        out int contourLoopCount)
+    {
+        section = null;
+        reason = null;
+        contourLoopCount = 0;
+
+        // The census refused, so there is no axis to inherit: detect one. DetectAxis is the same
+        // vote every other path uses, so the stations below mean the same thing they always do.
+        var axis = SolidMeasurement.DetectAxis(shape, out double axisWeight);
+        var (tMin, tMax) = SolidMeasurement.Stations(shape, axis);
+        double span = tMax - tMin;
+
+        if (!double.IsFinite(span) || !(span > 0))
+        {
+            reason = $"contour: the part has no positive axial extent ({span:R} mm along " +
+                     $"({axis.X:F5},{axis.Y:F5},{axis.Z:F5}), weight {axisWeight:E2}) - there is no " +
+                     "station to cut at";
+            return false;
+        }
+
+        if (!ContourSectionReader.TryRead(shape, axis, tMin + 0.5 * span, out SectionContour? contour, out reason)
+            || contour is null)
+        {
+            return false;   // TryRead already names the refusal; it never throws for a verdict
+        }
+
+        contourLoopCount = contour.Loops.IsDefault ? 0 : contour.Loops.Length;
+
+        return ContourSectionReader.TryClassify(
+            contour,
+            axis,
+            // No body face group exists on this path (see the summary): 0 is the honest value, and
+            // TryClassify screens only for a negative count.
+            bodyFaceCount: 0,
+            // The cut's own span. `coverage` in the evidence is therefore 1.0 by construction.
+            axisExtentMm: span,
+            out section,
+            out reason);
+    }
 
     /// <summary>Per-ray material-transition histogram, e.g. "transitions[2]=358 [3]=2" —
     /// the topological evidence the single-interval width model cannot express.</summary>
