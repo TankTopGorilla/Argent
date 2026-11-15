@@ -114,7 +114,26 @@ construction. **No third-party CAM has opened one of these files.**
       *body* still decodes as the system codepage.
 - [ ] Quoted embedded newlines in a cutting list remain unsupported
 
-### F. 3D view of the nest result — DONE 2026-11-15 (uncommitted; controller to review)
+### F. 3D view of the nest result — DONE 2026-11-15 (`2aa4ea2`, view fix `b8f1639`)
+
+Reviewed and committed by the controller: Desktop 78, `--selftest` PASS on 5 screens from a fresh
+publish, SQ 19-part job 2.0 s with 4/4 stocks and **no** `preview.json` while the flag is off.
+Two things worth knowing before touching it:
+
+- **The opening view was changed after looking at the render, not at the tests.** It used to open on a
+  320 mm station window for any bar above 40:1, which drew the full 1840 mm first part spilling out of
+  the viewport — no end face, no remnant, reading as a rendering bug. It now opens on the whole bar;
+  `FitDetail` ("Zoom to parts") is one button away. The suite was 78/78 green while the default screen
+  looked broken.
+- **One part colour is deliberate** (`PreviewPalette` has a single entry, `#4F7CAC`, the 2D bar fill).
+  An alternating palette reads as an unexplained second category and a lone special colour reads as a
+  shared-cut signal. The `colourKey` is carried in the payload, so a multi-colour table is a data
+  change in one file. **Measured consequence:** with one colour and 3 mm gaps on a 6 m bar, individual
+  parts are hard to tell apart at overview zoom. Thin separator lines at each body boundary would fix
+  that without inventing a palette — not built yet.
+
+Measured on the 19-part SQ job: `preview.json` **426 759 bytes**, 4 stocks, 19 bodies, **6 656
+triangles**, 64.1 B/tri, desktop load + scene build 82.6 ms.
 
 The Results screen is a **2D stock-bar strip** (`ResultsView.xaml`, an `ItemsControl` over `Stocks`
 — coloured rectangles on a bar line). Before this work there was no 3D anywhere in the desktop: a
