@@ -89,6 +89,13 @@ public sealed record PrototypeResult(
     ImmutableArray<BlockedDefinition> Blocked,
     ImmutableArray<string> Warnings)
 {
+    /// <summary>
+    /// The codepage the cutting list was decoded with when it was not UTF-8 (e.g.
+    /// <c>windows-1254</c>); <c>null</c> for a UTF-8 or UTF-16 list. Reported in <c>report.md</c>
+    /// only, never in <c>plan.json</c>, so a plan stays byte-identical to its UTF-8 twin.
+    /// </summary>
+    public string? SourceEncoding { get; init; }
+
     public int TotalStocks => Jobs.Sum(j => j.Stocks.Length);
 
     /// <summary>Placed instances: every stock placement across every job.</summary>

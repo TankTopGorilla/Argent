@@ -39,7 +39,7 @@ public static class PrototypeRunner
             inventory: inventory,
             remnantThresholdMm: options.RemnantThresholdMm);
 
-        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath);
+        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath, out string? sourceEncoding);
         var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(rows.Count);
         var rowsByStem = new Dictionary<string, CuttingListRow>(StringComparer.OrdinalIgnoreCase);
 
@@ -201,7 +201,10 @@ public static class PrototypeRunner
 
         progress?.Report(new RunProgress("writing", options.OutputDirectory));
 
-        return new PrototypeResult(runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable());
+        return new PrototypeResult(runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable())
+        {
+            SourceEncoding = sourceEncoding,
+        };
     }
 
     private static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)

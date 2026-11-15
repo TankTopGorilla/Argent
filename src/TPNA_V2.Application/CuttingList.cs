@@ -33,6 +33,25 @@ public sealed record CuttingListProblem(int Line, string Column, string Reason)
 /// </summary>
 public static class CuttingList
 {
+    /// <summary>
+    /// The ANSI codepages a shop file plausibly arrives in, in preference order after the host's
+    /// own, so an unmatched header still lands on something sane. cp1254 is Turkish, which is what
+    /// Excel's "CSV (Comma delimited)" writes on a Turkish Windows.
+    /// </summary>
+    private static readonly int[] AnsiCodepages = { 1254, 1252, 1250, 1251, 1253, 1257 };
+
+    /// <summary>UTF-8 that throws instead of substituting U+FFFD, so "is this really UTF-8?" is answerable.</summary>
+    private static readonly UTF8Encoding StrictUtf8 =
+        new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    static CuttingList()
+    {
+        // The ANSI codepages are not in the default provider on .NET; CodePagesEncodingProvider
+        // ships in the shared framework for net10.0, so this needs no NuGet package. Registering
+        // is process-wide and idempotent, and must happen before the first GetEncoding(1254).
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
     private enum Concept
     {
         FileName,
@@ -72,7 +91,20 @@ public static class CuttingList
     public static bool TryLoad(
         string path,
         out IReadOnlyList<CuttingListRow> rows,
-        out IReadOnlyList<CuttingListProblem> problems)
+        out IReadOnlyList<CuttingListProblem> problems) =>
+        TryLoad(path, out rows, out problems, out _);
+
+    /// <summary>
+    /// As above, and reports the codepage the file was decoded with when it was NOT UTF-8
+    /// (<c>null</c> for a UTF-8 file, with or without a BOM, and for UTF-16 via its BOM). A caller
+    /// that surfaces it lets an operator diagnose "my file looks right in Excel" without a probe.
+    /// </summary>
+    /// <returns><c>true</c> when the file binds completely.</returns>
+    public static bool TryLoad(
+        string path,
+        out IReadOnlyList<CuttingListRow> rows,
+        out IReadOnlyList<CuttingListProblem> problems,
+        out string? sourceEncoding)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (!File.Exists(path))
@@ -82,7 +114,10 @@ public static class CuttingList
         rows = Array.Empty<CuttingListRow>();
         problems = issues;
 
-        string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+        // Decode by detection, never by assumption: the file a Turkish shop sends is Windows-1254,
+        // and reading it as UTF-8 turns 'ı' and 'ğ' into U+FFFD so every Turkish alias misses.
+        Encoding encoding = ResolveEncoding(File.ReadAllBytes(path), out sourceEncoding);
+        string[] lines = File.ReadAllLines(path, encoding);
         if (lines.Length < 2)
         {
             issues.Add(new CuttingListProblem(0, string.Empty, "has no data rows"));
@@ -209,6 +244,141 @@ public static class CuttingList
         foreach (CuttingListProblem problem in problems)
             message.AppendLine().Append("  ").Append(problem);
         throw new InvalidDataException(message.ToString());
+    }
+
+    /// <summary>
+    /// As above, and reports the codepage used when the file was not UTF-8; see
+    /// <see cref="TryLoad(string, out IReadOnlyList{CuttingListRow}, out IReadOnlyList{CuttingListProblem}, out string?)"/>.
+    /// </summary>
+    public static IReadOnlyList<CuttingListRow> Load(string path, out string? sourceEncoding)
+    {
+        if (TryLoad(
+                path,
+                out IReadOnlyList<CuttingListRow> rows,
+                out IReadOnlyList<CuttingListProblem> problems,
+                out sourceEncoding))
+        {
+            return rows;
+        }
+
+        var message = new StringBuilder();
+        message.Append($"cutting list '{path}' has {problems.Count} problem(s):");
+        foreach (CuttingListProblem problem in problems)
+            message.AppendLine().Append("  ").Append(problem);
+        throw new InvalidDataException(message.ToString());
+    }
+
+    /// <summary>
+    /// Which encoding these bytes are in. A byte order mark is honoured exactly; otherwise the
+    /// bytes are UTF-8 if they decode as UTF-8 without one invalid sequence, which covers ASCII
+    /// and every existing fixture. Anything else is an ANSI codepage, and the codepage is chosen
+    /// by <b>which one makes the file's own header readable</b> — the host's ANSI codepage is NOT
+    /// good enough: on an en-US machine that is windows-1252, where cp1254's 0xFD decodes to 'ý'
+    /// (y-acute) instead of the 'ı' (dotless i) the shop wrote, so 'Dosya Adı' would arrive as
+    /// 'Dosya Adý' and the alias would still miss. Scoring the candidates against the same alias
+    /// table the reader matches with makes the decision self-validating.
+    /// </summary>
+    /// <param name="codepage">The WebName when the ANSI fallback fired; <c>null</c> for a BOM or valid UTF-8.</param>
+    private static Encoding ResolveEncoding(byte[] bytes, out string? codepage)
+    {
+        codepage = null;
+
+        // 1. A byte order mark is a statement of fact: never second-guess it.
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) return Encoding.Unicode;
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) return Encoding.BigEndianUnicode;
+
+        // 2. No BOM and valid UTF-8 (ASCII included): it is UTF-8, so nothing changes for the
+        //    files that already worked.
+        if (IsValidUtf8(bytes)) return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        // 3. Not UTF-8, so it is an ANSI codepage — pick the one that reads this file's headers.
+        Encoding best = SystemAnsiEncoding();
+        int bestScore = HeaderScore(best, bytes);
+        foreach (int candidate in AnsiCodepages)
+        {
+            Encoding encoding;
+            try { encoding = Encoding.GetEncoding(candidate); }
+            catch (ArgumentException) { continue; } // codepage not installed in this framework
+            if (encoding.CodePage == best.CodePage) continue;
+
+            int score = HeaderScore(encoding, bytes);
+            if (score > bestScore)
+            {
+                best = encoding;
+                bestScore = score;
+            }
+        }
+
+        // All candidates scored zero: the headers are not readable under any of them, so decode
+        // with the host codepage and let the ordinary "missing column" report explain the file.
+        codepage = best.WebName;
+        return best;
+    }
+
+    /// <summary>The codepage this host reports as ANSI, or UTF-8 when the host is not on a legacy codepage.</summary>
+    private static Encoding SystemAnsiEncoding()
+    {
+        try
+        {
+            Encoding ansi = Encoding.GetEncoding(0);
+            if (ansi.CodePage != Encoding.UTF8.CodePage) return ansi;
+        }
+        catch (ArgumentException)
+        {
+            // No ANSI codepage on this host (invariant globalization); fall through.
+        }
+
+        return Encoding.GetEncoding(1252);
+    }
+
+    private static bool IsValidUtf8(byte[] bytes)
+    {
+        try
+        {
+            StrictUtf8.GetCharCount(bytes);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// How many distinct concepts this codepage makes readable in the first line: the header is
+    /// decoded, split with the same delimiter detector and the same quote-aware splitter the
+    /// reader uses, and every cell is folded and looked up in the one alias table. Distinct
+    /// concepts, so a header that repeats a column cannot inflate the score.
+    /// </summary>
+    private static int HeaderScore(Encoding encoding, byte[] bytes)
+    {
+        int length = HeaderByteLength(bytes);
+        if (length == 0) return 0;
+
+        string headerLine = encoding.GetString(bytes, 0, length).TrimStart('\uFEFF');
+        char delimiter = DetectDelimiter(headerLine);
+        var concepts = new HashSet<Concept>();
+
+        foreach (string cell in SplitCsv(headerLine, delimiter))
+        {
+            if (AliasIndex.TryGetValue(Fold(cell), out Concept concept))
+                concepts.Add(concept);
+        }
+
+        return concepts.Count;
+    }
+
+    /// <summary>The header line's byte length: up to the first carriage return or line feed.</summary>
+    private static int HeaderByteLength(byte[] bytes)
+    {
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] is 0x0D or 0x0A) return i;
+        }
+
+        return bytes.Length;
     }
 
     private static Dictionary<string, Concept> BuildAliasIndex()

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using TPNA_V2.Application;
 
@@ -26,6 +27,246 @@ public sealed class CuttingListFormatTests : IDisposable
         File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         _paths.Add(path);
         return path;
+    }
+
+    /// <summary>
+    /// A fixture written as BYTES, because the whole point of the encoding tests is what is on
+    /// disk, not what a string round-trip would make of it.
+    /// </summary>
+    private string WriteBytes(byte[] bytes)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "tpna-enc-" + Guid.NewGuid().ToString("N") + ".csv");
+        File.WriteAllBytes(path, bytes);
+        _paths.Add(path);
+        return path;
+    }
+
+    /// <summary>Windows-1254, the codepage Excel's "CSV (Comma delimited)" writes on a Turkish box.</summary>
+    private static Encoding TurkishAnsi()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(1254);
+    }
+
+    private static readonly string TurkishHeader = "Dosya Adı;Adet;Uzunluk (mm);Sol Kesim;Sağ Kesim\r\n";
+
+    private const string TurkishRows =
+        "P1-40x60x3.2 x 2.SLDPRT;2;3460,0;90;90\r\n" +
+        "P2-40x60x3.2 x 2.SLDPRT;1;4368,5;27,07;62,93\r\n";
+
+    /// <summary>
+    /// THE bug: Excel on a Turkish Windows writes cp1254, so 0xFD is 'ı' and 0xF0 is 'ğ'. Read as
+    /// UTF-8 those bytes become U+FFFD and every Turkish alias misses, even though the file looks
+    /// perfect in Excel.
+    /// </summary>
+    [Fact]
+    public void A_cp1254_file_from_a_Turkish_Excel_loads_every_row()
+    {
+        string path = WriteBytes(TurkishAnsi().GetBytes(TurkishHeader + TurkishRows));
+
+        // The bytes really are the ones the shop produces, not an encoding that happens to work.
+        byte[] onDisk = File.ReadAllBytes(path);
+        Assert.Contains((byte)0xFD, onDisk);
+        Assert.Contains((byte)0xF0, onDisk);
+
+        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(path);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("P1-40x60x3.2 x 2.SLDPRT", rows[0].FileName);
+        Assert.Equal(string.Empty, rows[0].Profile);
+        Assert.Equal(2, rows[0].Quantity);
+        Assert.Equal(3460d, rows[0].LengthMm);
+        Assert.Equal("90", rows[0].LeftEndCut);
+        Assert.Equal("90", rows[0].RightEndCut);
+        Assert.Equal("P2-40x60x3.2 x 2.SLDPRT", rows[1].FileName);
+        Assert.Equal(1, rows[1].Quantity);
+        Assert.Equal(4368.5d, rows[1].LengthMm);
+        Assert.Equal("27,07", rows[1].LeftEndCut);
+        Assert.Equal("62,93", rows[1].RightEndCut);
+    }
+
+    [Fact]
+    public void A_UTF8_BOM_file_with_Turkish_headers_still_loads()
+    {
+        string path = WriteBytes(Encoding.UTF8.GetPreamble()
+            .Concat(Encoding.UTF8.GetBytes(TurkishHeader + TurkishRows)).ToArray());
+
+        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(path);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("P1-40x60x3.2 x 2.SLDPRT", rows[0].FileName);
+        Assert.Equal(2, rows[0].Quantity);
+        Assert.Equal(3460d, rows[0].LengthMm);
+    }
+
+    [Fact]
+    public void A_UTF8_no_BOM_file_with_Turkish_headers_still_loads()
+    {
+        string path = WriteBytes(new UTF8Encoding(false).GetBytes(TurkishHeader + TurkishRows));
+
+        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(path);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("P1-40x60x3.2 x 2.SLDPRT", rows[0].FileName);
+        Assert.Equal(3460d, rows[0].LengthMm);
+        Assert.Equal("62,93", rows[1].RightEndCut);
+    }
+
+    [Fact]
+    public void A_pure_ASCII_file_still_loads_identically()
+    {
+        string path = WriteBytes(Encoding.ASCII.GetBytes(
+            "File Name,Qty,Part Length,Left End Cut,Right End Cut\r\n" +
+            "P1.SLDPRT,2,260,90,90\r\n"));
+
+        CuttingListRow row = Assert.Single(CuttingList.Load(path));
+
+        Assert.Equal("P1.SLDPRT", row.FileName);
+        Assert.Equal(string.Empty, row.Profile);
+        Assert.Equal(2, row.Quantity);
+        Assert.Equal(260d, row.LengthMm);
+        Assert.Equal("90", row.LeftEndCut);
+        Assert.Equal("90", row.RightEndCut);
+    }
+
+    /// <summary>
+    /// Excel's "Unicode Text" export is tab-separated, but a UTF-16 CSV does exist in the wild and
+    /// today's reader already accepts it (StreamReader honours the BOM). This pins that.
+    /// </summary>
+    [Fact]
+    public void A_UTF16_LE_file_with_a_BOM_loads()
+    {
+        string path = WriteBytes(new UnicodeEncoding(bigEndian: false, byteOrderMark: true).GetPreamble()
+            .Concat(new UnicodeEncoding(bigEndian: false, byteOrderMark: false).GetBytes(TurkishHeader + TurkishRows))
+            .ToArray());
+
+        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(path);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("P1-40x60x3.2 x 2.SLDPRT", rows[0].FileName);
+        Assert.Equal(2, rows[0].Quantity);
+        Assert.Equal(3460d, rows[0].LengthMm);
+    }
+
+    /// <summary>
+    /// Brief item 6: bytes that are not text at all. They must never turn a row into a silent
+    /// empty one — the row is either read correctly or named by line and column.
+    /// </summary>
+    [Fact]
+    public void Garbage_bytes_in_a_field_name_the_line_instead_of_vanishing()
+    {
+        byte[] header = Encoding.ASCII.GetBytes("File Name;Quantity;Part Length;Left End Cut;Right End Cut\r\n");
+        byte[] brokenRow = { 0x50, 0x31, 0x2E, 0x53, 0x4C, 0x44, 0x50, 0x52, 0x54, 0x3B, 0xFF, 0xFE, 0x3B };
+        byte[] tail = Encoding.ASCII.GetBytes("260;90;90\r\n");
+        string path = WriteBytes(header.Concat(brokenRow).Concat(tail).ToArray());
+
+        bool loaded = CuttingList.TryLoad(
+            path, out IReadOnlyList<CuttingListRow> rows, out IReadOnlyList<CuttingListProblem> problems);
+
+        Assert.False(loaded);
+        Assert.Empty(rows);
+        CuttingListProblem problem = Assert.Single(problems);
+        Assert.Equal(2, problem.Line);
+        Assert.Equal("Quantity", problem.Column);
+        Assert.Contains("positive integer", problem.Reason, StringComparison.Ordinal);
+    }
+
+    /// <summary>Same bytes, same answer, every time: detection must not depend on process state.</summary>
+    [Fact]
+    public void The_same_cp1254_file_parsed_twice_yields_identical_rows()
+    {
+        string path = WriteBytes(TurkishAnsi().GetBytes(TurkishHeader + TurkishRows));
+
+        string[] read = Enumerable.Range(0, 3)
+            .Select(_ => string.Join("|", CuttingList.Load(path).Select(
+                r => $"{r.FileName}/{r.Quantity}/{r.LengthMm}/{r.LeftEndCut}/{r.RightEndCut}")))
+            .ToArray();
+
+        Assert.Equal(
+            new[]
+            {
+                "P1-40x60x3.2 x 2.SLDPRT/2/3460/90/90|P2-40x60x3.2 x 2.SLDPRT/1/4368.5/27,07/62,93",
+                "P1-40x60x3.2 x 2.SLDPRT/2/3460/90/90|P2-40x60x3.2 x 2.SLDPRT/1/4368.5/27,07/62,93",
+                "P1-40x60x3.2 x 2.SLDPRT/2/3460/90/90|P2-40x60x3.2 x 2.SLDPRT/1/4368.5/27,07/62,93",
+            },
+            read);
+    }
+
+    /// <summary>
+    /// A mystery that is diagnosable instead of silent: the codepage is named only when the UTF-8
+    /// path did not apply, so a UTF-8 report says nothing new.
+    /// </summary>
+    [Fact]
+    public void The_reader_reports_the_codepage_only_when_the_UTF8_path_failed()
+    {
+        string ansi = WriteBytes(TurkishAnsi().GetBytes(TurkishHeader + TurkishRows));
+        string utf8 = WriteBytes(new UTF8Encoding(false).GetBytes(TurkishHeader + TurkishRows));
+        string utf8Bom = WriteBytes(Encoding.UTF8.GetPreamble()
+            .Concat(Encoding.UTF8.GetBytes(TurkishHeader + TurkishRows)).ToArray());
+
+        Assert.True(CuttingList.TryLoad(ansi, out _, out _, out string? ansiEncoding));
+        Assert.True(CuttingList.TryLoad(utf8, out _, out _, out string? utf8Encoding));
+        Assert.True(CuttingList.TryLoad(utf8Bom, out _, out _, out string? bomEncoding));
+
+        Assert.Equal("windows-1254", ansiEncoding);
+        Assert.Null(utf8Encoding);
+        Assert.Null(bomEncoding);
+    }
+
+    /// <summary>
+    /// The report says it once, in prose, when the list was not UTF-8 — and the deterministic
+    /// plan.json never says it, so a cp1254 list and its UTF-8 twin produce the same plan.
+    /// </summary>
+    [Fact]
+    public void The_report_names_the_detected_codepage_when_the_list_was_not_UTF8()
+    {
+        string named = ReportFor("windows-1254");
+        string unnamed = ReportFor(null);
+
+        Assert.Contains("- cutting list encoding: **windows-1254**", named, StringComparison.Ordinal);
+        Assert.DoesNotContain("cutting list encoding", unnamed, StringComparison.Ordinal);
+        Assert.DoesNotContain("windows-1254", PlanFor("windows-1254"), StringComparison.Ordinal);
+    }
+
+    private static PrototypeResult ReportedResult(string? sourceEncoding) =>
+        new(
+            new PrototypeRunSettings("best-fit", 12000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray<JobReport>.Empty,
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty)
+        {
+            SourceEncoding = sourceEncoding,
+        };
+
+    private static string ReportFor(string? sourceEncoding)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-enc-report-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(ReportedResult(sourceEncoding), directory);
+            return File.ReadAllText(Path.Combine(directory, "report.md"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static string PlanFor(string? sourceEncoding)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-enc-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(ReportedResult(sourceEncoding), directory);
+            return File.ReadAllText(Path.Combine(directory, "plan.json"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static string RepoRoot()

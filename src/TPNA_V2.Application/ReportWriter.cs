@@ -36,6 +36,15 @@ public static class ReportWriter
         sb.AppendLine($"- inter-part gap: **{Compact(result.Settings.InterPartGapMm)}** mm");
         sb.AppendLine($"- kerf: **{Compact(result.Settings.KerfMm)}** mm");
         sb.AppendLine($"- stock inventory: **{result.Settings.EffectiveInventory.Describe()}**");
+        // Only when the UTF-8 path did not apply: a UTF-8 list says nothing here, so every
+        // report.md that was already correct stays byte-identical.
+        if (result.SourceEncoding is { Length: > 0 } sourceEncoding)
+        {
+            sb.AppendLine(
+                $"- cutting list encoding: **{Escape(sourceEncoding)}** (the list is not UTF-8; " +
+                "decoded with the codepage whose header names matched)");
+        }
+
         if (result.TotalStocks > 0)
         {
             sb.AppendLine($"- bars used: {Bars(result.TotalConsumedByLength)}");
