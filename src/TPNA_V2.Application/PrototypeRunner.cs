@@ -81,6 +81,10 @@ public static class PrototypeRunner
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, CuttingListRow Row)>();
         var warnings = ImmutableArray.CreateBuilder<string>();
+        // HD-1: a part whose two ends differ may be exported as the axial mirror of the cutting
+        // list (StockFrameBuilder's axis sign is recognition's, not the part's). Collected here and
+        // disclosed in result.Warnings once every definition has been through the binding gate.
+        var mirrorCandidates = new List<MirrorCandidate>();
         var blocked = ImmutableArray.CreateBuilder<BlockedDefinition>();
 
         for (int i = 0; i < inputs.Count; i++)
@@ -116,8 +120,29 @@ public static class PrototypeRunner
                 decision.Warnings.Select(w => w.Message).ToImmutableArray()));
 
             if (decision.PlacementReady)
+            {
                 jobDefinitions.Add((definition, row));
+                // Only a part that can actually be cut can be cut mirrored: a blocked or review
+                // definition never reaches a stock, so warning about its orientation is noise.
+                mirrorCandidates.Add(new MirrorCandidate(
+                    definition.Id.Value,
+                    row.Quantity,
+                    definition.LeftEnd,
+                    definition.RightEnd,
+                    row.LeftEndCut,
+                    row.RightEndCut));
+            }
         }
+
+        // Disclosure, not refusal: these parts still nest correctly in length and station, so the
+        // warning travels in the existing channel (report.md §5, report.html, plan.json.warnings)
+        // and changes neither the exit code nor a single placement.
+        //
+        // Kept as a named call rather than an inline loop: the loop used to be inlined here, and a
+        // mutation that emptied it left every suite green (Domain 188 + Cli 111) while the feature
+        // was dead - the warnings simply vanished from report.md. AddMirrorWarnings is the seam a
+        // test can reach without a recognition worker.
+        AddMirrorWarnings(warnings, mirrorCandidates);
 
         progress?.Report(new RunProgress("grouping", $"{jobDefinitions.Count} definitions"));
 
@@ -205,6 +230,22 @@ public static class PrototypeRunner
         {
             SourceEncoding = sourceEncoding,
         };
+    }
+
+    /// <summary>
+    /// HD-1 seam: appends the mirror-risk disclosure for every placement-ready candidate.
+    /// <para>Extracted from an inline loop so a test can reach it without a recognition worker.
+    /// Its absence was invisible: emptying that loop left Domain 188 + Cli 111 green while
+    /// <c>report.md</c> silently lost both warnings on the SQ fixture.</para>
+    /// </summary>
+    internal static void AddMirrorWarnings(
+        ImmutableArray<string>.Builder warnings, IEnumerable<MirrorCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(warnings);
+        ArgumentNullException.ThrowIfNull(candidates);
+
+        foreach (string warning in EndCutMirrorWarnings.For(candidates))
+            warnings.Add(warning);
     }
 
     private static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)
