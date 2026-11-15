@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace TPNA_V2.Domain;
 
@@ -86,6 +87,22 @@ public sealed record JobSettings
         KerfMm = kerfMm;
         Inventory = inventory ?? StockInventory.Unlimited(stockLengthMm);
         RemnantThresholdMm = remnantThresholdMm;
+
+        // The single-length rule above is this same inequality applied to StockLengthMm. A rack can
+        // hold several lengths, so it is applied to every bar: one bar that cannot hold the start gap
+        // plus the clamp is refused by name here, before recognition, instead of being opened later
+        // and blamed on a part ("part length does not fit the usable stock span").
+        foreach (StockBatch bar in Inventory.ByLength)
+        {
+            if (TryGetUsableLength(bar.LengthMm, out _, out string? reason))
+                continue;
+
+            throw new ArgumentException(
+                $"{reason} (stock inventory: {Inventory.Describe()}). " +
+                "Every bar on the rack must leave a positive usable span after the start gap and " +
+                "the right clamp deadzone.",
+                nameof(inventory));
+        }
     }
 
     /// <summary>X where the right clamp exclusion starts on a bar of <paramref name="stockLengthMm"/>.</summary>
@@ -93,6 +110,30 @@ public sealed record JobSettings
 
     /// <summary>Usable span of a bar of <paramref name="stockLengthMm"/>: [StartGapMm, length − clamp].</summary>
     public double UsableLengthFor(double stockLengthMm) => stockLengthMm - StartGapMm - RightClampDeadzoneMm;
+
+    /// <summary>
+    /// Whether a bar of <paramref name="stockLengthMm"/> leaves a positive usable span once the start
+    /// gap and the right clamp deadzone are taken out of it. The same inequality the constructor
+    /// applies to <see cref="StockLengthMm"/>, available for any bar length.
+    ///
+    /// <para><paramref name="reason"/>, when this returns false, states the arithmetic and stops
+    /// there: the settings do not know a single part length, so nothing here claims a part does not
+    /// fit — only that the bar itself cannot be used.</para>
+    /// </summary>
+    public bool TryGetUsableLength(double stockLengthMm, out double usableMm, out string? reason)
+    {
+        usableMm = UsableLengthFor(stockLengthMm);
+        if (double.IsFinite(usableMm) && usableMm > 0)
+        {
+            reason = null;
+            return true;
+        }
+
+        reason =
+            $"a {FormatMm(stockLengthMm)} mm bar cannot be used: start gap {FormatMm(StartGapMm)} mm " +
+            $"+ right clamp {FormatMm(RightClampDeadzoneMm)} mm leave {FormatMm(usableMm)} mm of usable length";
+        return false;
+    }
 
     /// <summary>X where the right clamp exclusion starts: [RightClampStartMm, StockLengthMm].</summary>
     public double RightClampStartMm => RightClampStartFor(StockLengthMm);
@@ -105,6 +146,9 @@ public sealed record JobSettings
         if (!double.IsFinite(value) || value < 0)
             throw new ArgumentException("Gaps and deadzones must be finite and non-negative.", paramName);
     }
+
+    /// <summary>Millimetres as the messages state them: no trailing zeros, invariant decimal point.</summary>
+    private static string FormatMm(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
