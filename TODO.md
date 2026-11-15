@@ -38,15 +38,25 @@ pre-change baseline, `--selftest` PASS with `setup.png` inspected.
 **One item from the original list was NOT done here** — proving it through the *published* copy rather
 than the build tree. That belongs with the release steps now (see F).
 
-### A2. Start-gap + clamp validated against the longest bar only
+### A2. ~~Start-gap + clamp validated against the longest bar only~~ — DONE (`c00e065`)
 
-`ValidateRack`/`JobSettings` check `startGap + clamp < longest stock length`, so a **short** bar that
-cannot hold the full clamp offset is not rejected. The domain has the same limitation and the CLI
-behaves identically, so this is a real (small) domain gap rather than a UI bug.
+Verified working 2026-11-15: `JobSettings` now iterates **every** bar (`Jobs.cs:95`,
+`foreach (StockBatch bar in Inventory.ByLength)`) and rejects a rack containing an unusable one before
+any recognition runs. Re-measured through the CLI:
 
-- [ ] Decide whether a per-rack-length clamp check is required; if yes, implement it in `JobSettings`
-      so the CLI, the desktop and the validator agree
-- [ ] Until then, report it: name the short bar in a warning instead of silently planning onto it
+```
+nest --stock-batch 12000x1 --stock-batch 6000x1 --clamp 6000
+  -> exit 2 in 1053 ms, no output directory created
+  error: a 6000 mm bar cannot be used: start gap 0 mm + right clamp 6000 mm leave 0 mm of usable
+  length (stock inventory: 1 × 6000 mm, 1 × 12000 mm). Every bar on the rack must leave a positive
+  usable span after the start gap and the right clamp deadzone. (Parameter 'inventory')
+```
+
+The one item still open from that phase: `SetupViewModel.Validate` checks only the reference length, so
+the desktop's Run button can look green for a bad rack although the run then fails fast in the domain.
+That is a UI pre-check, not a rule divergence — the domain is the authority and it refuses.
+- [ ] Desktop pre-check: mirror `JobSettings.TryGetUsableLength` in `SetupViewModel.Validate` so the
+      button is disabled instead of failing after the click. Cosmetic; the domain already refuses.
 
 ### B. A real customer job has never been run
 
