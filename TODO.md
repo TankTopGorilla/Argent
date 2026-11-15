@@ -110,8 +110,18 @@ So the honest summary is: **every open shape is refused correctly and by name; t
       paying the ray scan. Blocked on one test: `ContourSectionIntegrationTests` pins sigma's review
       reason to the face-count screen, so the termination must key on the contour verdict without
       changing sigma's message.
-- [ ] The report should say "recognition timed out" rather than `WorkerCrashed … exit code 143` when a
-      harness or the worker's own timeout ends the part.
+- [x] ~~"The report should say recognition timed out rather than `WorkerCrashed … exit code 143`"~~ —
+      **withdrawn 2026-11-15: that was my own measurement artifact, not a product defect.** The parent
+      already classifies correctly (`IsolatedPartRecognizer.cs:212-243`): its own watchdog sets
+      `WorkerTimeout` with `worker exceeded the Ns timeout`, and `WorkerCrashed` is reserved for a
+      genuinely abnormal child exit. The `exit code 143` in that report came from **my** `timeout 600`
+      shell wrapper sending SIGTERM to the CLI, which the child inherited — no product code was
+      involved. Recorded here rather than deleted, because a phantom defect in this file is a trap the
+      next session would "fix".
+- [ ] The CLI's default worker timeout is **900 s** (`Program.cs:257`), which is far longer than a
+      workshop will tolerate and longer than the redundant scan needs. Once the short-circuit lands,
+      consider whether the default should drop — but only after measuring real jobs, and never as a
+      substitute for making recognition fast.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
 
 ### C. Miter/cope shared cuts and `EndCut` handedness (unchanged, largest algorithm gap)
