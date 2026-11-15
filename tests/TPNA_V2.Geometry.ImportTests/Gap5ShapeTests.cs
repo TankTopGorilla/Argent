@@ -213,12 +213,15 @@ public sealed class Gap5ShapeTests : IDisposable
     {
         // Already correct before Gap 5 (the ray path agrees, at the cost of 153 s). An open
         // section has a closed OUTLINE with no bore, which is exactly what "1 loop" means.
+        // The cut now names it OpenSection rather than NoBore: one loop whose outline is CONCAVE is
+        // an open profile, not a solid bar, and that distinction is what lets the recogniser end the
+        // part on this measurement instead of re-deriving it with the 360-ray scan (313 s measured).
         (bool accepted, ParametricSection? section, string? reason, ContourSectionReader.ContourRefusal refusal) =
             Cut(Step("channel-100x50", Gap5Solids.Channel()));
 
         Assert.False(accepted);
         Assert.Null(section);
-        Assert.Equal(ContourSectionReader.ContourRefusal.NoBore, refusal);
+        Assert.Equal(ContourSectionReader.ContourRefusal.OpenSection, refusal);
         Assert.Contains("no bore", reason, StringComparison.Ordinal);
     }
 

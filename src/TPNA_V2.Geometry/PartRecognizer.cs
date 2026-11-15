@@ -631,7 +631,8 @@ public static class PartRecognizer
             return ContourAttempt.Verdict;
         }
 
-        if (mid.Refusal == ContourSectionReader.ContourRefusal.NoBore)
+        if (mid.Refusal is ContourSectionReader.ContourRefusal.NoBore
+                        or ContourSectionReader.ContourRefusal.OpenSection)
         {
             // A cut exactly at mid-span lands on whatever feature sits there: a hole through both
             // walls of a tube removes the bore exactly at the middle, so the mid-span section has
@@ -639,6 +640,11 @@ public static class PartRecognizer
             // cross-hole read 1 loop at 50 %, and clean 31.973 mm / 1.998 mm sections at 40 % and
             // 60 %, agreeing to 0.0000 mm). Re-cut clear of mid and accept only when the two clean
             // stations AGREE, so a genuinely solid or open part still falls through unchanged.
+            //
+            // BOTH single-loop refusals owe this recovery a chance: that cross-hole mid-span loop is
+            // CONCAVE (measured: 128 points, 62 reflex vertices), so the reader names it OpenSection
+            // for the same reason it names a channel one. Skipping the re-cut for OpenSection would
+            // delete the recovery for exactly the part it was written for.
             SectionAt low = CutAt(shape, axis, tMin + 0.4 * span, span);
             SectionAt high = CutAt(shape, axis, tMin + 0.6 * span, span);
             if (low.Section is not null && high.Section is not null)
@@ -658,6 +664,33 @@ public static class PartRecognizer
                     "station=40% midCutNoBore " +
                     $"lowVsHighDeviation={agreement:F4}mm " +
                     $"(above the {ContourEquivalence.CoincidenceToleranceMm:F2} mm limit)");
+            }
+
+            // ---- OPEN-SECTION VERDICT -----------------------------------------------------------
+            // The recovery found no bore, so this part has one loop with no inner contour at EVERY
+            // station cut. An open profile is the one such section that still says something
+            // definite, and it says it at every station: concave at 40 %, 50 % and 60 %. That is a
+            // verdict about the PART, not a statement that this reader could not settle it — and the
+            // 360-ray width model below would only re-derive it. Measured on
+            // `U profile - 80x8/STEP/P1-C channel 80 X 8 x 860.step`: the cut refused in 116 ms and
+            // the scan then spent 313 394 ms reaching the SAME refusal — five minutes to tell a
+            // workshop "not supported yet".
+            //
+            // Corroboration across stations is what keeps the other two cases on their existing
+            // paths. A solid bar is CONVEX at all three (NoBore, falls through unchanged). A
+            // cross-hole pipe whose bore the re-cut could not restore measures two CONVEX loops at
+            // 40 %/60 %, so it is not OpenSection there and also falls through, keeping today's
+            // behaviour rather than being refused by a half-checked conclusion.
+            if (mid.Refusal == ContourSectionReader.ContourRefusal.OpenSection
+                && low.Refusal == ContourSectionReader.ContourRefusal.OpenSection
+                && high.Refusal == ContourSectionReader.ContourRefusal.OpenSection)
+            {
+                evidence.Add(
+                    "stations=40%/50%/60% concaveOpenSection=True (one loop with no bore at every " +
+                    "station tested, and that single outline is concave at every one: an open " +
+                    "profile, not a solid bar)");
+                reason = mid.Reason;
+                return ContourAttempt.Verdict;
             }
         }
 

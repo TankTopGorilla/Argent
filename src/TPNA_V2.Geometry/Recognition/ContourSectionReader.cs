@@ -52,11 +52,24 @@ public static class ContourSectionReader
         MultiInterval,
 
         /// <summary>
-        /// One loop and no bore: there is no wall to measure. A solid bar, or an open section
-        /// (channel/angle). The caller may re-cut clear of mid-span before refusing, because a
-        /// laser feature at exactly mid-span removes the bore there.
+        /// One loop and no bore, where that single outline is CONVEX: a solid bar. There is no wall
+        /// to measure. The caller may re-cut clear of mid-span before refusing, because a laser
+        /// feature at exactly mid-span removes the bore there.
         /// </summary>
         NoBore,
+
+        /// <summary>
+        /// One loop and no bore, where that single outline is CONCAVE: an OPEN profile (a channel, an
+        /// angle). A tube needs an inner loop to measure a wall, and an open profile has no closed
+        /// bore to measure — but it also is not a solid bar, and the reason a machinist reads must say
+        /// what the part actually is (<see cref="NoBore"/>'s text, "a solid bar is not a tube", is
+        /// simply wrong for a channel).
+        /// <para><b>The caller must still re-cut clear of mid-span first.</b> A pipe with a hole
+        /// drilled through both walls has a CONCAVE single loop at mid-span too (measured: a D32x2
+        /// pipe with a D12 cross-hole reads 1 loop with 62 reflex vertices at 50 %), so this refusal
+        /// alone is not terminal — it is terminal only once the re-cut stations corroborate it.</para>
+        /// </summary>
+        OpenSection,
 
         /// <summary>
         /// The cut succeeded and the section's own OUTLINE is not a rectangular tube (a hexagonal,
@@ -376,6 +389,48 @@ public static class ContourSectionReader
 
         if (loopCount == 1)
         {
+            ContourLoop only = loops[0];
+            if (only is null)
+            {
+                reason = Refuse("loop 0 is null");
+                return false;
+            }
+
+            // ONE loop means a solid bar OR an open profile, and the difference is measurable on the
+            // loop itself: a solid bar's outline is convex, an open profile's turns back on itself
+            // (the channel notch, the angle's inner corner, and — measured on both real fixtures —
+            // every sample of the tessellated fillet chain). Naming them separately is what lets the
+            // caller tell a verdict from a doubt: NoBore's text ("a solid bar is not a tube") is a
+            // false statement about a channel, and the caller must not spend the ray fallback
+            // re-deriving a section this cut has already described.
+            bool convex;
+            try
+            {
+                convex = SectionContourMath.IsConvex(only);
+            }
+            catch (ArgumentException ex)
+            {
+                // A single loop that bounds no material has no convexity to report. That is a
+                // DEGENERATE measurement, not an open profile: refuse it as such rather than
+                // guessing, and never let it escape as an exception (this method's contract is that
+                // a geometry verdict is a return value).
+                reason = Refuse(ex.Message);
+                refusal = ContourRefusal.Degenerate;
+                return false;
+            }
+
+            if (!convex)
+            {
+                reason = Refuse(
+                    "1 loop and no bore, and that single outline is CONCAVE (it turns back on " +
+                    "itself): an OPEN profile - a channel, an angle - not a closed tube. A tube " +
+                    "needs an inner loop to measure a wall, and an open profile has no closed bore " +
+                    "to measure; open sections are not supported yet, so no verified profile is " +
+                    "issued");
+                refusal = ContourRefusal.OpenSection;
+                return false;
+            }
+
             reason = Refuse(
                 "1 loop and no bore: a tube needs an inner loop to measure a wall, and a solid " +
                 "bar is not a tube");

@@ -293,6 +293,84 @@ public static class SectionContourMath
         return Bounds(ring);
     }
 
+    // ------------------------------------------------------------------ convexity
+
+    /// <summary>
+    /// Depth (mm) below which a vertex's turn is treated as STRAIGHT. A vertex must sit further than
+    /// this off the chord joining its neighbours, on the inward side, to count as reflex.
+    /// <para><b>Why a distance and why this number.</b> The section loop is SAMPLED
+    /// (<c>ContourSectionReader.SamplesPerCurve = 64</c>), and <c>docs/section-contour-spec.md</c> §6
+    /// records that a STEP straight edge arrives as 2 points while the identical IGES edge arrives as
+    /// 64 COLLINEAR points — so a bare cross-product sign test calls every flat face a turn. Worse, on
+    /// the real fixtures the reflex vertices are not the sharp corners at all but the tessellated
+    /// fillet chains: measured on <c>U profile - 80x8/STEP/P1-C channel 80 X 8 x 860.step</c> every
+    /// reflex vertex is an R8 arc sample turning <b>2.152E-03 mm</b> off its neighbours' chord, and on
+    /// <c>L Profile/STEP/P1-L L110X110X9(1)[11].step</c> an R9 sample turning <b>3.716E-03 mm</b>. A
+    /// gate as loose as 1E-2 mm therefore reports the real C-channel as CONVEX, i.e. as a solid bar.
+    /// </para>
+    /// <para>
+    /// 1E-4 mm is the scale of the file's <see cref="StitchToleranceMm"/> — float noise only, on the
+    /// same measured coordinates — and it fits the window with room on both sides: 21x BELOW the
+    /// smallest genuine concavity any fixture produced (2.152E-03 mm), and 99x below the reader's own
+    /// measurement error (<c>ContourSectionReader</c> doc: worst contour error 0.0099 mm), while the
+    /// reflex count on EVERY convex real loop (pipe STEP/IGES, 45x45, 60x40, 40x40) is exactly 0 at
+    /// every station, so no threshold can create a false reflex there.
+    /// </para>
+    /// <para><b>Known limit.</b> A reflex turn shallower than this over its chord reads as straight.
+    /// At 64 samples per curve that is a fillet radius below roughly 0.7 mm — an order of magnitude
+    /// under the contour reader's own accuracy, so the predicate never ignores a turn the cut could
+    /// have measured.</para>
+    /// </summary>
+    public const double ConvexityDepthToleranceMm = 1e-4;
+
+    /// <summary>
+    /// True when the loop's outline never turns back on itself: every vertex either continues
+    /// straight (within <see cref="ConvexityDepthToleranceMm"/>) or turns the same way the ring winds.
+    /// A false result means at least one REFLEX vertex — an outline that is concave, which for a
+    /// single-loop section means an OPEN profile (a channel notch, an angle's inner corner) rather
+    /// than a solid bar.
+    /// </summary>
+    /// <remarks>
+    /// Rotational (signed-turn) test with a perpendicular-depth gate, not a cross-product sign test and
+    /// not a convex-hull-area comparison. For each vertex <c>b</c> with neighbours <c>a</c>, <c>c</c>:
+    /// <c>depth = ((b-a) x (c-b)) * winding / |c-a|</c>, the signed perpendicular offset of <c>b</c>
+    /// from the chord <c>a-c</c> in mm (<c>winding</c> is the sign of <see cref="SignedArea"/>, so the
+    /// input's own winding is never trusted — Phase A measured convex loops arriving with both). The
+    /// division by <c>|c-a|</c> makes the number independent of how densely the edge before <c>b</c>
+    /// happens to be sampled, which matters because STEP and IGES deliver different densities for the
+    /// same edge. Cost is one pass, O(n), microseconds on the largest fixture loop (~5.6k points).
+    /// <para>An invalid ring (fewer than 3 points, non-finite, or zero area) throws
+    /// <see cref="ArgumentException"/> — same contract as <see cref="SignedArea"/>: a loop that bounds
+    /// no material has no convexity to report, and guessing one would be a fabricated verdict.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">The loop is not a usable ring.</exception>
+    public static bool IsConvex(ContourLoop loop)
+    {
+        (double U, double V)[] ring = ValidRing(loop, "loop");
+        int n = ring.Length;
+        int winding = Shoelace(ring) >= 0 ? 1 : -1;
+
+        for (int i = 0; i < n; i++)
+        {
+            (double U, double V) a = ring[(i - 1 + n) % n];
+            (double U, double V) b = ring[i];
+            (double U, double V) c = ring[(i + 1) % n];
+
+            double cross = ((b.U - a.U) * (c.V - b.V) - (b.V - a.V) * (c.U - b.U)) * winding;
+            double chordU = c.U - a.U, chordV = c.V - a.V;
+            double chord = Math.Sqrt(chordU * chordU + chordV * chordV);
+
+            // A zero-length chord means a and c coincide: the ring doubles back on a single point and
+            // there is no chord to measure a turn against. Skip it rather than divide by zero — such a
+            // ring is caught by the degenerate-area gate in ValidRing.
+            if (!(chord > 0)) continue;
+
+            if (cross / chord < -ConvexityDepthToleranceMm) return false;
+        }
+
+        return true;
+    }
+
     // ------------------------------------------------------------------ resampling
 
     /// <summary>
