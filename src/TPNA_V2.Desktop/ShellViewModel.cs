@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Mvvm;
 using TPNA_V2.Desktop.ViewModels;
+using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Desktop;
 
@@ -28,24 +29,29 @@ public sealed class ShellViewModel : ObservableObject
         string? settingsPath = null)
     {
         _runner = runner ?? RunWithResolvedWorker;
-        _exportRun = exportRun ?? RunExportWithResolvedWorker;
+        _exportRun = exportRun ?? ExportWithPreviewFlag;
         _settingsPath = settingsPath;
 
         AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
         Setup = new SetupViewModel(pickFolder, pickCuttingList, settings, SaveSettings);
         Results = new ResultsViewModel(null);
+        Preview = CreatePreview();
         _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
         _current = Setup;
 
         ShowSetupCommand = new RelayCommand(ShowSetup, CanNavigate);
         ShowResultsCommand = new RelayCommand(() => Current = Results, CanNavigate);
+        ShowPreviewCommand = new RelayCommand(ShowPreview, CanNavigate);
         ShowExportCommand = new RelayCommand(() => Current = Export, CanNavigate);
     }
 
     public SetupViewModel Setup { get; }
 
     public ResultsViewModel Results { get; private set; }
+
+    /// <summary>The 3D preview screen. It reads the export's payload folder on every refresh.</summary>
+    public PreviewViewModel Preview { get; private set; }
 
     public ExportViewModel Export
     {
@@ -69,6 +75,8 @@ public sealed class ShellViewModel : ObservableObject
     public RelayCommand ShowSetupCommand { get; }
 
     public RelayCommand ShowResultsCommand { get; }
+
+    public RelayCommand ShowPreviewCommand { get; }
 
     public RelayCommand ShowExportCommand { get; }
 
@@ -100,6 +108,7 @@ public sealed class ShellViewModel : ObservableObject
         Setup.RecordCompletedRun(result.TotalStocks);
         Results = new ResultsViewModel(result);
         Export = CreateExport(result);
+        Preview.Refresh();
         Current = Results;
     }
 
@@ -113,6 +122,17 @@ public sealed class ShellViewModel : ObservableObject
     {
         Setup.IsRunning = false;
         Current = Setup;
+    }
+
+    /// <summary>
+    /// Shows the 3D preview, reloading the payload first: the operator may have exported from the
+    /// Export screen since the last look, and a stale picture is worse than an honest "unavailable".
+    /// </summary>
+    private void ShowPreview()
+    {
+        Setup.IsRunning = false;
+        Preview.Refresh();
+        Current = Preview;
     }
 
     /// <summary>
@@ -135,9 +155,10 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>
     /// The export screen exports the last run from its own output folder: the run writes
-    /// plan.json there, and the stock STEP files land beside it.
+    /// plan.json there, and the stock STEP files land beside it. The 3D preview switch is read at
+    /// export time, so turning it on and pressing Export is enough to get a mesh.
     /// </summary>
-    private static async Task<ExportRunResult> RunExportWithResolvedWorker(
+    private async Task<ExportRunResult> ExportWithPreviewFlag(
         string outputDirectory,
         CancellationToken cancellationToken)
     {
@@ -147,11 +168,25 @@ public sealed class ShellViewModel : ObservableObject
             outputDirectory,
             WorkerPathResolver.Resolve(null),
             TimeSpan.FromMinutes(10),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            emitPreviewMesh: Setup.PreviewMesh).ConfigureAwait(false);
     }
 
-    private ExportViewModel CreateExport(PrototypeResult? result) =>
-        new(_exportRun, Setup.OutputDirectory, result);
+    /// <summary>
+    /// The preview reads <c>&lt;output folder&gt;/preview.json</c> at refresh time — never a copy
+    /// held in memory — so what it draws is what the export actually wrote, and a missing file is
+    /// reported rather than replaced by the last picture.
+    /// </summary>
+    private PreviewViewModel CreatePreview() => new(
+        () => PreviewMeshJson.Read(Path.Combine(Setup.OutputDirectory, PreviewMeshFormat.FileName)),
+        () => Results.Result);
+
+    private ExportViewModel CreateExport(PrototypeResult? result)
+    {
+        var export = new ExportViewModel(_exportRun, Setup.OutputDirectory, result);
+        export.Exported += (_, _) => Preview.Refresh();
+        return export;
+    }
 
     /// <summary>The settings file this shell remembers through; null means the machine default.</summary>
     private string SettingsPath => _settingsPath ?? AppSettings.FilePath;
@@ -162,6 +197,7 @@ public sealed class ShellViewModel : ObservableObject
     {
         ShowSetupCommand.RaiseCanExecuteChanged();
         ShowResultsCommand.RaiseCanExecuteChanged();
+        ShowPreviewCommand.RaiseCanExecuteChanged();
         ShowExportCommand.RaiseCanExecuteChanged();
     }
 }

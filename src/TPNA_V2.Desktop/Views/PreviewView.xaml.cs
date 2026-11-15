@@ -1,0 +1,67 @@
+using System;
+using System.Windows.Controls;
+using TPNA_V2.Desktop.Controls;
+using TPNA_V2.Desktop.ViewModels;
+
+namespace TPNA_V2.Desktop.Views;
+
+/// <summary>
+/// The 3D preview screen. The layout is pure XAML; the only code here is the one thing XAML cannot
+/// express: turning the view model's "reset the camera" request into a call on the viewport, and
+/// re-fitting the camera when a new scene arrives.
+/// </summary>
+public partial class PreviewView : UserControl
+{
+    private PreviewViewModel? _viewModel;
+
+    public PreviewView()
+    {
+        InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        Unloaded += (_, _) => Detach();
+    }
+
+    /// <summary>The viewport, so a test can read what was actually built.</summary>
+    public NestViewport Viewport3DControl => Viewport;
+
+    private void OnDataContextChanged(object sender, System.Windows.DependencyPropertyChangedEventArgs e)
+    {
+        Detach();
+
+        _viewModel = e.NewValue as PreviewViewModel;
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.ResetViewRequested += OnResetViewRequested;
+        _viewModel.ZoomToPartsRequested += OnZoomToPartsRequested;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnResetViewRequested(object? sender, EventArgs e) => Viewport.ResetView();
+
+    private void OnZoomToPartsRequested(object? sender, EventArgs e) => Viewport.FitDetail();
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PreviewViewModel.Scene))
+        {
+            // A new scene means a new bar: frame it as it opens rather than keeping the old camera.
+            Viewport.FitOpening();
+        }
+    }
+
+    private void Detach()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.ResetViewRequested -= OnResetViewRequested;
+        _viewModel.ZoomToPartsRequested -= OnZoomToPartsRequested;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel = null;
+    }
+}

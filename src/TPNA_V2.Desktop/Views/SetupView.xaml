@@ -81,6 +81,8 @@
                         <RowDefinition Height="Auto" />
                         <!-- The rack block (row 10) got its own row: rows 0-9 were all taken. -->
                         <RowDefinition Height="Auto" />
+                        <!-- Row 11: the 3D preview switch, after the rack. -->
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="Parts folder" Style="{StaticResource FieldLabel}" />
@@ -250,6 +252,20 @@
                                 BorderBrush="#D1D5DB"
                                 Cursor="Hand" />
                     </StackPanel>
+
+                    <!-- 3D preview: the export worker also writes a display mesh beside the STEP
+                         files, so the preview screen can draw the real geometry. Off by default so a
+                         bench or batch run pays nothing for a mesh nobody looks at. -->
+                    <TextBlock Grid.Row="11" Grid.Column="0"
+                               Text="3D preview"
+                               Style="{StaticResource FieldLabel}"
+                               VerticalAlignment="Top"
+                               Margin="0,8,16,0" />
+                    <CheckBox Grid.Row="11" Grid.Column="1"
+                              Content="Write the display mesh this export's 3D preview draws"
+                              IsChecked="{Binding PreviewMesh}"
+                              VerticalAlignment="Center"
+                              Margin="0,8,12,0" />
                 </Grid>
             </Border>
 

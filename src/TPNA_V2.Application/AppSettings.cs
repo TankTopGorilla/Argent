@@ -40,7 +40,8 @@ public sealed record AppSettings(
     bool CommonCuts = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<StockBatch> StockBatches = default,
-    double RemnantThresholdMm = 300)
+    double RemnantThresholdMm = 300,
+    bool PreviewMesh = false)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -86,13 +87,14 @@ public sealed record AppSettings(
         && Strategy == other.Strategy
         && CommonCuts == other.CommonCuts
         && RemnantThresholdMm.Equals(other.RemnantThresholdMm)
+        && PreviewMesh == other.PreviewMesh
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && RecentJobs.AsSpan().SequenceEqual(other.RecentJobs);
 
     public override int GetHashCode()
     {
         int hash = HashCode.Combine(
-            PartsDirectory, CuttingListPath, OutputDirectory, StockLengthMm, Strategy, CommonCuts);
+            PartsDirectory, CuttingListPath, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {

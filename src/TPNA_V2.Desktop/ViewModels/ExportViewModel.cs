@@ -118,6 +118,12 @@ public sealed class ExportViewModel : ObservableObject
 
     public RelayCommand OpenFolderCommand { get; }
 
+    /// <summary>
+    /// Raised after an export exchange returned a response (a partial failure still raises it: the
+    /// stocks that were written have a mesh). The shell uses it to reload the 3D preview.
+    /// </summary>
+    public event EventHandler? Exported;
+
     public async Task ExportAsync()
     {
         if (!HasOutputDirectory)
@@ -133,6 +139,7 @@ public sealed class ExportViewModel : ObservableObject
         {
             ExportRunResult run = await _exporter(OutputDirectory, CancellationToken.None).ConfigureAwait(true);
             Apply(run.Response);
+            Exported?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {

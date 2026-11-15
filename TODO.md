@@ -114,12 +114,14 @@ construction. **No third-party CAM has opened one of these files.**
       *body* still decodes as the system codepage.
 - [ ] Quoted embedded newlines in a cutting list remain unsupported
 
-### F. 3D view of the nest result — requested 2026-11-15, NOT STARTED
+### F. 3D view of the nest result — DONE 2026-11-15 (uncommitted; controller to review)
 
-Today the Results screen is a **2D stock-bar strip** (`ResultsView.xaml`, an `ItemsControl` over
-`Stocks` — coloured rectangles on a bar line). There is no 3D anywhere in the desktop: a grep for
-`Viewport3D|Model3D|MeshGeometry3D|PerspectiveCamera|HelixToolkit` over `src/TPNA_V2.Desktop/`
-returns **nothing**. So this is new work, not a hidden feature to switch on.
+The Results screen is a **2D stock-bar strip** (`ResultsView.xaml`, an `ItemsControl` over `Stocks`
+— coloured rectangles on a bar line). Before this work there was no 3D anywhere in the desktop: a
+grep for `Viewport3D|Model3D|MeshGeometry3D|PerspectiveCamera|HelixToolkit` over
+`src/TPNA_V2.Desktop/` returned nothing. It is now one control (`Controls/NestViewport.cs`, built on
+WPF's own `Media3D`) and one screen (`Views/PreviewView.xaml`) — still no third-party renderer, still
+zero `PackageReference` in the desktop, still no UI→OCCT edge.
 
 **Why it is worth doing:** the whole product claim is true geometry, but the only place an operator
 can *check* that claim is in third-party CAD after export. A 3D view makes the claim visible on
@@ -146,18 +148,43 @@ triangles; a 19-part job ≈ 40 k triangles ≈ 1–2 MB of JSON, or far less as
 
 **Scope for the first version (do not gold-plate):**
 
-- [ ] Mesh payload from the worker: `preview.json`/`preview.bin` per export, feature-flagged
-- [ ] New `PreviewView`: one stock at a time, orbit + zoom + reset, parts in the same palette as the
-      Results bars so the 2D and 3D screens read as one product
-- [ ] Stock outline drawn as a translucent box so the remnant is obvious
-- [ ] Shared cuts marked in the 3D view the same red `#C62828` used on the bars
-- [ ] `--selftest` renders the 3D screen with a synthetic mesh (no CAD, no worker) so the screen is
-      covered by the existing smoke contract
-- [ ] Degrades honestly: if the mesh is missing or stale, say "3D preview unavailable for this export"
-      rather than showing an empty viewport
+- [x] Mesh payload from the worker: `preview.json` per export, feature-flagged (`Setup → 3D preview`,
+      persisted in `AppSettings.PreviewMesh`, default **off**; `tpna export --preview-mesh` for the CLI).
+      Payload: schema 1, stock-local mm, axis `x`, up `z`, per body vertices + triangle indices +
+      colour key + part id. Emitted from `PartExporter.WriteStock(..., emitMesh: true)` — the same
+      centred solid that was written to STEP — and published atomically by the worker.
+      **Measured on the 19-part SQ fixture: 426 857 bytes (416.9 KB), 4 stocks, 19 bodies,
+      6 656 triangles, worst deviation of a body's X range from its planned station 0.000 mm,
+      worst section-centre offset 0.000 mm, desktop load + scene build 82.6 ms.**
+- [x] New `PreviewView`: one stock at a time, orbit + wheel zoom + whole-bar/detail framing, parts in
+      the same palette as the Results bars (`PreviewPalette`, now the single table both screens read)
+- [x] Stock outline drawn as an outline box (12 edge bars) plus a pale leaf over the remnant. **Not**
+      a translucent volume: a 10 % surface over the parts makes the parts invisible in WPF's
+      painter-sorted 3D (measured, see the sub-plan §13.1), and an outline reads better anyway
+- [x] Shared cuts marked in the 3D view in the same red `#C62828`, at the stations the 2D bar marks
+      (read from `PlacedRow.CommonCutPartnerId`, so the two screens cannot disagree)
+- [x] `--selftest` renders the 3D screen from an in-code mesh
+      (`PreviewMeshSynthetic`: a box + two square tubes = 3 bodies / **76 triangles** / 1 shared cut)
+      and asserts `preview-bodies: 3 (expected 3)`, `preview-triangles: 76 (expected 76)`,
+      `preview-shared-cuts: 1 (expected 1)`
+- [x] Degrades honestly: missing, unreadable, wrong-schema, empty, or written-for-another-run payloads
+      all show `3D preview unavailable for this export` — never a blank viewport, never a throw
+
+**Testing (the part that gets skipped):** 30 new tests in `TPNA_V2.Desktop.Tests` (48 → **78**).
+The payload→scene seam and the scene→viewport seam are both covered, and both are proven by
+mutation: emptying the scene assignment fails 8 tests; deleting the `Scene` binding leaves every
+view-model test green and fails exactly the offscreen render test (`Expected: 3, Actual: 0`).
+Full sub-plan and measurements: `.hermes/plans/briefs/preview-3d-subplan.md`.
 
 **Explicitly out of scope for v1:** boolean/CSG preview of the saw cut, per-face picking, section
 planes, animation of the nesting order, and any ray-traced or GPU-shader path. All optional later.
+
+**Known bounds of the v1 preview:** a cut mark needs the run that produced the export to still be in
+memory (a payload opened in a later session draws no red marks); a bar over 40:1 opens on its parts
+rather than the whole bar, because a 6 m bar at 40 mm section is a 150:1 hairline; and the payload is
+one file for the whole run, so a 40-stock job would be ~9 MB and is capped at 32 MB by
+`PreviewMeshFormat.MaxPayloadBytes` (the worker drops the mesh with a stderr note rather than fill a
+disk).
 
 **Risk to size before committing:** triangle count and memory on a 40-stock job. The 19-part SQ job is
 the reference; if a full rack exceeds ~500 k triangles, decimate per-body or load one stock at a time.

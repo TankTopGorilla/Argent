@@ -34,6 +34,7 @@ public sealed class SetupViewModel : ObservableObject
     private double _remnantThresholdMm;
     private string _strategy;
     private bool _allowCommonCuts;
+    private bool _previewMesh;
     private bool _isRunning;
     private RecentJob[] _recentJobs;
     private readonly ObservableCollection<StockRowViewModel> _stockRows;
@@ -64,6 +65,7 @@ public sealed class SetupViewModel : ObservableObject
         _remnantThresholdMm = defaults.RemnantThresholdMm;
         _strategy = defaults.Strategy;
         _allowCommonCuts = defaults.CommonCuts;
+        _previewMesh = defaults.PreviewMesh;
         _recentJobs = defaults.RecentJobs;
         _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
 
@@ -236,6 +238,18 @@ public sealed class SetupViewModel : ObservableObject
     {
         get => _allowCommonCuts;
         set => SetProperty(ref _allowCommonCuts, value);
+    }
+
+    /// <summary>
+    /// Persisted switch for the desktop's 3D preview: the export worker also writes the display mesh.
+    /// Off by default, because a run that never opens the preview must not pay for the tessellation
+    /// or the payload. Lives here (not on the Export screen) so the choice survives a restart with
+    /// every other job setting.
+    /// </summary>
+    public bool PreviewMesh
+    {
+        get => _previewMesh;
+        set => SetProperty(ref _previewMesh, value);
     }
 
     /// <summary>True while the shell is running a job; Run must stay disabled until it ends.</summary>
@@ -439,7 +453,8 @@ public sealed class SetupViewModel : ObservableObject
         Strategy: Strategy,
         CommonCuts: AllowCommonCuts,
         StockBatches: RackBatches(),
-        RemnantThresholdMm: RemnantThresholdMm)
+        RemnantThresholdMm: RemnantThresholdMm,
+        PreviewMesh: PreviewMesh)
     {
         RecentJobs = _recentJobs,
     };

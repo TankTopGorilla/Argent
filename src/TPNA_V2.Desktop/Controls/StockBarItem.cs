@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Windows.Media;
 using TPNA_V2.Application;
+using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Desktop.Controls;
 
@@ -28,8 +29,12 @@ public sealed record StockBarItem(
 {
     private static readonly Brush SharedCutStroke = Freeze(Color.FromRgb(0x92, 0x40, 0x0E));
 
-    /// <summary>The single part fill, shared with the legend's "part" swatch.</summary>
-    public static Brush PartFill { get; } = Freeze(Color.FromRgb(0x4F, 0x7C, 0xAC));
+    /// <summary>
+    /// The single part fill, shared with the legend's "part" swatch AND with the 3D preview's
+    /// materials: it is read from <see cref="PreviewPalette"/>, the one table both screens use, so a
+    /// part cannot end up one colour in the bar and another in the viewport.
+    /// </summary>
+    public static Brush PartFill { get; } = Freeze(FromArgb(PreviewPalette.PartArgb));
 
     public double EndMm => StartMm + LengthMm;
 
@@ -73,4 +78,12 @@ public sealed record StockBarItem(
         brush.Freeze();
         return brush;
     }
+
+    /// <summary>0xAARRGGBB (the palette's unit) to a WPF colour.</summary>
+    private static Color FromArgb(int argb) =>
+        Color.FromArgb(
+            (byte)((argb >> 24) & 0xFF),
+            (byte)((argb >> 16) & 0xFF),
+            (byte)((argb >> 8) & 0xFF),
+            (byte)(argb & 0xFF));
 }

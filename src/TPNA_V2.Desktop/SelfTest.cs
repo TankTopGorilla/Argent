@@ -14,6 +14,7 @@ using TPNA_V2.Desktop.Controls;
 using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Desktop.Views;
 using TPNA_V2.Domain;
+using TPNA_V2.Recognition.Isolation.Export;
 using Path = System.IO.Path;
 
 namespace TPNA_V2.Desktop;
@@ -37,6 +38,7 @@ internal static class SelfTest
         string setupPngPath = Path.Combine(artifactDirectory, "setup.png");
         string resultsPngPath = Path.Combine(artifactDirectory, "results.png");
         string exportPngPath = Path.Combine(artifactDirectory, "export.png");
+        string previewPngPath = Path.Combine(artifactDirectory, "preview.png");
         string reportPath = Path.Combine(artifactDirectory, "selftest.txt");
 
         var lines = new List<string>();
@@ -60,18 +62,44 @@ internal static class SelfTest
                 string.Empty);
             RenderResult exportRender = Render(new ExportView { DataContext = export }, exportPngPath);
 
+            // The 3D screen, drawn from an IN-CODE mesh: no CAD, no worker, no payload file. This is
+            // what keeps the smoke contract honest on a machine where the kernel never loads.
+            var previewViewModel = new PreviewViewModel(
+                () => PreviewMeshLoad.Ok(PreviewMeshSynthetic.CreateMesh()),
+                PreviewMeshSynthetic.CreateResult);
+            previewViewModel.Refresh();
+            var previewView = new PreviewView { DataContext = previewViewModel };
+            RenderResult previewRender = Render(previewView, previewPngPath);
+            int previewBodies = previewView.Viewport3DControl.BodyCount;
+            int previewTriangles = previewView.Viewport3DControl.TriangleCount;
+            int previewCuts = previewView.Viewport3DControl.CutCount;
+
             bool countsMatch = stockBars == 4 && partRects == 19 && trackRects == 4 && sharedCutMarks == 1;
-            bool pass = render.Pass && setupRender.Pass && resultsRender.Pass && exportRender.Pass && countsMatch;
+            bool previewCountsMatch =
+                previewBodies == PreviewMeshSynthetic.BodyCount &&
+                previewTriangles == PreviewMeshSynthetic.TotalTriangles &&
+                previewCuts == 1;
+            bool pass = render.Pass && setupRender.Pass && resultsRender.Pass && exportRender.Pass &&
+                        previewRender.Pass && countsMatch && previewCountsMatch;
             lines.Add(pass ? "selftest: PASS" : "selftest: FAIL");
             lines.Add($"size: {Width}x{Height}");
             AddArtifact(lines, "render", renderPngPath, render);
             AddArtifact(lines, "setup", setupPngPath, setupRender);
             AddArtifact(lines, "results", resultsPngPath, resultsRender);
             AddArtifact(lines, "export", exportPngPath, exportRender);
+            AddArtifact(lines, "preview", previewPngPath, previewRender);
             lines.Add($"results-stock-bars: {stockBars.ToString(CultureInfo.InvariantCulture)} (expected 4)");
             lines.Add($"results-part-rects: {partRects.ToString(CultureInfo.InvariantCulture)} (expected 19)");
             lines.Add($"results-track-rects: {trackRects.ToString(CultureInfo.InvariantCulture)} (expected 4)");
             lines.Add($"results-shared-cut-marks: {sharedCutMarks.ToString(CultureInfo.InvariantCulture)} (expected 1)");
+            lines.Add(
+                $"preview-bodies: {previewBodies.ToString(CultureInfo.InvariantCulture)} " +
+                $"(expected {PreviewMeshSynthetic.BodyCount.ToString(CultureInfo.InvariantCulture)})");
+            lines.Add(
+                $"preview-triangles: {previewTriangles.ToString(CultureInfo.InvariantCulture)} " +
+                $"(expected {PreviewMeshSynthetic.TotalTriangles.ToString(CultureInfo.InvariantCulture)})");
+            lines.Add($"preview-shared-cuts: {previewCuts.ToString(CultureInfo.InvariantCulture)} (expected 1)");
+            lines.Add($"preview-stats: {previewViewModel.Stats}");
             if (pass)
             {
                 exitCode = 0;

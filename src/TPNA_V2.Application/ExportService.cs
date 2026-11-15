@@ -30,20 +30,30 @@ public static class ExportService
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    /// <summary>Loads the plan, exports every stock, writes export.json, returns the response.</summary>
+    /// <summary>
+    /// Loads the plan, exports every stock, writes export.json, returns the response.
+    /// <para><paramref name="emitPreviewMesh"/> asks the worker for the desktop's 3D display mesh
+    /// (<see cref="PreviewMeshFormat.FileName"/>). Off by default: a bench or CLI run that never
+    /// opens the preview must not pay for it.</para>
+    /// </summary>
     public static async Task<ExportRunResult> RunAsync(
         string planPath,
         string outputDirectory,
         string workerPath,
         TimeSpan timeout,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool emitPreviewMesh = false)
     {
         // A record from an earlier run must never be mistaken for this run's output: if the
         // exchange below dies, no export.json may be left behind claiming a result set.
         DeleteStaleRecord(outputDirectory);
 
+        // Same rule for the preview: an old mesh under a live folder would be drawn as this run's
+        // nest. The worker republishes it at the end of a successful exchange.
+        DeleteStalePreview(outputDirectory);
+
         ExportPlan plan = PlanDocument.Load(planPath);
-        ExportRequest request = BuildRequest(plan, outputDirectory);
+        ExportRequest request = BuildRequest(plan, outputDirectory, emitPreviewMesh);
 
         var exporter = new IsolatedExporter(new ExportOptions
         {
@@ -66,7 +76,7 @@ public static class ExportService
     /// placement names a definition with an absolute source path, so the lookups here are
     /// total; a missing one would be a reader bug, not user input.
     /// </summary>
-    internal static ExportRequest BuildRequest(ExportPlan plan, string outputDirectory)
+    internal static ExportRequest BuildRequest(ExportPlan plan, string outputDirectory, bool emitPreviewMesh = false)
     {
         var byDefinition = plan.Definitions.ToDictionary(d => d.Id, StringComparer.Ordinal);
 
@@ -86,7 +96,8 @@ public static class ExportService
             ExportProtocol.ProtocolVersion,
             Guid.NewGuid().ToString("N"),
             outputDirectory,
-            stocks);
+            stocks,
+            emitPreviewMesh);
     }
 
     /// <summary>
@@ -95,7 +106,21 @@ public static class ExportService
     /// </summary>
     private static void DeleteStaleRecord(string outputDirectory)
     {
-        string path = Path.Combine(outputDirectory, RecordFileName);
+        DeleteStale(outputDirectory, RecordFileName, "export.json");
+    }
+
+    /// <summary>
+    /// Deletes a mesh left by an earlier run, for the same reason: the view reads the folder, not
+    /// the exchange, so an old payload would be drawn as this run's nest. The worker republishes it.
+    /// </summary>
+    private static void DeleteStalePreview(string outputDirectory)
+    {
+        DeleteStale(outputDirectory, PreviewMeshFormat.FileName, "preview.json");
+    }
+
+    private static void DeleteStale(string outputDirectory, string fileName, string label)
+    {
+        string path = Path.Combine(outputDirectory, fileName);
         try
         {
             if (File.Exists(path)) File.Delete(path);
@@ -103,7 +128,7 @@ public static class ExportService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Deleting is best-effort; the write below still overwrites the file in place.
-            Console.Error.WriteLine("warning: could not remove stale export.json: " + ex.Message);
+            Console.Error.WriteLine($"warning: could not remove stale {label}: " + ex.Message);
         }
     }
 

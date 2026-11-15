@@ -88,6 +88,11 @@ internal static class ExportEntry
         Directory.CreateDirectory(request.OutputDirectory);
 
         var results = new ExportStockResultDto[request.Stocks.Length];
+
+        // The display mesh is collected only when the request asked for it, so an unflagged export
+        // pays nothing. One entry per stock that was actually written: a failed stock has no bodies.
+        List<PreviewStockMesh>? preview = request.EmitPreviewMesh ? new List<PreviewStockMesh>() : null;
+
         for (int s = 0; s < request.Stocks.Length; s++)
         {
             ExportStockDto stock = request.Stocks[s];
@@ -101,8 +106,19 @@ internal static class ExportEntry
                     items.Add(new ExportPartInput(item.InstanceId, item.SourcePath, item.StartMm, item.ExpectedLengthMm));
 
                 ExportStockOutcome outcome = PartExporter.WriteStock(
-                    stock.Index, stock.JobId, path, items, stock.StockLengthMm);
+                    stock.Index, stock.JobId, path, items, stock.StockLengthMm,
+                    emitMesh: request.EmitPreviewMesh);
                 results[s] = ToWire(outcome);
+
+                if (preview is not null && !outcome.MeshBodies.IsDefaultOrEmpty)
+                {
+                    preview.Add(new PreviewStockMesh(
+                        stock.JobId,
+                        stock.Index,
+                        Path.GetFileName(path),
+                        stock.StockLengthMm,
+                        outcome.MeshBodies.ToArray()));
+                }
             }
             catch (Exception ex)
             {
@@ -117,7 +133,44 @@ internal static class ExportEntry
             }
         }
 
+        if (request.EmitPreviewMesh)
+        {
+            PublishPreview(request.OutputDirectory, preview ?? new List<PreviewStockMesh>());
+        }
+
         return new ExportResponse(ExportProtocol.ProtocolVersion, request.CorrelationId, results);
+    }
+
+    /// <summary>
+    /// Writes <see cref="PreviewMeshFormat.FileName"/> for the desktop's 3D view, atomically. The
+    /// preview is a convenience beside the deliverable: a failure is reported on stderr and never
+    /// fails the exchange, because every STEP file on disk is already correct.
+    ///
+    /// <para>A request for a mesh that produced nothing DELETES any earlier payload, so the desktop
+    /// can never draw an old nest under this run's name.</para>
+    /// </summary>
+    private static void PublishPreview(string outputDirectory, List<PreviewStockMesh> stocks)
+    {
+        string path = Path.Combine(outputDirectory, PreviewMeshFormat.FileName);
+
+        if (stocks.Count == 0)
+        {
+            DeleteQuietly(path);
+            Console.Error.WriteLine("preview: no stock produced a display mesh; no preview.json written");
+            return;
+        }
+
+        var file = PreviewMeshFile.Create(stocks.ToArray());
+        if (PreviewMeshJson.TryWriteAtomic(path, file, out long bytes, out string? error))
+        {
+            Console.WriteLine(
+                $"preview: {bytes} bytes, stocks={stocks.Count}, bodies={file.BodyCount}, " +
+                $"triangles={file.TriangleCount}, out={path}");
+            return;
+        }
+
+        Console.Error.WriteLine($"preview: preview.json not written: {error}");
+        DeleteQuietly(path);
     }
 
     private static ExportStockResultDto ToWire(ExportStockOutcome outcome) =>

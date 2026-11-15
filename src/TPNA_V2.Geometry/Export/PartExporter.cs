@@ -4,6 +4,7 @@ using TPNA_V2.Domain;
 using TPNA_V2.Geometry.Cad;
 using TPNA_V2.Geometry.Mapping;
 using TPNA_V2.Geometry.Recognition;
+using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Geometry.Export;
 
@@ -43,7 +44,8 @@ public sealed record ExportStockOutcome(
     double BBoxXMin, double BBoxXMax,
     double BBoxYMin, double BBoxYMax,
     double BBoxZMin, double BBoxZMax,
-    ImmutableArray<string> Warnings)
+    ImmutableArray<string> Warnings,
+    ImmutableArray<PreviewBodyMesh> MeshBodies)
 {
     public const string Written = "Written";
     public const string Failed = "Failed";
@@ -127,9 +129,16 @@ public static class PartExporter
     /// stock station. After framing, the MEASURED spans are checked against the stock's
     /// planned length (bounds and neighbour overlap, 1e-6) - a part that grew inside the
     /// length-gate warning band may still not reach past the stock or into its neighbour.
+    ///
+    /// <para><b>Display mesh.</b> When <paramref name="emitMesh"/> is set, every placed solid is
+    /// also tessellated into <see cref="ExportStockOutcome.MeshBodies"/> for the desktop's 3D
+    /// preview. The mesh is built from the SAME centred shape that was written to STEP, so its
+    /// coordinates are stock-local millimetres by construction and the view needs no transform.
+    /// Off by default: a bench run must not pay for a mesh nobody draws.</para>
     /// </summary>
     public static ExportStockOutcome WriteStock(
-        int index, string jobId, string path, IReadOnlyList<ExportPartInput> items, double stockLengthMm)
+        int index, string jobId, string path, IReadOnlyList<ExportPartInput> items, double stockLengthMm,
+        bool emitMesh = false)
     {
         ArgumentNullException.ThrowIfNull(items);
         if (items.Count == 0)
@@ -249,8 +258,19 @@ public static class PartExporter
                         MergeWarnings(outcomes));
                 }
 
+                // ---- Display mesh for the desktop's 3D preview, built from the SAME centred solids
+                // that were just written and verified. A mesh failure is a warning, never a failed
+                // stock: the STEP deliverable is already on disk and correct.
+                ImmutableArray<PreviewBodyMesh> meshBodies = ImmutableArray<PreviewBodyMesh>.Empty;
+                string? meshFailure = null;
+                if (emitMesh)
+                {
+                    meshBodies = BuildMeshBodies(outcomes, items, out meshFailure);
+                }
+
                 return new ExportStockOutcome(index, jobId, path, ExportStockOutcome.Written, null,
-                    items.Count, solids, x0, x1, y0, y1, z0, z1, MergeWarnings(outcomes));
+                    items.Count, solids, x0, x1, y0, y1, z0, z1, WithMeshWarning(MergeWarnings(outcomes), meshFailure),
+                    meshBodies);
             }
             finally
             {
@@ -718,10 +738,117 @@ public static class PartExporter
         return builder.ToImmutable();
     }
 
+    /// <summary>
+    /// Linear deflection of the display mesh, in millimetres. 0.5 mm keeps a 40x40x4 cope readable at
+    /// roughly 350 triangles per body (measured: 320-392 on the SQ fixtures) while staying far below
+    /// the 1 mm length gate, so the preview can never suggest a shape the exporter would reject.
+    /// </summary>
+    public const double PreviewDeflectionMm = 0.5;
+
+    /// <summary>Angular deflection of the display mesh, in radians (~20 degrees per facet).</summary>
+    public const double PreviewAngularDeflectionRad = 0.35;
+
+    /// <summary>
+    /// Tessellates every placed solid into stock-local triangles for the desktop's preview. The
+    /// shape meshed is the same centred solid that was written to STEP, so the coordinates are
+    /// already in the stock frame: x = the station along the bar, section centred on y = z = 0.
+    ///
+    /// <para><b>All or nothing.</b> A body that cannot be meshed returns an EMPTY array and a named
+    /// warning, never a partial payload: a preview that silently omits one of twelve parts would be
+    /// a picture that lies about the nest.</para>
+    /// </summary>
+    private static ImmutableArray<PreviewBodyMesh> BuildMeshBodies(
+        IReadOnlyList<ExportPartOutcome> outcomes,
+        IReadOnlyList<ExportPartInput> items,
+        out string? failure)
+    {
+        failure = null;
+        var bodies = ImmutableArray.CreateBuilder<PreviewBodyMesh>(outcomes.Count);
+
+        for (int i = 0; i < outcomes.Count; i++)
+        {
+            ExportPartOutcome outcome = outcomes[i];
+            if (outcome.Shape is null)
+            {
+                failure = $"{outcome.InstanceId}: no placed solid to tessellate";
+                return ImmutableArray<PreviewBodyMesh>.Empty;
+            }
+
+            try
+            {
+                MeshSnapshot snapshot = outcome.Shape.CreateMesh(PreviewDeflectionMm, PreviewAngularDeflectionRad);
+                int triangleCount = snapshot.TriangleCount;
+                if (triangleCount <= 0)
+                {
+                    failure = $"{outcome.InstanceId}: tessellation produced no triangles";
+                    return ImmutableArray<PreviewBodyMesh>.Empty;
+                }
+
+                var vertices = new double[snapshot.Vertices.Count * 3];
+                for (int v = 0; v < snapshot.Vertices.Count; v++)
+                {
+                    MeshVertex vertex = snapshot.Vertices[v];
+                    vertices[(v * 3) + 0] = vertex.X;
+                    vertices[(v * 3) + 1] = vertex.Y;
+                    vertices[(v * 3) + 2] = vertex.Z;
+                }
+
+                var indices = new int[snapshot.Indices.Count];
+                for (int t = 0; t < indices.Length; t++)
+                {
+                    indices[t] = snapshot.Indices[t];
+                }
+
+                string partId = PartIdOf(outcome.InstanceId);
+                bodies.Add(new PreviewBodyMesh(
+                    outcome.InstanceId,
+                    partId,
+                    PreviewPalette.ColourKeyFor(partId),
+                    items[i].StartMm,
+                    outcome.MeasuredLengthMm,
+                    vertices,
+                    indices));
+            }
+            catch (NativeEnvironmentException)
+            {
+                throw; // an environment failure is never a geometry verdict
+            }
+            catch (Exception ex)
+            {
+                failure = FormattableString.Invariant(
+                    $"{outcome.InstanceId}: display mesh failed: {ex.GetType().Name}: {ex.Message}");
+                return ImmutableArray<PreviewBodyMesh>.Empty;
+            }
+        }
+
+        return bodies.ToImmutable();
+    }
+
+    /// <summary>
+    /// The part id behind an instance id. Placements are named <c>&lt;definitionId&gt;#&lt;n&gt;</c>
+    /// (see the domain's instance naming), so the last '#' separates the two; an id without one is
+    /// already a part id.
+    /// </summary>
+    internal static string PartIdOf(string instanceId)
+    {
+        if (string.IsNullOrEmpty(instanceId)) return string.Empty;
+        int hash = instanceId.LastIndexOf('#');
+        return hash > 0 && hash < instanceId.Length - 1 ? instanceId[..hash] : instanceId;
+    }
+
+    /// <summary>Appends the mesh warning to the stock's warning list when tessellation was refused.</summary>
+    private static ImmutableArray<string> WithMeshWarning(ImmutableArray<string> warnings, string? meshFailure)
+    {
+        if (meshFailure is null) return warnings;
+        return (warnings.IsDefault ? ImmutableArray<string>.Empty : warnings).Add(
+            "3D preview mesh not emitted: " + meshFailure);
+    }
+
     private static ExportStockOutcome Fail(
         int index, string jobId, string reason, ImmutableArray<string> warnings) =>
         new(index, jobId, null, ExportStockOutcome.Failed, reason,
-            0, 0, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, warnings);
+            0, 0, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, warnings,
+            ImmutableArray<PreviewBodyMesh>.Empty);
 
 
     /// <summary>

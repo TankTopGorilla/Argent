@@ -1,0 +1,163 @@
+<UserControl x:Class="TPNA_V2.Desktop.Views.PreviewView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:TPNA_V2.Desktop.Controls"
+             Background="#F3F4F6">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </UserControl.Resources>
+
+    <Grid Margin="32,28,32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="3D preview"
+                       FontSize="26"
+                       FontWeight="SemiBold"
+                       Foreground="#111827" />
+            <TextBlock Text="{Binding Headline}"
+                       FontSize="18"
+                       Foreground="#111827"
+                       Margin="0,16,0,4" />
+            <TextBlock Text="{Binding Detail}"
+                       FontSize="13"
+                       Foreground="#6B7280" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,16,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Stats}"
+                       FontSize="12"
+                       Foreground="#6B7280"
+                       VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1"
+                       Text="drag to orbit · wheel to zoom"
+                       FontSize="12"
+                       Foreground="#9CA3AF"
+                       VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="268" />
+            </Grid.ColumnDefinitions>
+
+            <!-- The viewport card: the 3D bar. When there is no scene the same card shows the honest
+                 sentence instead of an empty black rectangle. -->
+            <Border Background="White"
+                    BorderBrush="#E5E7EB"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="0"
+                    Margin="0,0,16,0">
+                <Grid>
+                    <controls:NestViewport x:Name="Viewport"
+                                           Scene="{Binding Scene}"
+                                           Visibility="{Binding HasScene, Converter={StaticResource BoolToVisibility}}" />
+
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                MaxWidth="420"
+                                Visibility="{Binding HasUnavailableMessage, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding UnavailableMessage}"
+                                   FontSize="14"
+                                   Foreground="#374151"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Tag="preview-unavailable" />
+                        <TextBlock Text="Run the export with &quot;3D preview&quot; on, then press Reload."
+                                   FontSize="12"
+                                   Foreground="#9CA3AF"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,8,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <StackPanel Grid.Column="1">
+                <TextBlock Text="Stock"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="#374151"
+                           Margin="0,0,0,6" />
+                <ListBox ItemsSource="{Binding Stocks}"
+                         SelectedItem="{Binding SelectedStock}"
+                         DisplayMemberPath="Title"
+                         BorderBrush="#E5E7EB"
+                         Background="White"
+                         MaxHeight="150"
+                         Tag="preview-stock-list" />
+
+                <TextBlock Text="{Binding SelectedStock.Meta}"
+                           FontSize="12"
+                           Foreground="#6B7280"
+                           Margin="0,6,0,0" />
+
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <Button Content="Whole bar"
+                            Command="{Binding ResetViewCommand}"
+                            ToolTip="Frame the whole bar, remnant included."
+                            Padding="12,6"
+                            FontSize="12"
+                            Background="#E5E7EB"
+                            BorderBrush="#D1D5DB"
+                            Cursor="Hand" />
+                    <Button Content="Zoom to parts"
+                            Command="{Binding ZoomToPartsCommand}"
+                            Padding="12,6"
+                            FontSize="12"
+                            Margin="8,0,0,0"
+                            ToolTip="Frame the first part, where a cope or a bore is actually legible."
+                            Background="#E5E7EB"
+                            BorderBrush="#D1D5DB"
+                            Cursor="Hand" />
+                    <Button Content="Reload"
+                            Command="{Binding ReloadCommand}"
+                            Padding="12,6"
+                            FontSize="12"
+                            Margin="8,0,0,0"
+                            Background="#E5E7EB"
+                            BorderBrush="#D1D5DB"
+                            Cursor="Hand" />
+                </StackPanel>
+
+                <!-- Legend: part id → the swatch the bodies draw in (the 2D bars' palette). -->
+                <TextBlock Text="Parts"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="#374151"
+                           Margin="0,20,0,6" />
+                <ItemsControl ItemsSource="{Binding Legend}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6" Tag="preview-legend">
+                                <Rectangle Width="12"
+                                           Height="12"
+                                           Fill="{Binding Swatch}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding PartId}"
+                                           FontSize="12"
+                                           Foreground="#111827"
+                                           VerticalAlignment="Center"
+                                           Margin="8,0,8,0" />
+                                <TextBlock Text="{Binding Detail}"
+                                           FontSize="12"
+                                           Foreground="#6B7280"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

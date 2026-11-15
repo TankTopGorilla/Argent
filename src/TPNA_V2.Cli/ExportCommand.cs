@@ -18,7 +18,16 @@ public static class ExportCommand
 {
     private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--plan", "--out", "--worker", "--timeout", "--help",
+        "--plan", "--out", "--worker", "--timeout", "--preview-mesh", "--help",
+    };
+
+    /// <summary>
+    /// Options that take no value. They are recorded as "true" so the parser's one shape covers
+    /// both kinds.
+    /// </summary>
+    private static readonly HashSet<string> SwitchOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--preview-mesh",
     };
 
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
@@ -40,14 +49,21 @@ public static class ExportCommand
 
         try
         {
-            Parse(args, out string planPath, out string outputDirectory, out string? workerPath, out TimeSpan timeout);
+            Parse(
+                args,
+                out string planPath,
+                out string outputDirectory,
+                out string? workerPath,
+                out TimeSpan timeout,
+                out bool previewMesh);
 
             ExportRunResult run = await ExportService.RunAsync(
                 planPath,
                 outputDirectory,
                 WorkerPathResolver.Resolve(workerPath),
                 timeout,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                emitPreviewMesh: previewMesh).ConfigureAwait(false);
 
             int written = run.Response.Results.Count(r =>
                 string.Equals(r.Status, ExportProtocol.WrittenStatus, StringComparison.Ordinal));
@@ -76,7 +92,8 @@ public static class ExportCommand
         out string planPath,
         out string outputDirectory,
         out string? workerPath,
-        out TimeSpan timeout)
+        out TimeSpan timeout,
+        out bool previewMesh)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -87,6 +104,13 @@ public static class ExportCommand
                 throw new ArgumentException($"unexpected argument '{key}'");
             if (!KnownOptions.Contains(key))
                 throw new ArgumentException($"unknown option '{key}'");
+
+            if (SwitchOptions.Contains(key))
+            {
+                values[key] = "true";
+                continue;
+            }
+
             if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                 throw new ArgumentException($"option '{key}' needs a value");
 
@@ -101,6 +125,7 @@ public static class ExportCommand
         planPath = Path.GetFullPath(Required("--plan"));
         outputDirectory = Path.GetFullPath(Required("--out"));
         workerPath = values.TryGetValue("--worker", out string? w) ? w : null;
+        previewMesh = values.ContainsKey("--preview-mesh");
 
         timeout = values.TryGetValue("--timeout", out string? t)
             ? TimeSpan.FromSeconds(double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture))
@@ -117,6 +142,7 @@ public static class ExportCommand
               --out <dir>              directory for the stock STEP files (required)
               --worker <exe>           export worker (default: repo Release build)
               --timeout <seconds>      worker budget for the whole exchange (default 600)
+              --preview-mesh           also write preview.json (the desktop's 3D display mesh)
 
             Exit codes: 0 every stock written, 1 a stock failed, 2 usage error or failed exchange.
             """);

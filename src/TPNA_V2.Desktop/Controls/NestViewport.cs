@@ -1,0 +1,507 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using TPNA_V2.Desktop.ViewModels;
+using TPNA_V2.Recognition.Isolation.Export;
+
+namespace TPNA_V2.Desktop.Controls;
+
+/// <summary>
+/// The 3D viewport: one stock bar with its real part geometry, drawn with WPF's own
+/// <see cref="Viewport3D"/> — no third-party renderer, no CAD kernel, no package reference.
+///
+/// <para><b>What it knows.</b> Nothing but floats. <see cref="Scene"/> is a
+/// <see cref="PreviewSceneView"/> built from the worker's payload; this control turns those numbers
+/// into <see cref="MeshGeometry3D"/>s and never asks where they came from. That is the whole isolation
+/// argument in one sentence: the UI cannot load a STEP file because it has no code that could.</para>
+///
+/// <para><b>Frame.</b> The stock runs along <c>+X</c> from 0 to its length, the section is centred on
+/// Y/Z, and Z is up — the frame the payload states (axis "x", up "z").</para>
+/// </summary>
+public sealed class NestViewport : Grid
+{
+    /// <summary>Camera field of view (horizontal), in degrees.</summary>
+    public const double FieldOfViewDegrees = 45;
+
+    /// <summary>Margin around the opening distance, so the bar never touches the frame.</summary>
+    private const double FitMargin = 1.25;
+
+    /// <summary>How far the envelope stands off the section, so it reads as an envelope.</summary>
+    private const double EnvelopeMarginMm = 2;
+
+    /// <summary>Thickness of an envelope edge bar and of a shared-cut slab (mm).</summary>
+    private const double EdgeThicknessMm = 1.2;
+    private const double CutThicknessMm = 2.5;
+
+    /// <summary>Default orbit angles: a three-quarter view from above and to one side.</summary>
+    private const double DefaultYawDegrees = -62;
+    private const double DefaultPitchDegrees = 26;
+
+    private const double MinPitchDegrees = -85;
+    private const double MaxPitchDegrees = 85;
+
+    public static readonly DependencyProperty SceneProperty = DependencyProperty.Register(
+        nameof(Scene),
+        typeof(PreviewSceneView),
+        typeof(NestViewport),
+        new PropertyMetadata(null, OnSceneChanged));
+
+    private readonly Viewport3D _viewport = new();
+    private readonly PerspectiveCamera _camera = new() { FieldOfView = FieldOfViewDegrees };
+    private readonly Model3DGroup _root = new();
+    private double _yawDegrees = DefaultYawDegrees;
+    private double _pitchDegrees = DefaultPitchDegrees;
+
+    /// <summary>Shortest bar window "zoom to parts" ever fits, so a small part still reads (mm).</summary>
+    private const double MinimumDetailWindowMm = 240;
+
+    /// <summary>How many section heights the detail window spans.</summary>
+    private const double DetailSectionSpan = 8;
+
+    private double _distance = 1000;
+    private double _fitDistance = 1000;
+    private double _windowStartMm;
+    private double _windowMm = 1;
+    private bool _fitted;
+
+    private Point _dragOrigin;
+    private double _dragYaw;
+    private double _dragPitch;
+    private bool _dragging;
+
+    public NestViewport()
+    {
+        Background = Brushes.Transparent; // hit-testable: the viewport itself takes no input
+        ClipToBounds = true;
+
+        _viewport.Camera = _camera;
+        _viewport.IsHitTestVisible = false;
+        _viewport.Children.Add(new ModelVisual3D { Content = _root });
+        Children.Add(_viewport);
+    }
+
+    /// <summary>The stock on screen; null shows nothing (the view reports why instead).</summary>
+    public PreviewSceneView? Scene
+    {
+        get => (PreviewSceneView?)GetValue(SceneProperty);
+        set => SetValue(SceneProperty, value);
+    }
+
+    /// <summary>Bodies actually built into the viewport — the invariant a render test can read.</summary>
+    public int BodyCount { get; private set; }
+
+    /// <summary>Shared-cut slabs built into the viewport.</summary>
+    public int CutCount { get; private set; }
+
+    /// <summary>Triangles in the part geometry only (envelope and cut slabs excluded).</summary>
+    public int TriangleCount { get; private set; }
+
+    /// <summary>The camera's orbit yaw in degrees, for tests and the reset button.</summary>
+    public double YawDegrees
+    {
+        get => _yawDegrees;
+        private set
+        {
+            _yawDegrees = value;
+            UpdateCamera();
+        }
+    }
+
+    /// <summary>The camera's orbit pitch in degrees.</summary>
+    public double PitchDegrees
+    {
+        get => _pitchDegrees;
+        private set
+        {
+            _pitchDegrees = value;
+            UpdateCamera();
+        }
+    }
+
+    /// <summary>Distance from the camera to the middle of the bar.</summary>
+    public double CameraDistance
+    {
+        get => _distance;
+        private set
+        {
+            _distance = value;
+            UpdateCamera();
+        }
+    }
+
+    /// <summary>
+    /// Back to a level three-quarter view of the WHOLE bar — remnant included. This is the button an
+    /// operator presses when they have zoomed themselves somewhere unhelpful.
+    /// </summary>
+    public void ResetView()
+    {
+        _yawDegrees = DefaultYawDegrees;
+        _pitchDegrees = DefaultPitchDegrees;
+        FitWholeBar();
+    }
+
+    /// <summary>
+    /// The view a scene OPENS on, which depends on the bar: a 6 m bar of 40 mm section is 150:1, and a
+    /// whole-bar view of it is a hairline, so a long bar opens on its parts. A short bar (the
+    /// self-test's 600 mm scene) opens whole, where the layout and the remnant read.
+    /// </summary>
+    public void FitOpening()
+    {
+        _yawDegrees = DefaultYawDegrees;
+        _pitchDegrees = DefaultPitchDegrees;
+
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double sectionMm = Math.Max(scene.HalfYMm, scene.HalfZMm) * 2;
+        if (scene.LengthMm > OpeningDetailRatio * sectionMm) FitDetail();
+        else FitWholeBar();
+    }
+
+    /// <summary>Length-to-section ratio above which the opening view is the parts, not the bar.</summary>
+    public const double OpeningDetailRatio = 40;
+
+    /// <summary>
+    /// Frames the whole bar. At 6000 mm long and 40 mm wide, one pixel of this view is about
+    /// 8 mm of steel: the overview is where the remnant lives, not where a cope is legible.
+    /// </summary>
+    public void FitWholeBar()
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        FitWindow(0, Math.Max(1, scene.LengthMm));
+    }
+
+    /// <summary>
+    /// Frames the first part closely enough that its geometry is legible (a cope, a miter, a bore).
+    /// The wheel zooms from here; this exists because the whole-bar view of a 6 m bar is 150:1 and
+    /// nothing about a 40 mm section survives that scale.
+    /// </summary>
+    public void FitDetail()
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double sectionMm = Math.Max(scene.HalfYMm, scene.HalfZMm) * 2;
+        double windowMm = Math.Max(MinimumDetailWindowMm, sectionMm * DetailSectionSpan);
+
+        double start = scene.Bodies.Length > 0 ? scene.Bodies[0].StartMm - (windowMm * 0.1) : 0;
+        FitWindow(Math.Max(0, Math.Min(start, scene.LengthMm - windowMm)), windowMm);
+    }
+
+    /// <summary>Station the camera looks at, in stock-local millimetres.</summary>
+    public double TargetXMm => _targetX;
+
+    private double _targetX;
+
+    /// <summary>Frames a station window: [<paramref name="startMm"/>, start + length].</summary>
+    public void FitWindow(double startMm, double windowMm)
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        _windowStartMm = startMm;
+        _windowMm = Math.Max(1, windowMm);
+        _targetX = startMm + (_windowMm / 2);
+        _fitted = true;
+        FitCamera();
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        if (_fitted) FitCamera();
+        else FitWholeBar();
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (Scene is null) return;
+
+        _dragging = true;
+        _dragOrigin = e.GetPosition(this);
+        _dragYaw = _yawDegrees;
+        _dragPitch = _pitchDegrees;
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_dragging) return;
+
+        Point now = e.GetPosition(this);
+        double yaw = _dragYaw + ((now.X - _dragOrigin.X) * 0.4);
+        double pitch = Math.Clamp(
+            _dragPitch + ((now.Y - _dragOrigin.Y) * 0.3), MinPitchDegrees, MaxPitchDegrees);
+
+        _yawDegrees = yaw;
+        _pitchDegrees = pitch;
+        UpdateCamera();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (!_dragging) return;
+
+        _dragging = false;
+        ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (Scene is null) return;
+
+        double factor = Math.Pow(0.85, e.Delta / 120.0);
+        CameraDistance = Math.Clamp(_distance * factor, _fitDistance * 0.05, _fitDistance * 12);
+        e.Handled = true;
+    }
+
+    private static void OnSceneChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var viewport = (NestViewport)d;
+        viewport.Rebuild();
+        viewport.FitOpening();
+    }
+
+    /// <summary>
+    /// Rebuilds the whole 3D tree from the scene. Called on a scene change only: the vertex arrays
+    /// are copied into frozen WPF geometry once, so orbiting never touches them again.
+    /// </summary>
+    private void Rebuild()
+    {
+        _root.Children.Clear();
+        BodyCount = 0;
+        CutCount = 0;
+        TriangleCount = 0;
+
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double halfY = scene.HalfYMm + EnvelopeMarginMm;
+        double halfZ = scene.HalfZMm + EnvelopeMarginMm;
+
+        _root.Children.Add(new AmbientLight(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)));
+        _root.Children.Add(new DirectionalLight(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), new Vector3D(-0.3, -0.8, -1)));
+        _root.Children.Add(new DirectionalLight(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF), new Vector3D(0.8, 0.4, -0.2)));
+
+        // The stock as an OUTLINE, not a glass volume. A translucent box drawn over the parts is
+        // opaque to them in WPF's painter-sorted 3D (measured: the bodies vanished the moment the
+        // 10 % surface was added), and an outline reads better anyway: the empty tail inside it IS
+        // the remnant.
+        AddEdges(0, scene.LengthMm, halfY, halfZ);
+        AddRemnant(scene, halfY, halfZ);
+
+        Material cut = Solid(PreviewPalette.CutArgb);
+        foreach (double station in scene.SharedCutsXmm)
+        {
+            _root.Children.Add(Box(
+                station - (CutThicknessMm / 2), station + (CutThicknessMm / 2),
+                -(halfY + 1), halfY + 1, -(halfZ + 1), halfZ + 1,
+                cut));
+            CutCount++;
+        }
+
+        // Seams first, then the parts over them: where two parts meet, a 0.6 mm dark line is the 3D
+        // version of the 2D bar's white hairline. Without it a packed bar reads as one long member.
+        Material seam = Solid(PreviewPalette.SeamArgb);
+        foreach (PreviewBodyView body in scene.Bodies)
+        {
+            if (body.StartMm <= 0.5) continue;
+            _root.Children.Add(Box(
+                body.StartMm - 0.3, body.StartMm + 0.3,
+                -scene.HalfYMm, scene.HalfYMm, -scene.HalfZMm, scene.HalfZMm, seam));
+        }
+
+        foreach (PreviewBodyView body in scene.Bodies)
+        {
+            Material material = Solid(PreviewPalette.ArgbAt(body.ColourKey));
+            _root.Children.Add(new GeometryModel3D(BodyMesh(body), material) { BackMaterial = material });
+            BodyCount++;
+            TriangleCount += body.TriangleCount;
+        }
+    }
+
+    /// <summary>
+    /// The empty tail at the right-hand end, tinted and outlined: the remnant is the number an
+    /// operator actually checks, so it gets its own mark rather than being "the absence of parts".
+    /// </summary>
+    private void AddRemnant(PreviewSceneView scene, double halfY, double halfZ)
+    {
+        double usedEnd = 0;
+        foreach (PreviewBodyView body in scene.Bodies)
+        {
+            usedEnd = Math.Max(usedEnd, body.StartMm + body.LengthMm);
+        }
+
+        double remnantMm = scene.LengthMm - usedEnd;
+        if (remnantMm <= 0.5) return;
+
+        Material leaf = Solid(PreviewPalette.WasteArgb);
+        double t = EdgeThicknessMm / 2;
+
+        // A thin leaf at the very end of the bar, so the leftover length is visibly bounded.
+        _root.Children.Add(Box(scene.LengthMm - t, scene.LengthMm + t, -halfY, halfY, -halfZ, halfZ, leaf));
+
+        // ... and four bars along it, at the same height as the other edges.
+        foreach (double y in new[] { -halfY, halfY })
+        {
+            foreach (double z in new[] { -halfZ, halfZ })
+            {
+                _root.Children.Add(Box(usedEnd, scene.LengthMm, y - (t / 2), y + (t / 2), z - (t / 2), z + (t / 2), leaf));
+            }
+        }
+    }
+
+    private void AddEdges(double x0, double x1, double halfY, double halfZ)
+    {
+        Material edge = Solid(PreviewPalette.TrackArgb);
+        double t = EdgeThicknessMm / 2;
+
+        foreach (double y in new[] { -halfY, halfY })
+        {
+            foreach (double z in new[] { -halfZ, halfZ })
+            {
+                _root.Children.Add(Box(x0, x1, y - t, y + t, z - t, z + t, edge));
+            }
+        }
+
+        foreach (double x in new[] { x0, x1 })
+        {
+            foreach (double z in new[] { -halfZ, halfZ })
+            {
+                _root.Children.Add(Box(x - t, x + t, -halfY, halfY, z - t, z + t, edge));
+            }
+
+            foreach (double y in new[] { -halfY, halfY })
+            {
+                _root.Children.Add(Box(x - t, x + t, y - t, y + t, -halfZ, halfZ, edge));
+            }
+        }
+    }
+
+    /// <summary>One frozen triangle mesh straight from the payload's floats.</summary>
+    private static MeshGeometry3D BodyMesh(PreviewBodyView body)
+    {
+        float[] source = body.Positions;
+        var positions = new Point3DCollection(source.Length / 3);
+        for (int i = 0; i + 2 < source.Length; i += 3)
+        {
+            positions.Add(new Point3D(source[i], source[i + 1], source[i + 2]));
+        }
+
+        var mesh = new MeshGeometry3D
+        {
+            Positions = positions,
+            // No normals: WPF derives flat normals from an unshared triangle soup, which is what a
+            // machined tube should look like (a smoothed cope reads as a blob).
+            TriangleIndices = new Int32Collection(body.Indices),
+        };
+
+        mesh.Freeze();
+        return mesh;
+    }
+
+    /// <summary>A closed axis-aligned box as one frozen mesh — the envelope and its edges.</summary>
+    private static GeometryModel3D Box(
+        double x0, double x1, double y0, double y1, double z0, double z1, Material material)
+    {
+        var positions = new Point3DCollection(24)
+        {
+            // -X, +X
+            new(x0, y0, z0), new(x0, y1, z0), new(x0, y1, z1), new(x0, y0, z1),
+            new(x1, y0, z0), new(x1, y0, z1), new(x1, y1, z1), new(x1, y1, z0),
+            // -Y, +Y
+            new(x0, y0, z0), new(x1, y0, z0), new(x1, y0, z1), new(x0, y0, z1),
+            new(x0, y1, z0), new(x0, y1, z1), new(x1, y1, z1), new(x1, y1, z0),
+            // -Z, +Z
+            new(x0, y0, z0), new(x0, y1, z0), new(x1, y1, z0), new(x1, y0, z0),
+            new(x0, y0, z1), new(x1, y0, z1), new(x1, y1, z1), new(x0, y1, z1),
+        };
+
+        var indices = new Int32Collection(36);
+        for (int face = 0; face < 6; face++)
+        {
+            int b = face * 4;
+            indices.Add(b); indices.Add(b + 1); indices.Add(b + 2);
+            indices.Add(b); indices.Add(b + 2); indices.Add(b + 3);
+        }
+
+        var mesh = new MeshGeometry3D { Positions = positions, TriangleIndices = indices };
+        mesh.Freeze();
+        return new GeometryModel3D(mesh, material) { BackMaterial = material };
+    }
+
+    private static Material Solid(int argb)
+    {
+        var brush = new SolidColorBrush(Colour(argb));
+        brush.Freeze();
+        var material = new DiffuseMaterial(brush);
+        material.Freeze();
+        return material;
+    }
+
+    private static Color Colour(int argb) =>
+        Color.FromArgb(
+            (byte)((argb >> 24) & 0xFF),
+            (byte)((argb >> 16) & 0xFF),
+            (byte)((argb >> 8) & 0xFF),
+            (byte)(argb & 0xFF));
+
+    /// <summary>
+    /// Distance that fits the current station window into the viewport, whatever its aspect. The
+    /// section height is fitted too, so a short window does not turn a tube into a hairline.
+    /// </summary>
+    private void FitCamera()
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double width = Math.Max(1, ActualWidth);
+        double height = Math.Max(1, ActualHeight);
+        double aspect = Math.Max(0.2, width / height);
+
+        double hHalf = Math.PI * FieldOfViewDegrees / 360.0;
+        double vHalf = Math.Atan(Math.Tan(hHalf) / aspect);
+
+        double needX = (_windowMm / 2) / Math.Tan(hHalf);
+        double needZ = Math.Max(scene.HalfZMm, scene.HalfYMm) / Math.Tan(vHalf);
+
+        _fitDistance = Math.Max(needX, needZ) * FitMargin;
+        _distance = _fitDistance;
+        UpdateCamera();
+    }
+
+    /// <summary>Places the camera on an orbit around the middle of the bar, Z up.</summary>
+    private void UpdateCamera()
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double centreX = Math.Clamp(_targetX, 0, Math.Max(1, scene.LengthMm));
+        double yaw = _yawDegrees * Math.PI / 180.0;
+        double pitch = _pitchDegrees * Math.PI / 180.0;
+
+        var offset = new Vector3D(
+            Math.Cos(pitch) * Math.Cos(yaw),
+            Math.Cos(pitch) * Math.Sin(yaw),
+            Math.Sin(pitch)) * Math.Max(1, _distance);
+
+        var target = new Point3D(centreX, 0, 0);
+        _camera.Position = target + offset;
+        _camera.LookDirection = target - _camera.Position;
+        _camera.UpDirection = new Vector3D(0, 0, 1);
+        _camera.FarPlaneDistance = Math.Max(1000, _distance * 8);
+        _camera.NearPlaneDistance = Math.Max(0.1, _distance / 500);
+    }
+}

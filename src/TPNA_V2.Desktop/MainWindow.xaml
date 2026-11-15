@@ -20,6 +20,9 @@
         <DataTemplate DataType="{x:Type vm:ResultsViewModel}">
             <views:ResultsView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:PreviewViewModel}">
+            <views:PreviewView />
+        </DataTemplate>
         <DataTemplate DataType="{x:Type vm:ExportViewModel}">
             <views:ExportView />
         </DataTemplate>
@@ -59,6 +62,9 @@
                         Style="{StaticResource RailButton}" />
                 <Button Content="Results"
                         Command="{Binding ShowResultsCommand}"
+                        Style="{StaticResource RailButton}" />
+                <Button Content="3D preview"
+                        Command="{Binding ShowPreviewCommand}"
                         Style="{StaticResource RailButton}" />
                 <Button Content="Export"
                         Command="{Binding ShowExportCommand}"

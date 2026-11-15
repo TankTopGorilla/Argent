@@ -14,7 +14,8 @@ namespace TPNA_V2.Recognition.Isolation.Export;
 public static class ExportProtocol
 {
     /// <summary>Wire contract version. Bump whenever the DTO shape or its semantics change.</summary>
-    public const string ProtocolVersion = "tpna-export-v1";
+    /// <remarks>v2 adds <see cref="ExportRequest.EmitPreviewMesh"/> and the preview mesh file.</remarks>
+    public const string ProtocolVersion = "tpna-export-v2";
 
     /// <summary>
     /// Max request size: a request carries one entry per placement (id, source path, two
@@ -39,12 +40,17 @@ public static class ExportProtocol
 
 /// <summary>
 /// One export exchange: the requested stocks and the directory their STEP files must land in.
+/// <para><see cref="EmitPreviewMesh"/> asks the worker to also write <c>preview.json</c> beside the
+/// stock files (see <see cref="PreviewMeshFormat"/>). It is last and defaulted so a request written
+/// before the preview existed still parses — and still means "no mesh", which is what a bench run
+/// wants.</para>
 /// </summary>
 public sealed record ExportRequest(
     string ProtocolVersion,
     string CorrelationId,
     string OutputDirectory,
-    ExportStockDto[] Stocks);
+    ExportStockDto[] Stocks,
+    bool EmitPreviewMesh = false);
 
 /// <summary>One stock to write: its stable index/job id, the stock length the plan assumed, and its placements.</summary>
 public sealed record ExportStockDto(int Index, string JobId, double StockLengthMm, ExportItemDto[] Items);
