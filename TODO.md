@@ -110,9 +110,16 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
 - [x] Phase 0 baseline measured cleanly, with the stage that owned the wall clock identified
 - [x] **Open sections refuse in ~1 s instead of 7–10 min** (`aec743a`), cross-hole recovery preserved
       and now covered by a test that did not exist before
-- [ ] **Solid bar is still slow: measured 61.6 s** for the same 15 ms verdict that would refuse it.
-      Its loop is convex, so it vetoes the open-section rule by design — a separate short-circuit is
-      needed, and it must not collide with the cross-hole recovery. Own follow-up phase.
+- [x] **Solid bar refuses in 54 ms instead of 54 s** (`606c509`). Rule: `NoBore` at mid-span and both
+      re-cut stations. Controller-verified with an independent probe: 54 ms cold, 13 ms warm.
+- [ ] **A keyway bar takes 132–151 s — the slowest part measured in this project.** Found by the
+      controller's probe during `606c509`, not by any issue list. A bar with a keyway that ends before
+      mid-span reads the mixed triple `(NoBore, OpenSection, NoBore)` and correctly keeps the
+      established ray path, because it has a machined feature rather than one outline along its length
+      — so neither short-circuit helps it. The honest options are to make the ray path cheaper for
+      partially-featured bars, or to refuse a part with a machined interruption by name and quickly.
+      **Measure a real shop part with a keyway before choosing** — none of the four fixture families
+      has one, so this may be a synthetic-only cost.
 - [ ] **Phase 1 is the crux** (done, `c84e1cc`): the width profile cannot distinguish a channel from
       its bounding solid rectangle (verified 0.000 mm), so identity moved to the contour polyline.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
