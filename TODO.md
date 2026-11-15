@@ -70,46 +70,52 @@ Program skeleton at `.hermes/plans/2026-11-14_233311-open-section-nesting.md`, d
 **Phase 0 baseline measured on the current build** (`--stock 12000`, gap 3, kerf 0), clean run, no
 harness kill except where stated:
 
-| shape | wall clock | outcome |
-|---|---|---|
-| I profile (HEA HE100A) | **9.0 s** | exit 1, 11/11 review — named refusal: `section is not a closed single-interval tube: multiple material intervals detected` |
-| L profile (L 110×110×9) | **440 s** (7 m 20 s) | exit 1, report written — legitimate refusal: `208/360 rays fit the support-width model (transitions [0]=131 [1]=19 [2]=210 fineRescans=150)`. **Correct answer, unusable latency.** |
-| U profile (C 80×8) | **> 600 s**, and **> 300 s for ONE part** | killed by `timeout`. The single-part run never reached a `[phase]` line, so the hang is inside recognition, not nesting. |
+| shape | before | after `aec743a` | outcome |
+|---|---|---|---|
+| I profile (HEA HE100A) | 9.0 s | **1.33 s** | named refusal, 11/11 review |
+| L profile (L 110×110×9) | **440 s** | **1.21 s** | named refusal, 11/11 review |
+| U profile (C 80×8) | **> 600 s** (timeout) | **1.55 s** | named refusal, 11/11 review |
 
-**Root cause measured with a stage probe on one C channel part** — this is the finding that
-matters, because it says exactly where the time goes:
+**The recognition short-circuit landed (`aec743a`).** All three open shapes now refuse in about a
+second instead of 7–10 minutes, with a reason a machinist can act on: `1 loop and no bore, and that
+single outline is CONCAVE … an OPEN profile - a channel, an angle - not a closed tube`.
+
+**Root cause, measured with a stage probe on one C channel part** — the whole story:
 
 ```
 [phase] import done        61 ms
 [phase] contour done      116 ms  ok=False      <- the fast reader ALREADY refuses in 0.12 s
-[phase] scan-mid done  313394 ms  fine=103      <- then the ray scan spends 5.2 min to agree
+[phase] scan-mid done  313394 ms  fine=103      <- then the ray scan spent 5.2 min to agree
 ```
 
-The contour reader reads the section and refuses an open profile in **116 ms**. The fallback ray scan
-then re-measures the same thing for **313 394 ms** to produce the same refusal — a factor of ~2 700.
-On four parts that is the 600 s timeout. So the product has the information it needs immediately and
-spends five minutes re-deriving it. **That is the whole performance case for Phase 2**, and it is
-independent of the identity work: the fix is to let a measured open-section verdict terminate
-recognition instead of deferring to the scan.
+The product knew the answer in 0.12 s and then spent 5.2 minutes re-deriving it.
 
-Two honesty notes on the log above:
-- The U-profile report contains `recognition WorkerCrashed: worker exited abnormally (exit code 143)`.
-  That `143` is the harness's `timeout` SIGTERM, **not** the worker dying on its own — the report's own
-  wording then blames a crash for what was really a hang. Worth fixing in the report text.
-- An earlier run's numbers were contaminated by my own `taskkill` and are struck from the record.
+**The correction that mattered, verified independently by controller probe.** The brief said one
+concave loop at mid-span is terminal. That is wrong for the exact part the neighbouring recovery exists
+to save:
 
-So the honest summary is: **every open shape is refused correctly and by name; the cost is 0.1 s to
-7 minutes, and the 7-minute case is a 2 700× redundant re-measurement, not missing capability.**
+| shape | mid-span | 40 % / 60 % |
+|---|---|---|
+| solid bar | 1 loop, **convex** (63 pts) | — |
+| real C channel | 1 loop, **concave** (504 pts) | concave |
+| **cross-hole pipe** | 1 loop, **concave** (128 pts) | **2 loops (bore returns)** |
+
+A Ø32×2 pipe with a Ø12 radial hole loses its bore exactly where the mid-span cut is taken, so it is
+concave at mid-span too. The verdict therefore requires concavity at mid-span **and both re-cut
+stations**. The epsilon is measurement-driven: on real fixtures the reflex vertices are the
+**tessellated fillet arcs** (2.152E-03 mm channel, 3.716E-03 mm angle), so a 1E-2 mm gate would call a
+real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
 
 - [x] Phase 0 fixtures obtained (user-supplied, real customer geometry — not synthetic)
-- [x] Phase 0 baseline measured cleanly, with the stage that owns the wall clock identified
-- [ ] **Phase 1 is the crux**: the width profile cannot distinguish a channel from its bounding solid
-      rectangle (verified: 0.000 mm difference). Identity must move to the contour polyline.
-- [ ] **Cheapest win available now, independent of the identity work:** when the contour reader has
-      already measured a single non-convex loop, terminate recognition on that verdict instead of
-      paying the ray scan. Blocked on one test: `ContourSectionIntegrationTests` pins sigma's review
-      reason to the face-count screen, so the termination must key on the contour verdict without
-      changing sigma's message.
+- [x] Phase 0 baseline measured cleanly, with the stage that owned the wall clock identified
+- [x] **Open sections refuse in ~1 s instead of 7–10 min** (`aec743a`), cross-hole recovery preserved
+      and now covered by a test that did not exist before
+- [ ] **Solid bar is still slow: measured 61.6 s** for the same 15 ms verdict that would refuse it.
+      Its loop is convex, so it vetoes the open-section rule by design — a separate short-circuit is
+      needed, and it must not collide with the cross-hole recovery. Own follow-up phase.
+- [ ] **Phase 1 is the crux** (done, `c84e1cc`): the width profile cannot distinguish a channel from
+      its bounding solid rectangle (verified 0.000 mm), so identity moved to the contour polyline.
+- [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
 - [x] ~~"The report should say recognition timed out rather than `WorkerCrashed … exit code 143`"~~ —
       **withdrawn 2026-11-15: that was my own measurement artifact, not a product defect.** The parent
       already classifies correctly (`IsolatedPartRecognizer.cs:212-243`): its own watchdog sets
