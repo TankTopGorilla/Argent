@@ -144,25 +144,27 @@ public sealed class NestViewport : Grid
     }
 
     /// <summary>
-    /// The view a scene OPENS on, which depends on the bar: a 6 m bar of 40 mm section is 150:1, and a
-    /// whole-bar view of it is a hairline, so a long bar opens on its parts. A short bar (the
-    /// self-test's 600 mm scene) opens whole, where the layout and the remnant read.
+    /// The view a scene OPENS on: always the WHOLE bar.
+    ///
+    /// <para><b>Changed 2026-11-15 after looking at the render, not at the tests.</b> This used to
+    /// open on the parts for any bar above a 40:1 length-to-section ratio, on the argument that a
+    /// 6 m bar of 40 mm section is 150:1 and a whole-bar view is a hairline. Rendering the real
+    /// 19-part job showed what that actually looks like: the camera frames a 320 mm window while the
+    /// drawing still contains the full 1840 mm first part, so both the bar and the stock outline
+    /// leave the viewport at the right edge - no end face, no remnant, indistinguishable from a
+    /// rendering bug. The overview also happens to be where the information is: the layout and the
+    /// 60 mm remnant. A hairline is the honest picture of a 150:1 bar, and "Zoom to parts" is one
+    /// button away for a cope or a miter.</para>
     /// </summary>
     public void FitOpening()
     {
         _yawDegrees = DefaultYawDegrees;
         _pitchDegrees = DefaultPitchDegrees;
 
-        PreviewSceneView? scene = Scene;
-        if (scene is null) return;
+        if (Scene is null) return;
 
-        double sectionMm = Math.Max(scene.HalfYMm, scene.HalfZMm) * 2;
-        if (scene.LengthMm > OpeningDetailRatio * sectionMm) FitDetail();
-        else FitWholeBar();
+        FitWholeBar();
     }
-
-    /// <summary>Length-to-section ratio above which the opening view is the parts, not the bar.</summary>
-    public const double OpeningDetailRatio = 40;
 
     /// <summary>
     /// Frames the whole bar. At 6000 mm long and 40 mm wide, one pixel of this view is about

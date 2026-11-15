@@ -188,10 +188,15 @@ public sealed class PreviewViewRenderTests
     }
 
     [Fact]
-    public void A_long_bar_opens_on_its_parts_and_fits_whole_on_request()
+    public void A_long_bar_opens_whole_and_zooms_to_its_parts_on_request()
     {
-        // 6000 mm of 40 mm section is 150:1: the whole-bar view of it is a hairline, so the opening
-        // view has to be the parts. The self-test's 600 mm bar stays a whole-bar view (test above).
+        // CONTRACT CHANGED 2026-11-15 after rendering the real 19-part job. The opening view used to
+        // be the parts, on the argument that a 150:1 bar whole is a hairline. The render showed the
+        // actual cost: the camera framed a 320 mm window while the drawing still held the full
+        // 1840 mm first part, so the bar and the stock outline both left the viewport at the right
+        // edge - no end face and no remnant, which reads as a rendering bug in a view whose whole
+        // purpose is showing the nest. The overview is also where the information is.
+        // What must stay true: "Zoom to parts" really is closer than the overview.
         double opening = 0;
         double whole = 0;
         Exception? failure = null;
@@ -229,7 +234,31 @@ public sealed class PreviewViewRenderTests
 
         Assert.Null(failure);
         Assert.True(whole > 0, "the whole-bar view never got a distance");
-        Assert.True(opening < whole * 0.5, $"a 150:1 bar did not open on its parts: {opening} vs {whole}");
+        Assert.Equal(whole, opening, 3);
+
+        // The button is not decorative: Framing the parts must actually get closer than the overview.
+        double detail = 0;
+        var detailThread = new Thread(() =>
+        {
+            var stock = new PreviewStockMesh(
+                "job-long", 1, "long_001.step", 6000,
+                new[]
+                {
+                    new PreviewBodyMesh("P1#1", "P1", 0, 0, 160,
+                        PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[1].Vertices,
+                        PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[1].Indices),
+                });
+            var scene = PreviewSceneBuilder.Build(stock, Array.Empty<double>());
+            var viewport = new NestViewport { Scene = scene };
+            var host = new Border { Width = 900, Height = 560, Child = viewport };
+            host.Measure(new Size(900, 560));
+            host.Arrange(new Rect(0, 0, 900, 560));
+            host.UpdateLayout();
+            viewport.FitDetail();
+            detail = viewport.CameraDistance;
+        });
+        Run(detailThread);
+        Assert.True(detail < whole * 0.5, $"\"Zoom to parts\" did not get closer than the overview: {detail} vs {whole}");
     }
 
     private static void Run(Thread thread)
