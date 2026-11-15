@@ -347,6 +347,20 @@ remains the only output and is verified only by our own reader (TODO item D).
 
 ## 11. Status
 
-**BLOCKED on D5** — waiting for real UNP and ANGLE STEP files from the user.
-Phase 0 cannot start without them, and Phase 1 must not be started on synthetic geometry.
-Nothing in this program is in progress; no product code has been modified.
+**Phases 0 and 1 are DONE. Phase 2 is next. The program is no longer blocked.**
+
+- **Phase 0 — DONE 2026-11-15.** Real fixtures arrived from the user in `TestFiles/` (`U profile - 80x8`,
+  `L Profile`, `I Profile`, each with STEP + IGES + a real `PartTable.csv`). Baseline measured with a
+  stage probe, which found the program's real first problem: an open section was refused correctly but
+  took 313 s (one C channel part) to say so, because the contour reader answered in 116 ms and the
+  ray scan then re-derived the same refusal. Recorded in `TODO.md` §B2.
+- **Phase 1 — DONE (`c84e1cc`).** `OpenContourIdentity` compares resampled contour polylines. Two
+  measured corrections to this plan: (a) for every in-scope profile a mirror is reachable by a
+  *proper* rotation (`rot180(C80x8) == mirror(C80x8)`, `rot90(L110x110x9) == mirror(L)`), so any
+  rotation-invariant identity merges mirrors and violates D2 — translation-only normalisation is the
+  only implementable form of D2; (b) the tolerance is `ContourEquivalence.CoincidenceToleranceMm = 0.1`,
+  not the 0.05 the plan quoted.
+- **Two unplanned short-circuits also landed**, because Phase 0 showed they were the actual blocker
+  before nesting could even be attempted: open sections now refuse in ~1 s (was 7–10 min, `aec743a`)
+  and a solid bar refuses in 54 ms (was 54 s, `606c509`).
+- **Phase 2 — NOT STARTED.** This is the next dispatch.
