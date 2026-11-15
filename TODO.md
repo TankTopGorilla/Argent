@@ -28,24 +28,39 @@ Published artifact: `--selftest` PASS, SQ 4 stocks/19 solids in **2.0 s**, four-
 
 ## Still required before calling the prototype complete
 
-### A. Desktop cannot edit a multi-length rack (deferred from gap 3)
+### A. ~~Desktop cannot edit a multi-length rack~~ — DONE (`41c57ea`)
 
-The domain, CLI (`--stock-batch 6000x2 --stock-batch 12000x1`) and report all support a real rack, but
-`SetupViewModel` still edits **one** stock length — an unlimited supply of it. A workshop operator
-cannot enter "3 bars of 6 m and 2 of 12 m" by clicking.
-`TODO(gap-3)` is marked in `src/TPNA_V2.Application/AppSettings.cs:20` and
-`src/TPNA_V2.Desktop/ViewModels/SetupViewModel.cs:106`.
+The Setup screen now edits a real rack: repeatable rows with length + count, an Unlimited checkbox,
+add/remove, and a Remnant minimum field. `AppSettings` persists both, and a legacy settings file with no
+`stockBatches` key loads and round-trips unchanged. Verified: SQ `plan.json` byte-identical to the
+pre-change baseline, `--selftest` PASS with `setup.png` inspected.
 
-- [ ] Repeatable stock rows in Setup (length + count, add/remove)
-- [ ] Remnant threshold field
-- [ ] Persist both in `AppSettings`; `--selftest` renders the new screen
-- [ ] Prove end-to-end via the published copy, not the build tree
+**One item from the original list was NOT done here** — proving it through the *published* copy rather
+than the build tree. That belongs with the release steps now (see F).
+
+### A2. Start-gap + clamp validated against the longest bar only
+
+`ValidateRack`/`JobSettings` check `startGap + clamp < longest stock length`, so a **short** bar that
+cannot hold the full clamp offset is not rejected. The domain has the same limitation and the CLI
+behaves identically, so this is a real (small) domain gap rather than a UI bug.
+
+- [ ] Decide whether a per-rack-length clamp check is required; if yes, implement it in `JobSettings`
+      so the CLI, the desktop and the validator agree
+- [ ] Until then, report it: name the short bar in a warning instead of silently planning onto it
 
 ### B. A real customer job has never been run
 
 Everything above is fixtures. All five shapes and all 44 files are ours.
 - [ ] One non-fixture cutting list + STEP set from a real shop
 - [ ] Record: recognition verdicts, wall clock, export solids, and anything that needed a workaround
+
+### B2. Open profiles — UNP and ANGLE (planned, BLOCKED on fixtures)
+
+Program skeleton at `.hermes/plans/2026-11-14_233311-open-section-nesting.md`, decisions locked
+(D1 open face down, D2 mirror is a different part, D3 IPE out of scope, D4 CAM export deferred).
+- [ ] **Phase 0 waits for real UNP and ANGLE STEP files from the user**
+- [ ] The crux is Phase 1: the width profile cannot distinguish a channel from its bounding solid
+      rectangle (verified: 0.000 mm difference), so identity must move to the contour polyline
 
 ### C. Miter/cope shared cuts and `EndCut` handedness (unchanged, largest algorithm gap)
 
@@ -67,10 +82,14 @@ construction. **No third-party CAM has opened one of these files.**
 - [ ] `ProseJunkStepIsHandledInsideTheChildProcessOnly` — only red test; expects `WorkerCrashed`, gets
       `LoadFailed`. Pre-existing, assertion untouched.
 - [ ] Export handle disposal — intermediate `Transformed()` handle not disposed, one per placement
-- [ ] Cut-schedule cells repeat `(normal-vs-axis)` and wrap; the header already states the convention
+- [ ] Cut-schedule cells repeat `(normal-vs-axis)` and wrap; the header already states the convention.
+      **Not cosmetic-only:** the suffix is asserted in 4 tests (`EndCutDtoTests.cs:36`,
+      `HtmlReportWriterTests.cs:139-140`, `ReportWriterTests.cs:203-208`), so shortening it changes a
+      documented contract in both writers at once.
 - [ ] Desktop exe has no icon or version stamp; no installer
-- [ ] cp1254/ANSI cutting lists (Excel's default "CSV" on Turkish Windows) decode as U+FFFD and miss
-      every alias (gap 2 finding)
+- [x] ~~cp1254/ANSI cutting lists~~ — **DONE (`a7cac31`)**: decode by detection, scored against the alias
+      table. A Turkish Excel CSV now loads. Known bound: an ASCII header with cp1254-only bytes in the
+      *body* still decodes as the system codepage.
 - [ ] Quoted embedded newlines in a cutting list remain unsupported
 
 ### F. Release steps
