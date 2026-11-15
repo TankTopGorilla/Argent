@@ -54,13 +54,35 @@ Everything above is fixtures. All five shapes and all 44 files are ours.
 - [ ] One non-fixture cutting list + STEP set from a real shop
 - [ ] Record: recognition verdicts, wall clock, export solids, and anything that needed a workaround
 
-### B2. Open profiles — UNP and ANGLE (planned, BLOCKED on fixtures)
+### B2. Open profiles — UNP and ANGLE (Phase 0 measured, implementation not started)
 
 Program skeleton at `.hermes/plans/2026-11-14_233311-open-section-nesting.md`, decisions locked
 (D1 open face down, D2 mirror is a different part, D3 IPE out of scope, D4 CAM export deferred).
-- [ ] **Phase 0 waits for real UNP and ANGLE STEP files from the user**
-- [ ] The crux is Phase 1: the width profile cannot distinguish a channel from its bounding solid
-      rectangle (verified: 0.000 mm difference), so identity must move to the contour polyline
+
+**Fixtures arrived 2026-11-15** in `TestFiles/`, each with STEP + IGES + `PartTable.csv`:
+
+| folder | profile | parts | quantities |
+|---|---|---|---|
+| `U profile - 80x8` | C channel 80 × 8 | P1–P4 (`860/890/1590/1700`) | 6 / 2 / 2 / 1 |
+| `L Profile` | L 110×110×9 | P1–P4 (`1700/1020/1720/1300`) | 1 / 2 / 2 / 6 |
+| `I Profile` | HEA HE100A | P1–P4 (`900/1600/1693.23/1357.73`) | 2 / 2 / 1 / 6 |
+
+**Phase 0 baseline measured on the current build** (`--stock 12000`, gap 3, kerf 0):
+
+| shape | wall clock | outcome |
+|---|---|---|
+| I profile (HEA) | **9.0 s** | exit 1, 11/11 review — named refusal, no hang: `section is not a closed single-interval tube: multiple material intervals detected` |
+| U profile (channel) | **> 240 s** (killed by `timeout`) | never finished; report written with all 4 definitions not placement-ready. The `exit code 143` in that report is the harness SIGTERM, **not** a product crash — re-measure before quoting it |
+| L profile (angle) | **123 s** | exit 1, **no report written**, empty log — needs a clean re-run before this is a finding |
+
+So the honest summary is: **I-profile refuses fast and by name; U and L do not refuse, they grind.** The
+U/L costs are the real argument for Phase 1, because a workshop cannot wait 2–4 minutes to be told "no".
+
+- [x] Phase 0 fixtures obtained (user-supplied, real customer geometry — not synthetic)
+- [ ] Re-measure U and L cleanly (no harness kill, unbuffered log) and record the exact stage + face count
+- [ ] **Phase 1 is the crux**: the width profile cannot distinguish a channel from its bounding solid
+      rectangle (verified: 0.000 mm difference). Identity must move to the contour polyline
+- [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
 
 ### C. Miter/cope shared cuts and `EndCut` handedness (unchanged, largest algorithm gap)
 
@@ -92,7 +114,55 @@ construction. **No third-party CAM has opened one of these files.**
       *body* still decodes as the system codepage.
 - [ ] Quoted embedded newlines in a cutting list remain unsupported
 
-### F. Release steps
+### F. 3D view of the nest result — requested 2026-11-15, NOT STARTED
+
+Today the Results screen is a **2D stock-bar strip** (`ResultsView.xaml`, an `ItemsControl` over
+`Stocks` — coloured rectangles on a bar line). There is no 3D anywhere in the desktop: a grep for
+`Viewport3D|Model3D|MeshGeometry3D|PerspectiveCamera|HelixToolkit` over `src/TPNA_V2.Desktop/`
+returns **nothing**. So this is new work, not a hidden feature to switch on.
+
+**Why it is worth doing:** the whole product claim is true geometry, but the only place an operator
+can *check* that claim is in third-party CAD after export. A 3D view makes the claim visible on
+screen — a channel that looks like a channel, a cope that looks coped — and it is the single most
+persuasive thing for a shop deciding whether to trust the tool.
+
+**Two hard constraints that decide the design:**
+
+1. **The desktop has zero `PackageReference`** (standing constraint; hand-rolled MVVM, no NuGet in UI).
+   So no HelixToolkit / no third-party 3D library. This is not a blocker: WPF ships
+   `System.Windows.Media.Media3D` — `Viewport3D`, `MeshGeometry3D`, `PerspectiveCamera`,
+   `AxisAngleRotation3D` — in `PresentationCore`/`WindowsBase`, already referenced. A software-rendered
+   viewer with orbit/zoom is ~300–500 lines.
+2. **The desktop must not reference OCCT.** `Geometry`/OcctSharp live in the recognition worker and
+   the worker carries its own `Geometry.dll`; that isolation is why a bad STEP cannot take the UI down.
+   So the UI must never load a STEP file itself.
+
+**Chosen approach — the worker tessellates, the UI only draws.** The export worker already reads every
+solid, so it can emit a display mesh beside the STEP: per stock, a list of bodies, each with
+`vertices` (float3), `indices` (int3), a flat colour key, and the part id. The desktop builds
+`MeshGeometry3D` from that with no CAD code at all. Rough payload: a 40×40×4 tube with copes at ~2 k
+triangles; a 19-part job ≈ 40 k triangles ≈ 1–2 MB of JSON, or far less as a compact
+`preview.bin` + tiny index. Keep it optional behind a checkbox so bench runs pay nothing.
+
+**Scope for the first version (do not gold-plate):**
+
+- [ ] Mesh payload from the worker: `preview.json`/`preview.bin` per export, feature-flagged
+- [ ] New `PreviewView`: one stock at a time, orbit + zoom + reset, parts in the same palette as the
+      Results bars so the 2D and 3D screens read as one product
+- [ ] Stock outline drawn as a translucent box so the remnant is obvious
+- [ ] Shared cuts marked in the 3D view the same red `#C62828` used on the bars
+- [ ] `--selftest` renders the 3D screen with a synthetic mesh (no CAD, no worker) so the screen is
+      covered by the existing smoke contract
+- [ ] Degrades honestly: if the mesh is missing or stale, say "3D preview unavailable for this export"
+      rather than showing an empty viewport
+
+**Explicitly out of scope for v1:** boolean/CSG preview of the saw cut, per-face picking, section
+planes, animation of the nesting order, and any ray-traced or GPU-shader path. All optional later.
+
+**Risk to size before committing:** triangle count and memory on a 40-stock job. The 19-part SQ job is
+the reference; if a full rack exceeds ~500 k triangles, decimate per-body or load one stock at a time.
+
+### G. Release steps
 
 - [x] ~~Republish and accept from the published copy~~ — **DONE 2026-11-15** at `19351f2`: `publish/`
       rebuilt from scratch (62 OCCT DLLs, 9 licence files), copied to `%TEMP%` and run from outside the
@@ -136,7 +206,21 @@ construction. **No third-party CAM has opened one of these files.**
 
 ## Suggested order
 
-**A → B → C → D → E → F.**
+**B2 → B → C → D → F → E → G.**
 
-A makes the published tool configurable by the person who owns the rack. B is the only test that
-matters. C and D are the remaining engineering. E and F are polish and release.
+**B2 (open sections) first**, because the Phase 0 measurement just changed the picture: a U channel
+does not get refused, it burns >240 s and a 123 s angle run produced no report at all. That is a
+*timeout in front of a customer*, which outranks every remaining polish item. It is also the last
+structural gap between this tool and the profiles a real fabricator actually buys.
+
+**B** (a real customer job) stays second because it is the only test that can invalidate everything
+above it.
+
+**C and D** are the remaining engineering: shared miter cuts are the largest algorithm gap, and export
+is still only proven by our own reader.
+
+**F (3D preview) sits before E** deliberately. It is not polish — it is the only way an operator can
+see that the true-geometry claim is real, and it is what makes the tool demonstrable. It is
+independent of B2/C/D, so it can run in parallel on the UI side with no file overlap.
+
+**E and G** last: small known items, then tag and merge.
