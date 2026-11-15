@@ -94,9 +94,16 @@ construction. **No third-party CAM has opened one of these files.**
 
 ### F. Release steps
 
+- [x] ~~Republish and accept from the published copy~~ — **DONE 2026-11-15** at `19351f2`: `publish/`
+      rebuilt from scratch (62 OCCT DLLs, 9 licence files), copied to `%TEMP%` and run from outside the
+      repo. `--selftest` PASS (4 screens, 19 part rects, 4 bars, exit 0); SQ 19-part job **2.2 s**
+      end-to-end with `stocks=4 written=4 failed=0`; exported stocks re-read as 4 solids each with
+      **worst pairwise common volume 0 mm³**.
 - [ ] Tag `v0.6-workshop-prototype`, merge to `master` (currently `a6f8511`)
 - [ ] Re-run the acceptance matrix after any further Geometry change — the published worker carries
       its **own** `Geometry.dll`
+- [ ] **Accept open sections through the published copy** once UNP/ANGLE land (Phase 6 of the
+      open-section program)
 
 ---
 
