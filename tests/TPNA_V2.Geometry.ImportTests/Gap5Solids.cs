@@ -165,6 +165,35 @@ internal static class Gap5Solids
     }
 
     /// <summary>
+    /// D32 solid bar, 200 mm long, with a 6 x 6 mm KEYWAY over its first 90 mm (z = 0..90, cut
+    /// into one side). Deliberately asymmetric, so the three stations the recogniser cuts disagree:
+    /// mid-span (z=100) reads a full round CONVEX outline (<c>NoBore</c>), the 40 % station (z=80)
+    /// reads a circle with a notch — CONCAVE, hence <c>OpenSection</c> — and the 60 % station
+    /// (z=120) reads convex again.
+    /// <para>This is the real geometry behind the rule's close call: a bar with a machined feature
+    /// that ends before mid-span must NOT be refused as a plain solid bar. A keyway rather than a
+    /// flat is deliberate — a flat chord leaves a CONVEX section (a disc segment) that no station
+    /// could tell from a plain bar.</para>
+    /// </summary>
+    public static Shape KeywayBar()
+    {
+        const double od = PipeOuterDiameterMm, length = 200.0, width = 6.0, depth = 6.0, keywayEnd = 90.0;
+        double floor = od / 2 - depth;
+
+        var section = new List<GpPoint>
+        {
+            new(-width / 2, floor, -1.0),
+            new(-width / 2, floor, keywayEnd + 1.0),
+            new(-width / 2, od, keywayEnd + 1.0),
+            new(-width / 2, od, -1.0),
+        };
+
+        using Shape bar = Extrude(Circle(0, 0, od / 2), null, length);
+        using Shape cutter = Prism(section, GpVec.Create(width, 0, 0));
+        return bar.Cut(cutter);
+    }
+
+    /// <summary>
     /// D32 x 2 pipe, 300 mm long, with a D12 hole drilled through BOTH walls exactly at mid-span:
     /// a real laser-cut feature that removes the bore exactly where the section cut is taken.
     /// </summary>

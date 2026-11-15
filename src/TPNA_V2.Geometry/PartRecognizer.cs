@@ -677,10 +677,12 @@ public static class PartRecognizer
             // workshop "not supported yet".
             //
             // Corroboration across stations is what keeps the other two cases on their existing
-            // paths. A solid bar is CONVEX at all three (NoBore, falls through unchanged). A
+            // paths. A solid bar is CONVEX at all three (NoBore at every station), so it is not
+            // OpenSection here and falls past this block to the solid-bar verdict below. A
             // cross-hole pipe whose bore the re-cut could not restore measures two CONVEX loops at
-            // 40 %/60 %, so it is not OpenSection there and also falls through, keeping today's
-            // behaviour rather than being refused by a half-checked conclusion.
+            // 40 %/60 % — actually two real 2-loop SECTIONS (measured), so it neither refuses at
+            // this block nor matches the one below; it keeps today's behaviour either way rather
+            // than being refused by a half-checked conclusion.
             if (mid.Refusal == ContourSectionReader.ContourRefusal.OpenSection
                 && low.Refusal == ContourSectionReader.ContourRefusal.OpenSection
                 && high.Refusal == ContourSectionReader.ContourRefusal.OpenSection)
@@ -690,6 +692,43 @@ public static class PartRecognizer
                     "station tested, and that single outline is concave at every one: an open " +
                     "profile, not a solid bar)");
                 reason = mid.Reason;
+                return ContourAttempt.Verdict;
+            }
+
+            // ---- SOLID-BAR VERDICT --------------------------------------------------------------
+            // The recovery found no bore, so this part is boreless at every station that was cut.
+            // When all three stations read NoBore — one loop, CONVEX, no bore — nothing downstream
+            // can represent the shape and the 360-ray width model below would only re-derive this
+            // refusal: measured 54 303 ms on a D32 solid bar (67 741 ms in an independent probe of
+            // the same call), ending in a message about "multi-material-interval, open or
+            // slot/cavity sections (e.g. sigma/T-slot profiles)" — a description of a sigma, not of
+            // a bar. Same disease as the open sections (aec743a), one shape further on.
+            //
+            // Corroboration across stations is what keeps every other shape on its existing path,
+            // exactly as it does one block above: a bar with a keyway that ends before mid-span
+            // reads (NoBore, OpenSection, NoBore) and keeps the established slow path, because it
+            // has a machined feature rather than one outline all the way along. A cross-hole pipe
+            // is protected twice — the recovery above returns Classified for it (its re-cuts
+            // restore the bore), and its own tokens are (OpenSection, None, None), so this rule
+            // could not fire even if that recovery were deleted.
+            if (SolidBarVerdict(mid.Refusal, low.Refusal, high.Refusal))
+            {
+                evidence.Add(
+                    "stations=40%/50%/60% solidBar=True (one loop with no bore at every station " +
+                    "tested, and that single outline is CONVEX at every one: a solid section, not " +
+                    "an open profile)");
+
+                // mid.Reason describes ONE cut ("1 loop and no bore: … a solid bar is not a tube"),
+                // and the ray gate's message describes a slot/cavity profile. A machinist needs the
+                // part's verdict and the MEASURED basis for it, so the reason is composed here: it
+                // names the shape, says how many stations corroborate it (so it cannot read as one
+                // bad cut), and says why no profile can be issued rather than implying a defect.
+                reason =
+                    "contour: solid bar — the section has one closed outline and no bore at 40 %, " +
+                    "50 % and 60 % of the length, so there is no inner wall to measure. A solid " +
+                    "section is not a tube or an open profile: only hollow sections (round pipe, " +
+                    "square/rectangular tube) have a profile this tool can nest, so no verified " +
+                    "profile is issued";
                 return ContourAttempt.Verdict;
             }
         }
@@ -710,6 +749,40 @@ public static class PartRecognizer
     {
         public bool Classified => Section is not null;
     }
+
+    /// <summary>
+    /// The SOLID-BAR corroboration rule: a boreless CONVEX outline at mid-span AND at both re-cut
+    /// stations. Deliberately small — it is the decision the whole short-circuit rests on, so its
+    /// truth table is pinned directly (64 combinations, exactly one true) rather than only through
+    /// a 200 mm synthetic solid.
+    ///
+    /// <para><b>Why the tokens already carry the convexity test.</b>
+    /// <see cref="ContourSectionReader.TryClassify"/> issues <see cref="ContourSectionReader.ContourRefusal.NoBore"/>
+    /// only for ONE loop whose outline is CONVEX, and
+    /// <see cref="ContourSectionReader.ContourRefusal.OpenSection"/> for the same single loop when
+    /// it is CONCAVE. Requiring <c>NoBore</c> three times is therefore exactly "one convex
+    /// boreless section at every station tested" — no new geometry, no new tolerance, and no read
+    /// of <c>SectionScan.TransitionCounts</c> (raw transition counts are ORIGIN-DEPENDENT: the
+    /// same solid measures <c>[0]=360</c> from the model origin and <c>[1]=360</c> from the section
+    /// centre the recogniser scans from, so a count-based rule would not mean what the scan means).</para>
+    ///
+    /// <para><b>Why all three stations.</b> One station is not a verdict. A bar with a keyway that
+    /// ends before mid-span reads (NoBore, OpenSection, NoBore) — it has a machined feature and
+    /// must keep the established path. A cross-hole pipe reads (OpenSection, None, None): its
+    /// mid-span loop is CONCAVE (measured 128 points / 62 reflex vertices) and its re-cuts restore
+    /// the bore as a real 2-loop section, so it can never produce three <c>NoBore</c> tokens even
+    /// if the recovery above this rule were deleted.</para>
+    /// </summary>
+    /// <param name="mid">The mid-span station's refusal token.</param>
+    /// <param name="low">The 40 % station's refusal token.</param>
+    /// <param name="high">The 60 % station's refusal token.</param>
+    internal static bool SolidBarVerdict(
+        ContourSectionReader.ContourRefusal mid,
+        ContourSectionReader.ContourRefusal low,
+        ContourSectionReader.ContourRefusal high) =>
+        mid == ContourSectionReader.ContourRefusal.NoBore
+        && low == ContourSectionReader.ContourRefusal.NoBore
+        && high == ContourSectionReader.ContourRefusal.NoBore;
 
     /// <summary>
     /// Cuts <paramref name="shape"/> at one station and classifies the resulting section. Never
