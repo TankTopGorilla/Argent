@@ -1,4 +1,7 @@
+using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Application;
 
@@ -17,11 +20,12 @@ public sealed record RecentJob(
 /// defaults so a first launch with no settings file behaves like an unflagged run. The recent-job
 /// history lives in the same record, so one file carries both.
 ///
-/// <para>TODO(gap-3): a run can plan against a multi-length rack with finite counts
-/// (<c>--stock-batch</c>, <see cref="TPNA_V2.Domain.JobSettings.Inventory"/>), but this record still remembers a
-/// single <see cref="StockLengthMm"/>. Adding a <c>StockBatch[]</c> member here is the remaining
-/// settings/UI work named in .hermes/plans/briefs/gap-3.md; it is deliberately deferred so the old
-/// settings file keeps loading unchanged.</para>
+/// <para><see cref="StockBatches"/> is the rack the run plans against, and <see cref="StockLengthMm"/>
+/// stays the single-length shorthand for a machine that has not declared one: an empty
+/// <see cref="StockBatches"/> means "unlimited supply of <see cref="StockLengthMm"/>", which is the
+/// behaviour every settings file written before the rack existed already has. Both new members are
+/// optional and last, so those files load unchanged and an older build reads back exactly what it
+/// wrote (an empty rack is not serialised at all).</para>
 /// </summary>
 public sealed record AppSettings(
     string PartsDirectory = "",
@@ -33,7 +37,10 @@ public sealed record AppSettings(
     double RightClampDeadzoneMm = 0,
     double KerfMm = 0,
     string Strategy = "best-fit",
-    bool CommonCuts = false)
+    bool CommonCuts = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<StockBatch> StockBatches = default,
+    double RemnantThresholdMm = 300)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -78,10 +85,22 @@ public sealed record AppSettings(
         && KerfMm.Equals(other.KerfMm)
         && Strategy == other.Strategy
         && CommonCuts == other.CommonCuts
+        && RemnantThresholdMm.Equals(other.RemnantThresholdMm)
+        && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && RecentJobs.AsSpan().SequenceEqual(other.RecentJobs);
 
-    public override int GetHashCode() =>
-        HashCode.Combine(PartsDirectory, CuttingListPath, OutputDirectory, StockLengthMm, Strategy, CommonCuts);
+    public override int GetHashCode()
+    {
+        int hash = HashCode.Combine(
+            PartsDirectory, CuttingListPath, OutputDirectory, StockLengthMm, Strategy, CommonCuts);
+        hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
+        foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
+        {
+            hash = unchecked((hash * 31) + batch.GetHashCode());
+        }
+
+        return hash;
+    }
 }
 
 /// <summary>
@@ -91,9 +110,17 @@ public sealed record AppSettings(
 /// </summary>
 public static class AppSettingsStore
 {
-    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new StockBatchArrayConverter() },
+    };
 
-    private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new StockBatchArrayConverter() },
+    };
 
     public static AppSettings Load() => LoadFrom(AppSettings.FilePath);
 
@@ -139,5 +166,83 @@ public static class AppSettingsStore
         {
             // Losing the remembered settings must never fail the run that produced them.
         }
+    }
+}
+
+/// <summary>
+/// The settings file's view of the rack. Two jobs the built-in converter cannot do:
+///
+/// <para>Writing a <c>default</c> <see cref="ImmutableArray{T}"/> throws
+/// (<c>IEnumerableDefaultConverter</c> enumerates the default array), and <see cref="AppSettingsStore"/>
+/// swallows save failures — so without <see cref="Write"/> handling it, a settings file would silently
+/// stop being written the moment the rack member existed.</para>
+///
+/// <para>Reading <c>"stockBatches": null</c> throws as well, which would reset the whole file to its
+/// defaults over one hand-edited key; <see cref="Read"/> maps it to <c>default</c>, the legacy
+/// single-length meaning, so the rest of the file survives.</para>
+///
+/// <para>This lives in Application on purpose: <see cref="StockBatch"/> is a domain type and must not
+/// carry JSON attributes, and only the settings file needs this shape.</para>
+/// </summary>
+internal sealed class StockBatchArrayConverter : JsonConverter<ImmutableArray<StockBatch>>
+{
+    public override ImmutableArray<StockBatch> Read(
+        ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+            return default;
+
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new JsonException("stockBatches must be an array of { LengthMm, Count } objects");
+
+        var batches = ImmutableArray.CreateBuilder<StockBatch>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+                continue;
+
+            double lengthMm = 0;
+            int count = int.MaxValue;
+            bool countDeclared = false;
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string name = reader.GetString() ?? string.Empty;
+                reader.Read();
+                if (name.Equals("LengthMm", StringComparison.OrdinalIgnoreCase))
+                {
+                    lengthMm = reader.GetDouble();
+                }
+                else if (name.Equals("Count", StringComparison.OrdinalIgnoreCase))
+                {
+                    count = reader.GetInt32();
+                    countDeclared = true;
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+
+            // A row with no count is the unlimited shorthand, matching --stock-batch <length>.
+            batches.Add(new StockBatch(lengthMm, countDeclared ? count : int.MaxValue));
+        }
+
+        return batches.ToImmutable();
+    }
+
+    public override void Write(
+        Utf8JsonWriter writer, ImmutableArray<StockBatch> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        foreach (StockBatch batch in value.IsDefault ? ImmutableArray<StockBatch>.Empty : value)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("LengthMm", batch.LengthMm);
+            writer.WriteNumber("Count", batch.Count);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
     }
 }

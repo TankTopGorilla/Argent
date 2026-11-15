@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using TPNA_V2.Application;
+using TPNA_V2.Desktop.ViewModels;
+using TPNA_V2.Desktop.Views;
+using TPNA_V2.Domain;
+
+namespace TPNA_V2.Desktop.Tests;
+
+/// <summary>
+/// Renders the Setup screen offscreen the way <c>SelfTest</c> does, and proves the rack editor actually
+/// reaches the visual tree with one editor per stock row. A blank render, or a view model whose rows never
+/// become controls, is the failure this exists to catch.
+/// </summary>
+public sealed class SetupViewRenderTests
+{
+    private const int Width = 1200;
+    private const int Height = 800;
+
+    [Fact]
+    public void Setup_view_renders_the_rack_rows_and_is_not_blank()
+    {
+        int nonWhitePixels = 0;
+        int pngBytes = 0;
+        int rowEditors = 0;
+        Exception? failure = null;
+
+        // WPF requires STA; xunit runs on the thread pool, so the render gets its own thread.
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var settings = new AppSettings(
+                    PartsDirectory: @"C:\parts",
+                    CuttingListPath: @"C:\parts\parts.csv",
+                    OutputDirectory: @"C:\out",
+                    StockLengthMm: 6000);
+                var vm = new SetupViewModel(() => null, () => null, settings);
+                vm.StockRows.Add(new StockRowViewModel(12000, 4));
+                vm.RemnantThresholdMm = 350;
+
+                var view = new SetupView { DataContext = vm };
+                var host = new Border
+                {
+                    Width = Width,
+                    Height = Height,
+                    Background = Brushes.White,
+                    Child = view,
+                };
+
+                host.Measure(new Size(Width, Height));
+                host.Arrange(new Rect(0, 0, Width, Height));
+                host.UpdateLayout();
+
+                rowEditors = Descendants<FrameworkElement>(view)
+                    .Count(e => string.Equals(e.Tag as string, "stock-row", StringComparison.Ordinal));
+
+                var bitmap = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(host);
+
+                byte[] pixels = new byte[Width * Height * 4];
+                bitmap.CopyPixels(pixels, Width * 4, 0);
+                int nonWhite = 0;
+                for (int offset = 0; offset < pixels.Length; offset += 4)
+                {
+                    if (pixels[offset] != 0xFF || pixels[offset + 1] != 0xFF || pixels[offset + 2] != 0xFF)
+                    {
+                        nonWhite++;
+                    }
+                }
+
+                nonWhitePixels = nonWhite;
+
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                string path = Path.Combine(
+                    Path.GetTempPath(), "tpna-setup-rack-" + Guid.NewGuid().ToString("N") + ".png");
+                using (FileStream fs = File.Create(path))
+                {
+                    encoder.Save(fs);
+                }
+
+                pngBytes = (int)new FileInfo(path).Length;
+                File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(failure);
+        Assert.True(pngBytes > 1024, $"the render produced {pngBytes} bytes");
+        Assert.True(nonWhitePixels > 0, "the render was blank");
+        Assert.Equal(2, rowEditors);
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                yield return match;
+            }
+
+            foreach (T descendant in Descendants<T>(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
+}

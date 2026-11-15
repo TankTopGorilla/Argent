@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using TPNA_V2.Application;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Cli.Tests;
 
@@ -67,6 +69,169 @@ public class AppSettingsStoreTests
             File.WriteAllText(path, "{ \"stockLengthMm\": \"not a number\", ");
 
             Assert.Equal(new AppSettings(), AppSettingsStore.LoadFrom(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The file an existing installation already has on disk: every key it could have written before the
+    /// rack existed, and no <c>stockBatches</c>. It must load as the one-unlimited-length job it was.
+    /// </summary>
+    private const string LegacySettingsJson = """
+        {
+          "PartsDirectory": "C:\\parts",
+          "CuttingListPath": "C:\\parts\\list.csv",
+          "OutputDirectory": "C:\\out",
+          "StockLengthMm": 6500,
+          "StartGapMm": 12,
+          "InterPartGapMm": 4.5,
+          "RightClampDeadzoneMm": 7,
+          "KerfMm": 1.5,
+          "Strategy": "ffd",
+          "CommonCuts": true,
+          "RecentJobs": []
+        }
+        """;
+
+    [Fact]
+    public void An_old_settings_file_without_a_stock_batches_key_loads_with_an_empty_rack()
+    {
+        string directory = NewTempDirectory();
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "settings.json");
+
+        try
+        {
+            File.WriteAllText(path, LegacySettingsJson);
+
+            AppSettings loaded = AppSettingsStore.LoadFrom(path);
+
+            Assert.Equal(6500, loaded.StockLengthMm);
+            Assert.Equal(1.5, loaded.KerfMm);
+            Assert.Equal("ffd", loaded.Strategy);
+            Assert.True(loaded.CommonCuts);
+            Assert.True(loaded.StockBatches.IsDefaultOrEmpty);
+            Assert.Equal(300, loaded.RemnantThresholdMm);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_rack_round_trips_through_the_settings_file()
+    {
+        string directory = NewTempDirectory();
+        string path = Path.Combine(directory, "settings.json");
+        var settings = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            StockLengthMm: 12000,
+            StockBatches: ImmutableArray.Create(new StockBatch(6000, 3), new StockBatch(12000, 1)),
+            RemnantThresholdMm: 450);
+
+        try
+        {
+            AppSettingsStore.SaveTo(path, settings);
+            AppSettings loaded = AppSettingsStore.LoadFrom(path);
+
+            Assert.Equal(2, loaded.StockBatches.Length);
+            Assert.Equal(new StockBatch(6000, 3), loaded.StockBatches[0]);
+            Assert.Equal(new StockBatch(12000, 1), loaded.StockBatches[1]);
+            Assert.Equal(450, loaded.RemnantThresholdMm);
+            Assert.Equal(settings, loaded);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The rack stays out of the file when it is the legacy single length: an older build of the app must
+    /// read back exactly the file it wrote, and a user who never opens the rack must not gain a key.
+    /// </summary>
+    [Fact]
+    public void A_legacy_settings_file_is_rewritten_without_a_stock_batches_key()
+    {
+        string directory = NewTempDirectory();
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "settings.json");
+
+        try
+        {
+            File.WriteAllText(path, LegacySettingsJson);
+
+            AppSettingsStore.SaveTo(path, AppSettingsStore.LoadFrom(path));
+
+            string rewritten = File.ReadAllText(path);
+
+            // Prove a save actually happened before reading the absence of the rack key as a property
+            // of the writer: RemnantThresholdMm is a new key this build writes on every save, and the
+            // legacy file it replaced did not contain it.
+            Assert.Contains("\"RemnantThresholdMm\": 300", rewritten, StringComparison.Ordinal);
+            Assert.DoesNotContain("StockBatches", rewritten, StringComparison.OrdinalIgnoreCase);
+
+            AppSettings reloaded = AppSettingsStore.LoadFrom(path);
+            Assert.True(reloaded.StockBatches.IsDefaultOrEmpty);
+            Assert.Equal(6500, reloaded.StockLengthMm);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The record carries a hand-written value equality (because a record compares an array member by
+    /// reference). The rack and the remnant minimum must take part in it, or two settings the operator
+    /// cannot tell apart compare unequal — and <c>Assert.Equal(saved, loaded)</c> stops meaning
+    /// "the file round-tripped".
+    /// </summary>
+    [Fact]
+    public void Two_settings_that_differ_only_in_the_rack_are_not_equal()
+    {
+        var three = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            StockBatches: ImmutableArray.Create(new StockBatch(6000, 3)));
+        var four = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            StockBatches: ImmutableArray.Create(new StockBatch(6000, 4)));
+        var sameAsThree = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            StockBatches: ImmutableArray.Create(new StockBatch(6000, 3)));
+
+        Assert.NotEqual(three, four);
+        Assert.Equal(three, sameAsThree);
+        Assert.Equal(three.GetHashCode(), sameAsThree.GetHashCode());
+
+        Assert.NotEqual(
+            new AppSettings(PartsDirectory: @"C:\parts", RemnantThresholdMm: 300),
+            new AppSettings(PartsDirectory: @"C:\parts", RemnantThresholdMm: 450));
+    }
+
+    /// <summary>
+    /// A hand-edited file can name the rack as null. The other settings in that file must survive: the
+    /// whole file must not reset to defaults over a null array.
+    /// </summary>
+    [Fact]
+    public void A_null_stock_batches_key_reads_as_the_legacy_default()
+    {
+        string directory = NewTempDirectory();
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "settings.json");
+
+        try
+        {
+            File.WriteAllText(path, """{ "stockLengthMm": 7000, "stockBatches": null }""");
+
+            AppSettings loaded = AppSettingsStore.LoadFrom(path);
+
+            Assert.Equal(7000, loaded.StockLengthMm);
+            Assert.True(loaded.StockBatches.IsDefaultOrEmpty);
         }
         finally
         {

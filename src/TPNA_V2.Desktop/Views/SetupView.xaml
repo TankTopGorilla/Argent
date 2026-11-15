@@ -79,6 +79,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <!-- The rack block (row 10) got its own row: rows 0-9 were all taken. -->
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="Parts folder" Style="{StaticResource FieldLabel}" />
@@ -108,9 +110,10 @@
                             Command="{Binding BrowseOutputCommand}"
                             Style="{StaticResource BrowseButton}" />
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Stock length (mm)" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Remnant minimum (mm)" Style="{StaticResource FieldLabel}" />
                     <TextBox Grid.Row="3" Grid.Column="1"
-                             Text="{Binding StockLengthMm, StringFormat={}{0:0.###}}"
+                             Text="{Binding RemnantThresholdMm, StringFormat={}{0:0.###}}"
+                             ToolTip="Leftovers at least this long go back on the rack instead of the scrap bin."
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
@@ -158,6 +161,95 @@
                               IsChecked="{Binding AllowCommonCuts}"
                               VerticalAlignment="Center"
                               Margin="0,0,12,14" />
+
+                    <!-- The rack: one row per bar length on the shelf, each with its own count.
+                         Bounded height plus a scrollbar so a long rack never grows the window. -->
+                    <TextBlock Grid.Row="10" Grid.Column="0"
+                               Text="Stock rack"
+                               Style="{StaticResource FieldLabel}"
+                               VerticalAlignment="Top"
+                               Margin="0,6,16,0" />
+                    <StackPanel Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                        <TextBlock Text="Each row is a bar length you have and how many of it. Nothing here means one length, unlimited."
+                                   FontSize="12"
+                                   Foreground="#6B7280"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <Border BorderBrush="#E5E7EB"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Background="#F9FAFB">
+                            <ScrollViewer MaxHeight="150"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding StockRows}" Margin="10,10,10,4">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Tag="stock-row" Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="120" />
+                                                    <ColumnDefinition Width="90" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBox Grid.Column="0"
+                                                         Text="{Binding LengthMm, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.###}}"
+                                                         Height="28"
+                                                         Padding="6,2"
+                                                         VerticalContentAlignment="Center"
+                                                         BorderBrush="#D1D5DB"
+                                                         Background="White"
+                                                         Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="mm"
+                                                           FontSize="12"
+                                                           Foreground="#6B7280"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,0,0" />
+                                                <TextBox Grid.Column="2"
+                                                         Text="{Binding FiniteCount, UpdateSourceTrigger=PropertyChanged}"
+                                                         IsEnabled="{Binding IsFiniteCount}"
+                                                         Width="70"
+                                                         Height="28"
+                                                         Padding="6,2"
+                                                         VerticalContentAlignment="Center"
+                                                         BorderBrush="#D1D5DB"
+                                                         Background="White"
+                                                         Margin="8,0,10,0" />
+                                                <CheckBox Grid.Column="3"
+                                                          Content="Unlimited"
+                                                          IsChecked="{Binding IsUnlimited}"
+                                                          FontSize="12"
+                                                          VerticalAlignment="Center"
+                                                          Margin="0,0,10,0" />
+                                                <Button Grid.Column="4"
+                                                        Content="Remove"
+                                                        Command="{Binding DataContext.RemoveStockRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        Height="26"
+                                                        Padding="10,0"
+                                                        FontSize="12"
+                                                        Background="#E5E7EB"
+                                                        BorderBrush="#D1D5DB"
+                                                        Cursor="Hand" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                        <Button Content="Add stock length"
+                                Command="{Binding AddStockRowCommand}"
+                                HorizontalAlignment="Left"
+                                Margin="0,10,0,0"
+                                Padding="14,6"
+                                FontSize="12"
+                                Background="#E5E7EB"
+                                BorderBrush="#D1D5DB"
+                                Cursor="Hand" />
+                    </StackPanel>
                 </Grid>
             </Border>
 

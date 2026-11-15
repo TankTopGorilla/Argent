@@ -1,7 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Globalization;
+using System.Linq;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Mvvm;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Desktop.ViewModels;
 
@@ -21,15 +27,17 @@ public sealed class SetupViewModel : ObservableObject
     private string _partsDirectory;
     private string _cuttingListPath;
     private string _outputDirectory;
-    private double _stockLengthMm;
     private double _startGapMm;
     private double _interPartGapMm;
     private double _rightClampDeadzoneMm;
     private double _kerfMm;
+    private double _remnantThresholdMm;
     private string _strategy;
     private bool _allowCommonCuts;
     private bool _isRunning;
     private RecentJob[] _recentJobs;
+    private readonly ObservableCollection<StockRowViewModel> _stockRows;
+    private readonly HashSet<StockRowViewModel> _subscribedRows = new(ReferenceEqualityComparer.Instance);
 
     public SetupViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList)
         : this(pickFolder, pickCuttingList, AppSettingsStore.Load(), AppSettingsStore.Save)
@@ -49,18 +57,32 @@ public sealed class SetupViewModel : ObservableObject
         _partsDirectory = defaults.PartsDirectory;
         _cuttingListPath = defaults.CuttingListPath;
         _outputDirectory = defaults.OutputDirectory;
-        _stockLengthMm = defaults.StockLengthMm;
         _startGapMm = defaults.StartGapMm;
         _interPartGapMm = defaults.InterPartGapMm;
         _rightClampDeadzoneMm = defaults.RightClampDeadzoneMm;
         _kerfMm = defaults.KerfMm;
+        _remnantThresholdMm = defaults.RemnantThresholdMm;
         _strategy = defaults.Strategy;
         _allowCommonCuts = defaults.CommonCuts;
         _recentJobs = defaults.RecentJobs;
+        _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
+
+        // Every row, however it arrives (a settings file, the Add button, a caller editing the
+        // collection directly), is watched for field changes and re-validated when the set changes.
+        _stockRows.CollectionChanged += OnStockRowsCollectionChanged;
+        foreach (StockRowViewModel row in _stockRows)
+        {
+            if (_subscribedRows.Add(row))
+            {
+                row.Changed += OnStockRowChanged;
+            }
+        }
 
         BrowsePartsCommand = new RelayCommand(BrowseParts);
         BrowseCuttingListCommand = new RelayCommand(BrowseCuttingList);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
+        AddStockRowCommand = new RelayCommand(AddStockRow);
+        RemoveStockRowCommand = new RelayCommand(RemoveStockRow, parameter => parameter is StockRowViewModel);
         RunCommand = new RelayCommand(ExecuteRun, () => CanRun);
     }
 
@@ -103,16 +125,47 @@ public sealed class SetupViewModel : ObservableObject
         }
     }
 
-    // TODO(gap-3): this screen still edits ONE stock length (an unlimited supply of it). The
-    // domain, the nester, the CLI (--stock-batch) and the reports already plan against a real
-    // rack with finite counts and reusable remnants; the missing piece is a list of stock rows
-    // here, persisted through AppSettings. See .hermes/plans/briefs/gap-3.md.
+    /// <summary>
+    /// The single-length shorthand, kept because the rest of the run still speaks of one reference
+    /// length. It is a view of <see cref="StockRows"/>, never a second copy of the rack:
+    ///
+    /// <para>One unlimited row is not a rack — it is exactly the setting this screen had before the
+    /// rack existed, so <see cref="StockLengthMm"/> is that row's length and
+    /// <see cref="BuildOptions"/> emits no rack at all. Any other shape is a real rack, and the
+    /// reference length becomes the longest bar, which is the same rule the CLI applies to
+    /// <c>--stock-batch</c> (see <c>TPNA_V2.Cli/Program.cs</c>).</para>
+    ///
+    /// <para>Assigning only means anything while there is a single unlimited row (nothing on the
+    /// screen binds this property any more); on a real rack it is a no-op.</para>
+    /// </summary>
     public double StockLengthMm
     {
-        get => _stockLengthMm;
+        get => IsLegacySingleLength ? _stockRows[0].LengthMm : LongestLengthMm;
         set
         {
-            if (SetProperty(ref _stockLengthMm, value))
+            if (!IsLegacySingleLength)
+            {
+                return;
+            }
+
+            _stockRows[0].LengthMm = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>The rack as editable rows. The screen's editor; the run reads it through <see cref="BuildOptions"/>.</summary>
+    public ObservableCollection<StockRowViewModel> StockRows => _stockRows;
+
+    /// <summary>
+    /// Leftover at a bar's end at or above which it goes back on the rack instead of the scrap bin.
+    /// Passed straight through to the nester's job settings.
+    /// </summary>
+    public double RemnantThresholdMm
+    {
+        get => _remnantThresholdMm;
+        set
+        {
+            if (SetProperty(ref _remnantThresholdMm, value))
             {
                 RaiseRunStateChanged();
             }
@@ -221,6 +274,11 @@ public sealed class SetupViewModel : ObservableObject
 
     public RelayCommand BrowseOutputCommand { get; }
 
+    public RelayCommand AddStockRowCommand { get; }
+
+    /// <summary>Removes the row passed as the command parameter; disabled for a non-row argument.</summary>
+    public RelayCommand RemoveStockRowCommand { get; }
+
     public RelayCommand RunCommand { get; }
 
     private void BrowseParts()
@@ -248,6 +306,93 @@ public sealed class SetupViewModel : ObservableObject
         {
             OutputDirectory = picked;
         }
+    }
+
+    /// <summary>
+    /// The rows a settings file describes. An empty rack is not "no stock": it is the pre-rack
+    /// single length with an unlimited supply, so the screen opens looking exactly as it always has.
+    /// </summary>
+    private static IEnumerable<StockRowViewModel> RowsFrom(AppSettings settings)
+    {
+        if (settings.StockBatches.IsDefaultOrEmpty)
+        {
+            return new[] { new StockRowViewModel(settings.StockLengthMm, int.MaxValue) };
+        }
+
+        return settings.StockBatches.Select(batch => new StockRowViewModel(batch.LengthMm, batch.Count));
+    }
+
+    /// <summary>True while the rows say nothing the rack can add to: one length, unlimited.</summary>
+    private bool IsLegacySingleLength =>
+        _stockRows.Count == 1 && _stockRows[0].IsUnlimited;
+
+    /// <summary>The longest bar on the rack, 0 when there is none — the CLI's rule for --stock-batch.</summary>
+    private double LongestLengthMm => _stockRows.Count == 0 ? 0 : _stockRows.Max(row => row.LengthMm);
+
+    /// <summary>
+    /// Adds a row at the longest length, so the new row is a second count of a length already on the
+    /// rack rather than a duplicate the validation would immediately reject.
+    /// </summary>
+    private void AddStockRow()
+    {
+        double length = LongestLengthMm > 0 ? LongestLengthMm : 6000;
+        var row = new StockRowViewModel(length, 1);
+        Attach(row);
+        OnStockRowsChanged();
+    }
+
+    private void RemoveStockRow(object? parameter)
+    {
+        if (parameter is not StockRowViewModel row || !_stockRows.Contains(row))
+        {
+            return;
+        }
+
+        // The screen always shows at least one row: an empty rack has no meaning to an operator,
+        // and "no stock lengths" is not a job the run button should be able to submit.
+        if (_stockRows.Count == 1)
+        {
+            return;
+        }
+
+        _stockRows.Remove(row);
+    }
+
+    private void Attach(StockRowViewModel row)
+    {
+        _stockRows.Add(row);
+    }
+
+    /// <summary>
+    /// Keeps exactly one change subscription per row currently in the list. Tracking the subscribed
+    /// set matters: <see cref="StockRows"/> is a public collection, so a caller can replace every row
+    /// with <c>Clear()</c> + adds, and the discarded rows must not keep notifying this view model.
+    /// </summary>
+    private void OnStockRowsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        _subscribedRows.RemoveWhere(row => !_stockRows.Contains(row));
+
+        foreach (StockRowViewModel row in _stockRows)
+        {
+            if (_subscribedRows.Add(row))
+            {
+                row.Changed += OnStockRowChanged;
+            }
+        }
+
+        OnStockRowsChanged();
+    }
+
+    private void OnStockRowChanged(object? sender, EventArgs e)
+    {
+        RaiseRunStateChanged();
+        OnPropertyChanged(nameof(StockLengthMm));
+    }
+
+    private void OnStockRowsChanged()
+    {
+        RaiseRunStateChanged();
+        OnPropertyChanged(nameof(StockLengthMm));
     }
 
     private void ExecuteRun()
@@ -292,7 +437,9 @@ public sealed class SetupViewModel : ObservableObject
         RightClampDeadzoneMm: RightClampDeadzoneMm,
         KerfMm: KerfMm,
         Strategy: Strategy,
-        CommonCuts: AllowCommonCuts)
+        CommonCuts: AllowCommonCuts,
+        StockBatches: RackBatches(),
+        RemnantThresholdMm: RemnantThresholdMm)
     {
         RecentJobs = _recentJobs,
     };
@@ -311,7 +458,20 @@ public sealed class SetupViewModel : ObservableObject
         Timeout: TimeSpan.FromMinutes(15),
         OutputDirectory: OutputDirectory,
         AllowCommonCuts: AllowCommonCuts,
-        KerfMm: KerfMm);
+        KerfMm: KerfMm,
+        StockBatches: RackBatches(),
+        RemnantThresholdMm: RemnantThresholdMm);
+
+    /// <summary>
+    /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length. That
+    /// empty array is what makes the run take the pre-rack path in
+    /// <see cref="PrototypeRunner"/> — the guarantee that an unchanged screen behaves exactly as it
+    /// did before the rack existed.
+    /// </summary>
+    private ImmutableArray<StockBatch> RackBatches() =>
+        IsLegacySingleLength
+            ? default
+            : _stockRows.Select(row => row.ToBatch()).ToImmutableArray();
 
     private string? Validate()
     {
@@ -340,6 +500,11 @@ public sealed class SetupViewModel : ObservableObject
             return "Kerf must be a finite number of at least 0 mm.";
         }
 
+        if (!double.IsFinite(RemnantThresholdMm) || RemnantThresholdMm < 0)
+        {
+            return "Remnant minimum must be a finite number of at least 0 mm.";
+        }
+
         if (StartGapMm + RightClampDeadzoneMm >= StockLengthMm)
         {
             return "Start gap + right clamp must leave a positive usable span.";
@@ -348,6 +513,43 @@ public sealed class SetupViewModel : ObservableObject
         if (Array.IndexOf(StrategyNames, Strategy) < 0)
         {
             return "Strategy must be ffd, best-fit or random.";
+        }
+
+        return ValidateRack();
+    }
+
+    /// <summary>
+    /// The rack rules, each naming the row that breaks them so an operator with six lengths knows
+    /// which one to fix. Duplicate lengths use exact equality, the same test
+    /// <see cref="StockInventory"/> applies when it refuses a rack.
+    /// </summary>
+    private string? ValidateRack()
+    {
+        for (int i = 0; i < _stockRows.Count; i++)
+        {
+            StockRowViewModel row = _stockRows[i];
+            int number = i + 1;
+
+            if (!double.IsFinite(row.LengthMm) || row.LengthMm <= 0)
+            {
+                return $"Stock length (row {number.ToString(CultureInfo.InvariantCulture)}) " +
+                    "must be a finite number greater than 0.";
+            }
+
+            if (!row.IsUnlimited && row.Count < 1)
+            {
+                return $"Stock count (row {number.ToString(CultureInfo.InvariantCulture)}) " +
+                    "must be at least 1 bar, or mark the row unlimited.";
+            }
+        }
+
+        foreach (IGrouping<double, StockRowViewModel> duplicate in _stockRows.GroupBy(row => row.LengthMm))
+        {
+            if (duplicate.Count() > 1)
+            {
+                return $"The rack lists {duplicate.Key.ToString("0.###", CultureInfo.InvariantCulture)} mm " +
+                    "twice; combine them into one row.";
+            }
         }
 
         return null;
