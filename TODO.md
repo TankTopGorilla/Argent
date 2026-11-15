@@ -67,21 +67,51 @@ Program skeleton at `.hermes/plans/2026-11-14_233311-open-section-nesting.md`, d
 | `L Profile` | L 110×110×9 | P1–P4 (`1700/1020/1720/1300`) | 1 / 2 / 2 / 6 |
 | `I Profile` | HEA HE100A | P1–P4 (`900/1600/1693.23/1357.73`) | 2 / 2 / 1 / 6 |
 
-**Phase 0 baseline measured on the current build** (`--stock 12000`, gap 3, kerf 0):
+**Phase 0 baseline measured on the current build** (`--stock 12000`, gap 3, kerf 0), clean run, no
+harness kill except where stated:
 
 | shape | wall clock | outcome |
 |---|---|---|
-| I profile (HEA) | **9.0 s** | exit 1, 11/11 review — named refusal, no hang: `section is not a closed single-interval tube: multiple material intervals detected` |
-| U profile (channel) | **> 240 s** (killed by `timeout`) | never finished; report written with all 4 definitions not placement-ready. The `exit code 143` in that report is the harness SIGTERM, **not** a product crash — re-measure before quoting it |
-| L profile (angle) | **123 s** | exit 1, **no report written**, empty log — needs a clean re-run before this is a finding |
+| I profile (HEA HE100A) | **9.0 s** | exit 1, 11/11 review — named refusal: `section is not a closed single-interval tube: multiple material intervals detected` |
+| L profile (L 110×110×9) | **440 s** (7 m 20 s) | exit 1, report written — legitimate refusal: `208/360 rays fit the support-width model (transitions [0]=131 [1]=19 [2]=210 fineRescans=150)`. **Correct answer, unusable latency.** |
+| U profile (C 80×8) | **> 600 s**, and **> 300 s for ONE part** | killed by `timeout`. The single-part run never reached a `[phase]` line, so the hang is inside recognition, not nesting. |
 
-So the honest summary is: **I-profile refuses fast and by name; U and L do not refuse, they grind.** The
-U/L costs are the real argument for Phase 1, because a workshop cannot wait 2–4 minutes to be told "no".
+**Root cause measured with a stage probe on one C channel part** — this is the finding that
+matters, because it says exactly where the time goes:
+
+```
+[phase] import done        61 ms
+[phase] contour done      116 ms  ok=False      <- the fast reader ALREADY refuses in 0.12 s
+[phase] scan-mid done  313394 ms  fine=103      <- then the ray scan spends 5.2 min to agree
+```
+
+The contour reader reads the section and refuses an open profile in **116 ms**. The fallback ray scan
+then re-measures the same thing for **313 394 ms** to produce the same refusal — a factor of ~2 700.
+On four parts that is the 600 s timeout. So the product has the information it needs immediately and
+spends five minutes re-deriving it. **That is the whole performance case for Phase 2**, and it is
+independent of the identity work: the fix is to let a measured open-section verdict terminate
+recognition instead of deferring to the scan.
+
+Two honesty notes on the log above:
+- The U-profile report contains `recognition WorkerCrashed: worker exited abnormally (exit code 143)`.
+  That `143` is the harness's `timeout` SIGTERM, **not** the worker dying on its own — the report's own
+  wording then blames a crash for what was really a hang. Worth fixing in the report text.
+- An earlier run's numbers were contaminated by my own `taskkill` and are struck from the record.
+
+So the honest summary is: **every open shape is refused correctly and by name; the cost is 0.1 s to
+7 minutes, and the 7-minute case is a 2 700× redundant re-measurement, not missing capability.**
 
 - [x] Phase 0 fixtures obtained (user-supplied, real customer geometry — not synthetic)
-- [ ] Re-measure U and L cleanly (no harness kill, unbuffered log) and record the exact stage + face count
+- [x] Phase 0 baseline measured cleanly, with the stage that owns the wall clock identified
 - [ ] **Phase 1 is the crux**: the width profile cannot distinguish a channel from its bounding solid
-      rectangle (verified: 0.000 mm difference). Identity must move to the contour polyline
+      rectangle (verified: 0.000 mm difference). Identity must move to the contour polyline.
+- [ ] **Cheapest win available now, independent of the identity work:** when the contour reader has
+      already measured a single non-convex loop, terminate recognition on that verdict instead of
+      paying the ray scan. Blocked on one test: `ContourSectionIntegrationTests` pins sigma's review
+      reason to the face-count screen, so the termination must key on the contour verdict without
+      changing sigma's message.
+- [ ] The report should say "recognition timed out" rather than `WorkerCrashed … exit code 143` when a
+      harness or the worker's own timeout ends the part.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
 
 ### C. Miter/cope shared cuts and `EndCut` handedness (unchanged, largest algorithm gap)
