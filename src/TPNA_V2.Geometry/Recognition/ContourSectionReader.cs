@@ -99,6 +99,20 @@ public static class ContourSectionReader
     /// <summary>Rectangular-tube family, in <see cref="ParametricSection.Family"/>'s vocabulary.</summary>
     public const string FamilyRect = "RectangularTube";
 
+    /// <summary>
+    /// Open C-channel family (UNP), in the vocabulary the open-profile measurement uses. A channel has
+    /// a web and two flanges and one mouth; <see cref="FamilyRect"/> is deliberately NOT reused, because
+    /// a rectangular tube is closed and a channel is not.
+    /// </summary>
+    public const string FamilyChannel = "Channel";
+
+    /// <summary>
+    /// Equal-leg angle family (L profile). The legs are measured, never assumed: a classified angle
+    /// reports BOTH leg thicknesses, so an unequal-leg angle shows up as an angle with two different
+    /// measured legs rather than being silently called "equal".
+    /// </summary>
+    public const string FamilyAngle = "Angle";
+
     /// <summary>Support-profile samples: the section scan's own 360-ray basis, so a contour
     /// profile and a ray profile are comparable sample-by-sample.</summary>
     private const int ProfileSamples = EndProfileBuilder.Samples;
@@ -137,6 +151,31 @@ public static class ContourSectionReader
     /// 0.05 mm quantum the product's dimension screen uses, applied to a shape question.
     /// </summary>
     private const double PeakProminenceMm = 0.05;
+
+    /// <summary>
+    /// Fraction of a side of the outline's own minimum-area rectangle that must be COVERED by the
+    /// outline for that side to count as a full face of the section. A flat face is covered exactly
+    /// (measured 1.0000 on all three full sides of the C80x8 channel and two of the L110x110x9 angle),
+    /// so anything below this is either a rounded-off face or not a face at all. This is a fraction of
+    /// a side, not a length: it can never smuggle a dimension into the classification.
+    /// </summary>
+    private const double OccupancyFullFraction = 0.98;
+
+    /// <summary>
+    /// Fraction of a side that must be BARE for it to count as an open mouth. The channel's mouth is
+    /// covered only by its two 1.823 mm flange toes: measured 0.0595 of the side, 1.6x under this gate.
+    /// An angle's two free sides measure 0.0341. A side merely pitted by a hole or a notch stays well
+    /// above this, which is what keeps a notched or drilled profile out of the channel arm.
+    /// </summary>
+    private const double OccupancyBareFraction = 0.10;
+
+    /// <summary>
+    /// Distance (mm) within which an outline vertex counts as lying ON a side of the minimum-area
+    /// rectangle. This is the product's own 0.05 mm dimension quantum applied to a membership question:
+    /// the extruded profile's flat faces land on the side exactly (measured worst deviation 0.0 mm at
+    /// 1E-15), so this absorbs tessellation round-off and nothing else.
+    /// </summary>
+    private const double SideOnLineToleranceMm = 0.05;
 
     // ------------------------------------------------------------------ TryRead
 
@@ -421,12 +460,20 @@ public static class ContourSectionReader
 
             if (!convex)
             {
-                reason = Refuse(
-                    "1 loop and no bore, and that single outline is CONCAVE (it turns back on " +
-                    "itself): an OPEN profile - a channel, an angle - not a closed tube. A tube " +
-                    "needs an inner loop to measure a wall, and an open profile has no closed bore " +
-                    "to measure; open sections are not supported yet, so no verified profile is " +
-                    "issued");
+                // PHASE 2: a supported open profile is MEASURED here, so the reason a machinist reads
+                // says what the part is and how big it is, instead of "not supported yet". An
+                // unsupported concave shape gets its refusal unchanged — including the numbers of the
+                // frame it was judged in, so the verdict is checkable.
+                bool open = TryClassifyOpen(contour, out OpenSectionMeasurement? openMeasurement, out string? openWhy);
+                reason = open
+                    ? Refuse(DescribeOpen(openMeasurement!))
+                    : Refuse(
+                        "1 loop and no bore, and that single outline is CONCAVE (it turns back on " +
+                        "itself): an OPEN profile - a channel, an angle - not a closed tube. A tube " +
+                        "needs an inner loop to measure a wall, and an open profile has no closed bore " +
+                        "to measure. " + (openWhy is null
+                            ? "open sections are not supported yet, so no verified profile is issued"
+                            : Unprefixed(openWhy)));
                 refusal = ContourRefusal.OpenSection;
                 return false;
             }
@@ -708,6 +755,625 @@ public static class ContourSectionReader
         return true;
     }
 
+    /// <summary>
+    /// One line naming a MEASURED open profile and its dimensions, for the refusal a machinist reads.
+    /// A refusal has to say what the part IS, and for a supported profile the honest answer is the
+    /// measurement — including the fact that the flange is drafted when it is.
+    /// </summary>
+    private static string DescribeOpen(OpenSectionMeasurement open)
+    {
+        bool channel = open.Family == FamilyChannel;
+        string dimensions =
+            $"{Fmt(open.HeightMm, "F3")} x {Fmt(open.WidthMm, "F3")} mm " +
+            (channel
+                ? $"web {Fmt(open.WebThicknessMm, "F3")} mm, flange {Fmt(open.FlangeThicknessMm, "F3")} mm " +
+                  $"at mid-depth, clear mouth {Fmt(open.ClearSpanMm, "F3")} mm " +
+                  $"(clear between legs at mid-depth {Fmt(open.ClearSpanAtMidDepthMm, "F3")} mm)"
+                : $"legs {Fmt(open.FlangeThicknessMm, "F3")} mm, inner flat {Fmt(open.ClearSpanMm, "F3")} mm");
+
+        string taper = open.TaperDeg >= 0.05
+            ? $" The leg faces are DRAFTED {Fmt(open.TaperDeg, "F3")} deg (measured), so the flange is not " +
+              "constant-thickness; the value above is its mid-depth thickness."
+            : string.Empty;
+
+        return
+            $"OPEN profile, MEASURED: {open.Family} {dimensions}. {open.WebSide}. " +
+            $"This is a supported open section, but the domain model cannot hold an open section yet, so no " +
+            $"verified profile is issued by this path — the measurement is evidence, not a definition.{taper} " +
+            $"Measured from the outline alone: {open.Evidence}";
+    }
+
+    // ------------------------------------------------------------------ TryClassifyOpen
+
+    /// <summary>
+    /// Tries to classify a single-loop CONCAVE contour as a SUPPORTED OPEN PROFILE (a channel or an
+    /// equal-leg angle) and MEASURE it. Returns false with a reason for every open shape this phase
+    /// does not support — refusing by default is what stops a fabricated profile reaching a saw.
+    ///
+    /// <para><b>What it is for.</b> An open section has no bore, so <see cref="TryClassify"/> can only
+    /// say "1 loop, CONCAVE" and refuse. That refusal is correct but useless: the C80x8 channel is the
+    /// most common profile in the fixture set and it is refused in ~1 s. This method converts the same
+    /// loop into geometry a nester can use. <b>The fast terminal refusal is not weakened</b>: a caller
+    /// that only gets <c>false</c> keeps today's behaviour exactly, and anything this method does not
+    /// recognise still refuses.</para>
+    ///
+    /// <para><b>Why no dimension is consulted.</b> The C80x8 channel's bounding box is 80 x 45, and
+    /// <c>80 - 45 = 35</c> is as consistent with an 80-wide web as with a 45-wide one, so no bbox, ratio
+    /// or candidate dimension can settle which side is the web. The shape can: the classifier measures
+    /// <b>which of the four sides of the outline's own minimum-area rectangle the outline lies on</b>,
+    /// and reads the ANSWER's topology (3 full + 1 bare = channel; 2 adjacent full + 2 bare = angle).
+    /// The web is then the full side opposite the bare one — a statement about occupancy, not size.
+    /// </para>
+    ///
+    /// <para><b>Why the classification is pose-invariant, on purpose.</b> Phase 1 measured
+    /// <c>rot90(L110x110x9) == mirror(L110x110x9)</c>: the outline of an equal-leg angle is 4-fold
+    /// symmetric, so handedness is not defined by this geometry. The classifier therefore makes no
+    /// handedness claim and reports the same family and the same measured numbers for every rigid pose.
+    /// D2 ("mirror is a different part") is untouched — it is decided by the contour identity, which
+    /// compares the outline itself, never by this family classification.</para>
+    /// </summary>
+    /// <param name="contour">A normalised contour. Only the single-loop case is inspected.</param>
+    /// <param name="measurement">The measurement when the profile is supported, else null.</param>
+    /// <param name="reason">Why it refused, naming the shape it actually is when it can.</param>
+    public static bool TryClassifyOpen(
+        SectionContour contour,
+        out OpenSectionMeasurement? measurement,
+        out string? reason)
+    {
+        measurement = null;
+        reason = null;
+
+        if (contour is null)
+        {
+            reason = Refuse("the contour is null");
+            return false;
+        }
+
+        ImmutableArray<ContourLoop> loops = contour.Loops;
+        int loopCount = loops.IsDefault ? 0 : loops.Length;
+        if (loopCount != 1)
+        {
+            // Deliberately NOT the refusal of interest here: a tube (2 loops) or a multi-cavity
+            // section (> 2) is not an open profile at all, and the caller owns those verdicts.
+            reason = Refuse(
+                $"{loopCount} loop(s): an open profile is ONE closed outline with no bore, so this is " +
+                "not an open profile");
+            return false;
+        }
+
+        ContourLoop only = loops[0];
+        if (only is null)
+        {
+            reason = Refuse("loop 0 is null");
+            return false;
+        }
+
+        bool convex;
+        try
+        {
+            convex = SectionContourMath.IsConvex(only);
+        }
+        catch (ArgumentException ex)
+        {
+            reason = Refuse(ex.Message);
+            return false;
+        }
+
+        if (convex)
+        {
+            reason = Refuse(
+                "1 loop, and that single outline is CONVEX: a solid bar, not an open profile (an open " +
+                "profile turns back on itself at its mouth)");
+            return false;
+        }
+
+        try
+        {
+            return TryMeasureOpen(only, out measurement, out reason);
+        }
+        catch (ArgumentException ex)
+        {
+            // Same contract as TryClassify: a geometry verdict is a return value, never an exception.
+            measurement = null;
+            reason = Refuse(ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>The measurement itself. Pure; every quantity is taken from the loop's own frame.</summary>
+    private static bool TryMeasureOpen(
+        ContourLoop loop,
+        out OpenSectionMeasurement? measurement,
+        out string? reason)
+    {
+        measurement = null;
+
+        int mouths = CountReflexRuns(loop);
+        if (mouths != 1)
+        {
+            reason = Refuse(
+                $"{mouths} reflex run(s) in the outline: an open profile has exactly ONE mouth, so this " +
+                (mouths == 0
+                    ? "is a closed outline, not an open profile"
+                    : $"is a {mouths}-mouth silhouette (an I-beam or similar), not a channel or angle"));
+            return false;
+        }
+
+        if (!TryMinAreaFrame(loop, out OpenFrame frame))
+        {
+            reason = Refuse("the outline's minimum-area frame could not be established");
+            return false;
+        }
+
+        // The two sides at constant SHORT coordinate run ALONG the long axis: these are the web and mouth.
+        double occAp = SideOccupancy(frame, +1, runsAlongLongAxis: true);
+        double occAm = SideOccupancy(frame, -1, runsAlongLongAxis: true);
+        // The two sides at constant LONG coordinate run ALONG the short axis: these are the flange faces.
+        double occBp = SideOccupancy(frame, +1, runsAlongLongAxis: false);
+        double occBm = SideOccupancy(frame, -1, runsAlongLongAxis: false);
+
+        bool fullAp = occAp >= OccupancyFullFraction, fullAm = occAm >= OccupancyFullFraction;
+        bool fullBp = occBp >= OccupancyFullFraction, fullBm = occBm >= OccupancyFullFraction;
+        bool bareAp = occAp <= OccupancyBareFraction, bareAm = occAm <= OccupancyBareFraction;
+        bool bareBp = occBp <= OccupancyBareFraction, bareBm = occBm <= OccupancyBareFraction;
+        int full = (fullAp ? 1 : 0) + (fullAm ? 1 : 0) + (fullBp ? 1 : 0) + (fullBm ? 1 : 0);
+
+        // POSE-INVARIANT by construction. A rigid rotation only swaps opposite sides with each other, so
+        // an ordered four-tuple is not a property of the shape - but the sorted multiset of the four
+        // occupancies is. That multiset is exactly what the classification keys on, so the evidence a
+        // reader checks is the evidence the classifier used.
+        double[] occupancies = { occAp, occAm, occBp, occBm };
+        Array.Sort(occupancies);
+        string occupancy = "sideOccupancy[desc " +
+            string.Join(" ", occupancies.Reverse().Select(o => Fmt(o, "F4"))) + "]";
+
+        // ---- CHANNEL: three sides full, and exactly one of the two LONG sides is the BARE mouth ------
+        // The mouth side is named by (fullAp ^ fullAm): exactly one long side is full, so the OTHER long
+        // side is the mouth. It must be BARE, not merely "not full". A 10 mm slot punched into a flange
+        // face covers a quarter of that side (measured 0.2500 on a V-notch with ONE reflex run) and
+        // passed this arm before the bare clause existed: three full sides and a "mouth", yet there is no
+        // mouth between two legs at all - its own clearAtMidDepth measures 0.000. A notch in a face is
+        // not an open mouth, so the same OccupancyBareFraction that names the mouth elsewhere is required
+        // here. No new epsilon and no dimension is consulted: this is still a statement about which of
+        // the four sides of the outline's own rectangle the outline LIES ON.
+        if (full == 3 && (fullAp ^ fullAm) && (bareAp || bareAm) && fullBp && fullBm)
+        {
+            int webSign = fullAp ? +1 : -1;   // the web is the full long side; the mouth is the bare one
+
+            // The web is a side that RUNS ALONG the long axis; the flanges run along the short one.
+            double web = AdjacentThickness(frame, webSign, runsAlongLongAxis: true);
+            double flangeAtPlus = AdjacentThickness(frame, +1, runsAlongLongAxis: false);
+            double flangeAtMinus = AdjacentThickness(frame, -1, runsAlongLongAxis: false);
+            double clearAtMidDepth = BetweenLegsAtMidDepth(frame);
+
+            if (!double.IsFinite(web) || web <= 0 ||
+                !double.IsFinite(flangeAtPlus) || flangeAtPlus <= 0 ||
+                !double.IsFinite(flangeAtMinus) || flangeAtMinus <= 0 ||
+                !double.IsFinite(clearAtMidDepth))
+            {
+                reason = Refuse(
+                    "the outline reads as a channel but a member has no measurable thickness " +
+                    $"({occupancy}, web={Fmt(web)}, flanges={Fmt(flangeAtPlus)}/{Fmt(flangeAtMinus)}) - " +
+                    "no dimensions are issued rather than a fabricated one");
+                return false;
+            }
+
+            double flange = 0.5 * (flangeAtPlus + flangeAtMinus);
+            double taperDeg = MeasureFlangeTaperDeg(frame);
+            double clearSpan = LargestBareGap(frame, -webSign, runsAlongLongAxis: true);
+
+            measurement = new OpenSectionMeasurement(
+                FamilyChannel,
+                // Height = the LONG extent (the mouth width), width = the SHORT one (flange projection).
+                HeightMm: frame.LongLengthMm,
+                WidthMm: frame.ShortLengthMm,
+                WebThicknessMm: web,
+                FlangeThicknessMm: flange,
+                TaperDeg: taperDeg,
+                ClearSpanMm: clearSpan,
+                ClearSpanAtMidDepthMm: clearAtMidDepth,
+                WebSide: "web: the full side opposite the mouth",
+                Evidence: $"{occupancy} flange+={Fmt(flangeAtPlus)} flange-={Fmt(flangeAtMinus)} " +
+                          $"taperDeg={Fmt(taperDeg, "F3")} mouth=short{(webSign > 0 ? "+" : "-")}");
+            reason = null;
+            return true;
+        }
+
+        // ---- ANGLE: two ADJACENT sides full, the opposite two bare --------------------------------
+        bool adjacent = (fullAp && fullBp) || (fullAp && fullBm) || (fullAm && fullBp) || (fullAm && fullBm);
+        if (full == 2 && adjacent && (bareAp || bareAm) && (bareBp || bareBm))
+        {
+            // Each leg's thickness is measured adjacent to whichever of ITS OWN faces is full.
+            double legLong = AdjacentThickness(frame, fullAp ? +1 : -1, runsAlongLongAxis: true);
+            double legShort = AdjacentThickness(frame, fullBp ? +1 : -1, runsAlongLongAxis: false);
+
+            if (!double.IsFinite(legLong) || legLong <= 0 || !double.IsFinite(legShort) || legShort <= 0)
+            {
+                reason = Refuse(
+                    "the outline reads as an angle but a leg has no measurable thickness " +
+                    $"({occupancy}, legs={Fmt(legLong)}/{Fmt(legShort)}) - no dimensions are issued " +
+                    "rather than a fabricated one");
+                return false;
+            }
+
+            measurement = new OpenSectionMeasurement(
+                FamilyAngle,
+                HeightMm: frame.LongLengthMm,
+                WidthMm: frame.ShortLengthMm,
+                // An angle has NO web. NaN, deliberately: a consumer must not read a 0 as "measured zero".
+                WebThicknessMm: double.NaN,
+                // The MEAN of the two measured legs. An unequal-leg angle therefore reports a mean that
+                // sits between two real legs, which the evidence names individually — see the record's doc.
+                FlangeThicknessMm: 0.5 * (legLong + legShort),
+                TaperDeg: 0.0,
+                // An angle has no mouth between two legs, so its clear run is the INNER flat of a leg:
+                // that leg's length minus its own thickness. For L110x110x9 the measurement gives
+                // 110.000 - 9.000 = 101.000, the flat the shop actually clamps against.
+                ClearSpanMm: frame.LongLengthMm - Math.Min(legLong, legShort),
+                ClearSpanAtMidDepthMm: double.NaN,
+                WebSide: "n/a: an angle has no web",
+                Evidence: $"{occupancy} legLong={Fmt(legLong)} legShort={Fmt(legShort)}");
+            reason = null;
+            return true;
+        }
+
+        reason = Refuse(
+            $"{full} full side(s) of the outline's own rectangle (adjacent={adjacent}; {occupancy}): not a " +
+            "channel or angle. A channel has three full sides and one bare mouth; an angle has two " +
+            "adjacent full sides and two bare ones. No verified profile is issued for this shape");
+        return false;
+    }
+
+    /// <summary>
+    /// Maximal cyclic runs of REFLEX vertices — the mouths of the outline. Reuses Phase 1's predicate and
+    /// its <see cref="SectionContourMath.ConvexityDepthToleranceMm"/>; no second epsilon.
+    /// </summary>
+    private static int CountReflexRuns(ContourLoop loop)
+    {
+        (double, double)[] ring = loop.Points.Select(p => (p.U, p.V)).ToArray();
+        int n = ring.Length;
+        if (n < 4) return 0;
+
+        int winding = SectionContourMath.SignedArea(loop) >= 0 ? 1 : -1;
+        var reflex = new bool[n];
+        for (int i = 0; i < n; i++)
+        {
+            (double aU, double aV) = ring[(i - 1 + n) % n];
+            (double bU, double bV) = ring[i];
+            (double cU, double cV) = ring[(i + 1) % n];
+
+            double cross = ((bU - aU) * (cV - bV) - (bV - aV) * (cU - bU)) * winding;
+            double chordU = cU - aU, chordV = cV - aV;
+            double chord = Math.Sqrt(chordU * chordU + chordV * chordV);
+            if (!(chord > 0)) continue;
+            if (cross / chord < -SectionContourMath.ConvexityDepthToleranceMm) reflex[i] = true;
+        }
+
+        int first = Array.IndexOf(reflex, false);
+        if (first < 0) return 0;
+
+        int count = 0, walked = 0;
+        while (walked < n)
+        {
+            int index = (first + walked) % n;
+            if (!reflex[index])
+            {
+                walked++;
+                continue;
+            }
+
+            int length = 0;
+            while (reflex[(index + length) % n]) length++;
+            count++;
+            walked += length;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// One side's occupancy, in the outline's minimum-area frame, as a fraction of that side's OWN length:
+    /// the arc length of the outline lying ON the side.
+    /// <para><b>The axis that NAMES a side is not the axis it RUNS along.</b> A side that runs along the
+    /// LONG axis sits at a constant SHORT coordinate, so its length is the long extent and its occupancy
+    /// accumulates along the long axis. Getting this backwards reads every side as empty (measured: all
+    /// four occupancies 0.0000, so a channel came out as "0 full sides"), which is why the two roles are
+    /// named separately below instead of sharing one boolean.</para>
+    /// </summary>
+    private static double SideOccupancy(OpenFrame frame, int sign, bool runsAlongLongAxis)
+    {
+        double sideHalfExtent = runsAlongLongAxis ? frame.HalfLongMm : frame.HalfShortMm;
+        double fixedLimit = sign * (runsAlongLongAxis ? frame.HalfShortMm : frame.HalfLongMm);
+        double sideLength = 2 * sideHalfExtent;
+        if (!(sideLength > 0)) return 0;
+
+        double sum = 0;
+        for (int i = 0; i < frame.Ring.Length; i++)
+        {
+            (double aLong, double aShort) = frame.Ring[i];
+            (double bLong, double bShort) = frame.Ring[(i + 1) % frame.Ring.Length];
+
+            double aFixed = runsAlongLongAxis ? aShort : aLong;
+            double bFixed = runsAlongLongAxis ? bShort : bLong;
+            if (Math.Abs(aFixed - fixedLimit) > SideOnLineToleranceMm ||
+                Math.Abs(bFixed - fixedLimit) > SideOnLineToleranceMm)
+            {
+                continue;
+            }
+
+            double aAlong = runsAlongLongAxis ? aLong : aShort;
+            double bAlong = runsAlongLongAxis ? bLong : bShort;
+            sum += Math.Abs(bAlong - aAlong);
+        }
+
+        return sum / sideLength;
+    }
+
+    /// <summary>
+    /// Thickness of the member adjacent to one side: at the MID-POINT of that side's own length, sweep
+    /// perpendicular to it and take the material interval touching the side. NaN when nothing touches it.
+    /// </summary>
+    private static double AdjacentThickness(OpenFrame frame, int sign, bool runsAlongLongAxis)
+    {
+        double limit = sign * (runsAlongLongAxis ? frame.HalfShortMm : frame.HalfLongMm);
+        (double A, double B)? hit = null;
+        double best = double.PositiveInfinity;
+
+        // Perpendicular to a side that runs along the LONG axis means a ray along the SHORT axis.
+        foreach ((double A, double B) interval in Sweep(frame, sweepAlongShortAxis: runsAlongLongAxis))
+        {
+            double distance = Math.Min(Math.Abs(interval.A - limit), Math.Abs(interval.B - limit));
+            if (distance < best)
+            {
+                best = distance;
+                hit = interval;
+            }
+        }
+
+        return hit is null ? double.NaN : Math.Abs(hit.Value.B - hit.Value.A);
+    }
+
+    /// <summary>Clear distance between the two legs at the section's mid-depth, along the LONG axis.</summary>
+    private static double BetweenLegsAtMidDepth(OpenFrame frame)
+    {
+        List<(double A, double B)> intervals = Sweep(frame, sweepAlongShortAxis: false);
+        return intervals.Count == 2 ? intervals[1].A - intervals[0].B : double.NaN;
+    }
+
+    /// <summary>
+    /// The widest run of one side that carries NO material — the profile's clear opening. Measured with an
+    /// exact-on-line test: these faces are flat, so their coordinates are exact doubles and a 1E-6 mm
+    /// window is already 50 000x finer than the product's 0.05 mm dimension quantum.
+    /// </summary>
+    private static double LargestBareGap(OpenFrame frame, int sign, bool runsAlongLongAxis)
+    {
+        double sideHalfExtent = runsAlongLongAxis ? frame.HalfLongMm : frame.HalfShortMm;
+        double limit = sign * (runsAlongLongAxis ? frame.HalfShortMm : frame.HalfLongMm);
+
+        var spans = new List<(double Lo, double Hi)>();
+        for (int i = 0; i < frame.Ring.Length; i++)
+        {
+            (double aLong, double aShort) = frame.Ring[i];
+            (double bLong, double bShort) = frame.Ring[(i + 1) % frame.Ring.Length];
+            double aFixed = runsAlongLongAxis ? aShort : aLong;
+            double bFixed = runsAlongLongAxis ? bShort : bLong;
+            if (Math.Abs(aFixed - limit) > 1e-6 || Math.Abs(bFixed - limit) > 1e-6) continue;
+
+            double aAlong = runsAlongLongAxis ? aLong : aShort;
+            double bAlong = runsAlongLongAxis ? bLong : bShort;
+            spans.Add((Math.Min(aAlong, bAlong), Math.Max(aAlong, bAlong)));
+        }
+
+        if (spans.Count == 0) return 2 * sideHalfExtent;   // nothing on that side at all
+
+        spans.Sort();
+        double gap = spans[0].Lo + sideHalfExtent;             // from the low end to the first span
+        for (int i = 1; i < spans.Count; i++) gap = Math.Max(gap, spans[i].Lo - spans[i - 1].Hi);
+        gap = Math.Max(gap, sideHalfExtent - spans[^1].Hi);    // from the last span to the high end
+        return gap;
+    }
+
+    /// <summary>
+    /// The draft of the section's leg faces, in degrees, from a least-squares slope of the measured
+    /// thickness over the inner half of the perpendicular extent. Zero for parallel faces (the angle).
+    /// </summary>
+    private static double MeasureFlangeTaperDeg(OpenFrame frame)
+    {
+        const int stations = 64;
+        var samples = new List<(double Along, double Thickness)>();
+        for (int s = 0; s <= stations; s++)
+        {
+            double at = -frame.HalfShortMm + 2 * frame.HalfShortMm * s / stations;
+            // Fixed SHORT coordinate -> the intervals are LONG-axis material widths: the flange thickness.
+            List<(double A, double B)> intervals = Sweep(frame, sweepAlongShortAxis: false, stationOverride: at);
+            if (intervals.Count != 2) continue;
+            samples.Add((at, 0.5 * ((intervals[0].B - intervals[0].A) + (intervals[1].B - intervals[1].A))));
+        }
+
+        var inner = samples.Where(t => Math.Abs(t.Along) <= 0.5 * frame.HalfShortMm).ToList();
+        if (inner.Count < 3) return 0;
+
+        double meanAt = inner.Average(t => t.Along);
+        double meanThickness = inner.Average(t => t.Thickness);
+        double numerator = inner.Sum(t => (t.Along - meanAt) * (t.Thickness - meanThickness));
+        double denominator = inner.Sum(t => (t.Along - meanAt) * (t.Along - meanAt));
+        if (!(denominator > 1e-12)) return 0;
+
+        double slope = numerator / denominator;
+        double degrees = Math.Atan(Math.Abs(slope)) * 180.0 / Math.PI;
+
+        // A slope below the reader's own measurement noise is parallel faces, not a draft: 0.01 deg over a
+        // 45 mm leg is 7.9E-03 mm of thickness change, under the 0.05 mm dimension quantum.
+        return degrees < 0.05 ? 0 : degrees;
+    }
+
+    /// <summary>
+    /// Material intervals along one axis of the outline's own frame, sampled at the middle of the other.
+    /// </summary>
+    /// <param name="sweepAlongShortAxis">True: the ray runs along the SHORT axis at long = 0, so the
+    /// returned intervals are SHORT coordinates. False: it runs along the LONG axis at short = 0, so the
+    /// intervals are LONG coordinates.</param>
+    /// <param name="stationOverride">The coordinate the ray is cast at, instead of the middle.</param>
+    private static List<(double A, double B)> Sweep(
+        OpenFrame frame, bool sweepAlongShortAxis, double? stationOverride = null)
+    {
+        double at = stationOverride ?? 0.0;
+        var crossings = new List<double>();
+        for (int i = 0; i < frame.Ring.Length; i++)
+        {
+            (double aLong, double aShort) = frame.Ring[i];
+            (double bLong, double bShort) = frame.Ring[(i + 1) % frame.Ring.Length];
+
+            double aFixed, bFixed, aAlong, bAlong;
+            if (sweepAlongShortAxis)
+            {
+                // A ray at a fixed LONG coordinate; it crosses the outline along the SHORT axis.
+                aFixed = aLong; bFixed = bLong; aAlong = aShort; bAlong = bShort;
+            }
+            else
+            {
+                // A ray at a fixed SHORT coordinate; it crosses the outline along the LONG axis.
+                aFixed = aShort; bFixed = bShort; aAlong = aLong; bAlong = bLong;
+            }
+
+            if ((aFixed > at) == (bFixed > at)) continue;
+            double span = bFixed - aFixed;
+            if (!(Math.Abs(span) > 1e-15)) continue;
+            crossings.Add(aAlong + (bAlong - aAlong) * (at - aFixed) / span);
+        }
+
+        crossings.Sort();
+        var intervals = new List<(double A, double B)>(crossings.Count / 2);
+        for (int i = 0; i + 1 < crossings.Count; i += 2)
+        {
+            intervals.Add((crossings[i], crossings[i + 1]));
+        }
+
+        return intervals;
+    }
+
+    /// <summary>
+    /// The outline's own axis-aligned frame: minimum-area enclosing rectangle of its convex hull, with the
+    /// LONG axis first. Every measurement above is taken here, which is why the classification is invariant
+    /// under any rigid pose of the section.
+    /// </summary>
+    private static bool TryMinAreaFrame(ContourLoop loop, out OpenFrame frame)
+    {
+        frame = default;
+
+        var points = loop.Points;
+        int n = points.Length;
+        if (n < 3) return false;
+
+        (double U, double V)[] ring = Hull(points);
+        if (ring.Length < 3) return false;
+
+        double bestArea = double.PositiveInfinity;
+        double bestCx = 0, bestCy = 0, bestAx = 1, bestAy = 0, bestHalfX = 0, bestHalfY = 0;
+
+        for (int i = 0; i < ring.Length; i++)
+        {
+            (double aU, double aV) = ring[i];
+            (double bU, double bV) = ring[(i + 1) % ring.Length];
+            double edgeU = bU - aU, edgeV = bV - aV;
+            double length = Math.Sqrt(edgeU * edgeU + edgeV * edgeV);
+            if (!(length > 0)) continue;
+
+            double axisU = edgeU / length, axisV = edgeV / length;
+            double perpU = -axisV, perpV = axisU;
+
+            double minA = double.PositiveInfinity, maxA = double.NegativeInfinity;
+            double minB = double.PositiveInfinity, maxB = double.NegativeInfinity;
+            foreach ((double U, double V) p in ring)
+            {
+                double along = p.U * axisU + p.V * axisV;
+                double across = p.U * perpU + p.V * perpV;
+                if (along < minA) minA = along;
+                if (along > maxA) maxA = along;
+                if (across < minB) minB = across;
+                if (across > maxB) maxB = across;
+            }
+
+            double area = (maxA - minA) * (maxB - minB);
+            if (!(area < bestArea - 1e-9)) continue;
+
+            bestArea = area;
+            double centreA = 0.5 * (minA + maxA);
+            double centreB = 0.5 * (minB + maxB);
+            bestCx = centreA * axisU + centreB * perpU;
+            bestCy = centreA * axisV + centreB * perpV;
+            bestAx = axisU;
+            bestAy = axisV;
+            bestHalfX = 0.5 * (maxA - minA);
+            bestHalfY = 0.5 * (maxB - minB);
+        }
+
+        if (!double.IsFinite(bestArea) || !(bestArea > 0)) return false;
+
+        // Long axis first: swap so the first axis is the LONGER one. This is what makes "which side is the
+        // web" a per-frame question and not an artefact of how the calipers happened to land.
+        double longAxisU = bestAx, longAxisV = bestAy;
+        double halfLong = bestHalfX, halfShort = bestHalfY;
+        if (halfShort > halfLong)
+        {
+            longAxisU = -bestAy;
+            longAxisV = bestAx;
+            (halfLong, halfShort) = (halfShort, halfLong);
+        }
+
+        double shortAxisU = -longAxisV, shortAxisV = longAxisU;
+
+        var ringInFrame = new (double Long, double Short)[n];
+        for (int i = 0; i < n; i++)
+        {
+            double du = points[i].U - bestCx, dv = points[i].V - bestCy;
+            ringInFrame[i] = (du * longAxisU + dv * longAxisV, du * shortAxisU + dv * shortAxisV);
+        }
+
+        frame = new OpenFrame(
+            ringInFrame, halfLong, halfShort, 2 * halfLong, 2 * halfShort);
+        return true;
+    }
+
+    /// <summary>Monotone-chain convex hull of the loop's points; orientation is irrelevant to the frame.</summary>
+    private static (double U, double V)[] Hull(ImmutableArray<(double U, double V)> points)
+    {
+        var sorted = points.OrderBy(p => p.U).ThenBy(p => p.V).ToList();
+        if (sorted.Count < 3) return sorted.ToArray();
+
+        var lower = new List<(double U, double V)>();
+        foreach ((double U, double V) p in sorted)
+        {
+            while (lower.Count >= 2 && HullTurn(lower[^2], lower[^1], p) <= 0) lower.RemoveAt(lower.Count - 1);
+            lower.Add(p);
+        }
+
+        var upper = new List<(double U, double V)>();
+        for (int i = sorted.Count - 1; i >= 0; i--)
+        {
+            (double U, double V) p = sorted[i];
+            while (upper.Count >= 2 && HullTurn(upper[^2], upper[^1], p) <= 0) upper.RemoveAt(upper.Count - 1);
+            upper.Add(p);
+        }
+
+        lower.RemoveAt(lower.Count - 1);
+        upper.RemoveAt(upper.Count - 1);
+        lower.AddRange(upper);
+        return lower.ToArray();
+    }
+
+    private static double HullTurn(
+        (double U, double V) o, (double U, double V) a, (double U, double V) b) =>
+        (a.U - o.U) * (b.V - o.V) - (a.V - o.V) * (b.U - o.U);
+
+    /// <summary>The outline expressed in its own minimum-area rectangle: long axis first.</summary>
+    private readonly record struct OpenFrame(
+        (double Long, double Short)[] Ring,
+        double HalfLongMm,
+        double HalfShortMm,
+        double LongLengthMm,
+        double ShortLengthMm);
+
     // ------------------------------------------------------------------ pure helpers
 
     /// <summary>
@@ -840,6 +1506,11 @@ public static class ContourSectionReader
     /// <summary>Prefixes a reason with the vocabulary the caller screens on. A message that Phase
     /// B's arithmetic already labelled <c>section contour:</c> keeps its detail without the
     /// doubled prefix.</summary>
+    /// <summary>Strips a leading <c>contour: </c> so a reason composed from another reason never says it
+    /// twice. <see cref="Refuse"/> adds exactly one prefix to whatever it is given.</summary>
+    private static string Unprefixed(string text) =>
+        text.StartsWith("contour: ", StringComparison.Ordinal) ? text["contour: ".Length..] : text;
+
     private static string Refuse(string? why)
     {
         const string innerPrefix = "section contour: ";

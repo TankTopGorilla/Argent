@@ -373,9 +373,18 @@ public sealed class OpenSectionVerdictTests : IDisposable
         Assert.Equal(RecognitionStatus.MeasurementFailed, observation.Status);
         Assert.Null(observation.Section);
 
+        // PHASE 2 changed WHAT this verdict says, not THAT there is one. `aec743a` refused the part by
+        // name ("1 loop and no bore ... open profile, not supported"); Phase 2 classifies and MEASURES
+        // it, so the reason now carries the measured dimensions. The aec743a guarantees this test was
+        // written for are all still asserted below: still a verdict about the part (status
+        // MeasurementFailed, no Section issued), still no ray cast, still sourced from the contour cut.
         string reason = observation.FailureReason!;
-        Assert.Contains("no bore", reason, StringComparison.Ordinal);
         Assert.Contains("open", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("MEASURED", reason, StringComparison.Ordinal);
+        // The measured basis, so this cannot pass on a message change alone.
+        Assert.Contains("80.000", reason, StringComparison.Ordinal);
+        Assert.Contains("45.000", reason, StringComparison.Ordinal);
+        Assert.Contains("5.500", reason, StringComparison.Ordinal);
 
         // No ray was cast: "scan progress" is the per-ray heartbeat and is emitted only by a real scan.
         Assert.DoesNotContain(evidence, e => e.Contains("scan progress", StringComparison.Ordinal));
@@ -400,9 +409,12 @@ public sealed class OpenSectionVerdictTests : IDisposable
         Assert.Equal(RecognitionStatus.MeasurementFailed, observation.Status);
         Assert.Null(observation.Section);
 
+        // Same reversal as the channel above: the verdict stays, the text now carries the measurement.
         string reason = observation.FailureReason!;
-        Assert.Contains("no bore", reason, StringComparison.Ordinal);
         Assert.Contains("open", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("MEASURED", reason, StringComparison.Ordinal);
+        Assert.Contains("110.000", reason, StringComparison.Ordinal);
+        Assert.Contains("9.000", reason, StringComparison.Ordinal);
 
         Assert.DoesNotContain(evidence, e => e.Contains("scan progress", StringComparison.Ordinal));
         Assert.Contains(evidence, e =>

@@ -691,6 +691,61 @@ public static class PartRecognizer
                     "stations=40%/50%/60% concaveOpenSection=True (one loop with no bore at every " +
                     "station tested, and that single outline is concave at every one: an open " +
                     "profile, not a solid bar)");
+
+                // ---- OPEN-PROFILE MEASUREMENT (Phase 2) ------------------------------------------
+                // A supported open profile (a channel, an equal-leg angle) is MEASURED here instead of
+                // being refused. This is the ONLY arm that turns aec743a's terminal verdict into data.
+                //
+                // Routing, stated precisely: this runs INSIDE the existing single-loop block, after the
+                // 40 %/60 % re-cuts, and it RETURNS from here. So the 360-ray scan at :312/:316, the
+                // face-count screen at :232 and UnsupportedProfileReason at :352 are never reached —
+                // the same route aec743a's refusal already took. A closed tube cannot take it: a tube
+                // classifies at mid-span at :581/:616 and returns Classified before this block, and even
+                // without that guard it has TWO loops, which the single-loop block cannot admit.
+                OpenSectionMeasurement? openProfile = null;
+                string? openWhy = null;
+                bool openMeasured = false;
+                try
+                {
+                    // The SAME contour the mid-span cut produced: the plane is not re-cut, because the
+                    // verdict below is about the station already measured.
+                    if (mid.Contour is not null)
+                    {
+                        openMeasured = ContourSectionReader.TryClassifyOpen(
+                            mid.Contour, out openProfile, out openWhy);
+                    }
+                }
+                catch (NativeEnvironmentException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // A reader defect degrades to the refusal below, never fails the part.
+                    openWhy = $"contour: open-profile classifier threw {ex.GetType().Name}: {ex.Message}";
+                }
+
+                if (openMeasured && openProfile is not null)
+                {
+                    evidence.Add(
+                        $"openProfile={openProfile.Family} heightMm={openProfile.HeightMm:F3} " +
+                        $"widthMm={openProfile.WidthMm:F3} webMm={openProfile.WebThicknessMm:F3} " +
+                        $"flangeMm={openProfile.FlangeThicknessMm:F3} taperDeg={openProfile.TaperDeg:F3} " +
+                        $"clearSpanMm={openProfile.ClearSpanMm:F3} " +
+                        $"clearAtMidDepthMm={openProfile.ClearSpanAtMidDepthMm:F3} " +
+                        $"webSide=\"{openProfile.WebSide}\" measuredFrom=outlineOnly ({openProfile.Evidence})");
+
+                    // A measured open profile is a VERDICT with numbers, not a fall-through: the ray
+                    // width model cannot represent a section with one mouth, and re-deriving it would
+                    // spend the scan to reach the same answer. The reason is what a machinist reads, so
+                    // it carries the dimensions rather than only the family name.
+                    reason = DescribeOpenProfile(openProfile);
+                    return ContourAttempt.Verdict;
+                }
+
+                evidence.Add(
+                    "openProfile=none (the outline is concave at every station but is not a supported " +
+                    $"open shape: {openWhy ?? "no reason recorded"})");
                 reason = mid.Reason;
                 return ContourAttempt.Verdict;
             }
@@ -739,13 +794,44 @@ public static class PartRecognizer
         return ContourAttempt.FallThrough;
     }
 
+    /// <summary>
+    /// The verdict text for a MEASURED open profile. This is what a machinist reads, so it carries the
+    /// dimensions and the honest caveat that the domain cannot yet hold an open section - never a number
+    /// dressed up as a definition.
+    /// </summary>
+    private static string DescribeOpenProfile(OpenSectionMeasurement open)
+    {
+        bool channel = open.Family == ContourSectionReader.FamilyChannel;
+        string dimensions = channel
+            ? $"{open.HeightMm:F3} x {open.WidthMm:F3} mm (mouth x flange projection), web " +
+              $"{open.WebThicknessMm:F3} mm, flange {open.FlangeThicknessMm:F3} mm at mid-depth, clear " +
+              $"mouth {open.ClearSpanMm:F3} mm, clear between legs at mid-depth " +
+              $"{open.ClearSpanAtMidDepthMm:F3} mm"
+            : $"{open.HeightMm:F3} x {open.WidthMm:F3} mm legs, {open.FlangeThicknessMm:F3} mm thick, " +
+              $"inner flat {open.ClearSpanMm:F3} mm";
+
+        string taper = open.TaperDeg >= 0.05
+            ? $" The leg faces are drafted {open.TaperDeg:F3} deg (measured), so the flange is not " +
+              "constant-thickness."
+            : string.Empty;
+
+        return
+            $"contour: OPEN profile MEASURED as {open.Family} {dimensions}. This is a supported open " +
+            "section and its geometry was measured from the outline alone - no ray scan, no bounding box. " +
+            "It cannot be nested yet: the domain model has no open-section representation (Phase 3), so no " +
+            $"verified profile is issued here.{taper}";
+    }
+
     /// <summary>One station's attempt: did the cut READ, how many loops, and did they classify.</summary>
     private readonly record struct SectionAt(
         bool Read,
         int Loops,
         ParametricSection? Section,
         string? Reason,
-        ContourSectionReader.ContourRefusal Refusal)
+        ContourSectionReader.ContourRefusal Refusal,
+        // The contour the cut actually produced, so a caller that needs to re-inspect the SAME station
+        // (the open-profile measurement) does not pay for a second cut of the same plane.
+        SectionContour? Contour = null)
     {
         public bool Classified => Section is not null;
     }
@@ -823,8 +909,8 @@ public static class PartRecognizer
                 axisExtentMm: axisExtentMm,
                 out ParametricSection? section, out why, out ContourSectionReader.ContourRefusal refusal);
             return ok && section is not null
-                ? new SectionAt(true, loops, section, null, ContourSectionReader.ContourRefusal.None)
-                : new SectionAt(true, loops, null, why, refusal);
+                ? new SectionAt(true, loops, section, null, ContourSectionReader.ContourRefusal.None, contour)
+                : new SectionAt(true, loops, null, why, refusal, contour);
         }
         catch (NativeEnvironmentException)
         {
@@ -834,7 +920,7 @@ public static class PartRecognizer
         {
             return new SectionAt(true, loops, null,
                 $"contour: classifier threw {ex.GetType().Name}: {ex.Message}",
-                ContourSectionReader.ContourRefusal.Degenerate);
+                ContourSectionReader.ContourRefusal.Degenerate, contour);
         }
     }
 
