@@ -130,8 +130,15 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
       partially-featured bars, or to refuse a part with a machined interruption by name and quickly.
       **Measure a real shop part with a keyway before choosing** — none of the four fixture families
       has one, so this may be a synthetic-only cost.
-- [ ] **Phase 1 is the crux** (done, `c84e1cc`): the width profile cannot distinguish a channel from
+- [x] ~~Phase 1 is the crux~~ — **DONE (`c84e1cc`)**: the width profile cannot distinguish a channel from
       its bounding solid rectangle (verified 0.000 mm), so identity moved to the contour polyline.
+- [x] ~~Phase 2 recognise open profiles~~ — **DONE (`991302e`)**: a channel and an equal-leg angle are
+      now measured from side occupancy, not refused. Both stop at the **Domain**, which cannot hold an
+      open section yet — that is Phase 3, and it is the last blocker before an open profile can nest.
+- [ ] **Phase 3 — Domain model and wire protocol.** `SectionShape` has no open-profile member
+      (`Profile.cs:17-21` is RoundPipe/RectangularTube/SigmaProfile), so a measured channel or angle is
+      rejected at the domain boundary. **This is the next dispatch** and the last structural blocker
+      between the product and nesting the profiles a fabricator actually buys.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
 - [x] ~~"The report should say recognition timed out rather than `WorkerCrashed … exit code 143`"~~ —
       **withdrawn 2026-11-15: that was my own measurement artifact, not a product defect.** The parent
