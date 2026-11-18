@@ -363,4 +363,17 @@ remains the only output and is verified only by our own reader (TODO item D).
 - **Two unplanned short-circuits also landed**, because Phase 0 showed they were the actual blocker
   before nesting could even be attempted: open sections now refuse in ~1 s (was 7–10 min, `aec743a`)
   and a solid bar refuses in 54 ms (was 54 s, `606c509`).
-- **Phase 2 — NOT STARTED.** This is the next dispatch.
+- **Phase 2 — DONE (`991302e`).** A single concave loop is now recognised and MEASURED as a channel or
+  an equal-leg angle, keyed on side occupancy of the outline's own minimum-area frame — never on a
+  dimension. Real fixtures: `Channel 80.000 × 45.000, web 5.500, flange 7.789 at mid-depth, taper
+  6.070°, clear mouth 76.355` and `Angle 110.000 × 110.000, legs 9.000, inner flat 101.000`, both in
+  ~1.3 s. **They now stop at the Domain** ("a supported open section and its geometry was measured"),
+  which is Phase 3's gap, not a recognition failure. Closed tubes proven untouched: SQ `plan.json`
+  byte-identical to the `606c509` baseline.
+  - **The fixture is not what its label says.** The CSV reads `80x8`, but the flange is drafted (V ramps
+    `-22.499, -22.496, -22.490`) with a toe chamfer (U `40.000 → 38.177`), so there is a 5.5 mm web and
+    no single flange thickness. Measurement reports mid-depth and states the measured draft rather than
+    dressing a fillet sweep up as plate thickness.
+  - **The mouth must be BARE, not merely "not full".** The first rule accepted 0.75 occupancy and let a
+    V-notch classify as a channel. `OccupancyBareFraction` (an existing constant) closes it.
+  - Phase 3 next: `SectionShape` still has no open-profile member, so nothing can nest yet.
