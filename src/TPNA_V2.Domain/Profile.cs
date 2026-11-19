@@ -19,6 +19,24 @@ public enum SectionShape
     RectangularTube,
     SigmaProfile,
     RoundPipe,
+
+    /// <summary>
+    /// Open C-channel (UNP / U profile). Unlike every member above this section is NOT closed: it has
+    /// no bore, so it has no wall and no inner width, and it cannot be described by two support-width
+    /// arrays. It is a separate member rather than an "open profile" flag because the invariant this
+    /// enum exists to state is that unlike shapes never group together — and a channel must never nest
+    /// onto a stock shared with an angle.
+    /// <para>Evidence: `TubesT_Extraction/FREEFORM_NESTING.md` §1 — the vendor's own nester restricts
+    /// rather than extends for these sections (no mirror pairing, no reversal, one admissible
+    /// rotation), so the kernel needs no new packer; what it needs is for the domain to hold them.</para>
+    /// </summary>
+    Channel,
+
+    /// <summary>
+    /// Open equal- or unequal-leg angle (L profile). See <see cref="Channel"/> for why open profiles
+    /// are their own members.
+    /// </summary>
+    Angle,
 }
 
 /// <summary>
@@ -72,6 +90,78 @@ public sealed record PipeProfileDimensions : ProfileDimensions
     }
 }
 
+/// <summary>
+/// As-measured dimensions of an OPEN profile (channel or angle) in the measurement frame.
+///
+/// <para><b>There is no wall and no inner width, and that is deliberate.</b> An open section has no
+/// bore, so a wall thickness is not merely unknown — it does not exist. A type that carried one would
+/// invite a consumer to read a fabricated value, which is why this is a separate subtype rather than
+/// <see cref="TubeProfileDimensions"/> with a nullable wall.</para>
+///
+/// <para><b>The flange is not one number for a real profile.</b> The C80x8 fixture in `TestFiles/` has a
+/// DRAFTED flange: measured, its V coordinates ramp continuously (-22.499, -22.496, -22.490 …) and its
+/// toe is chamfered (U 40.000 → 38.177). So <see cref="FlangeThicknessMm"/> is the value at mid-depth
+/// and <see cref="TaperDeg"/> states how far the faces are drafted away from parallel; a consumer that
+/// needs the true extent must use both. This mirrors what recognition measured rather than inventing a
+/// single "plate thickness" the geometry does not have.</para>
+/// </summary>
+public sealed record OpenProfileDimensions : ProfileDimensions
+{
+    /// <summary>Overall extent along the profile's long axis (a channel's mouth width, an angle's leg).</summary>
+    public decimal HeightMm { get; }
+
+    /// <summary>Overall extent along the short axis (a channel's flange projection, an angle's leg).</summary>
+    public decimal WidthMm { get; }
+
+    /// <summary>
+    /// The web thickness — a channel's member joining its two flanges. <b>Null for an angle</b>, which
+    /// has no web at all. Nullable rather than zero so a consumer cannot mistake "no web" for "a web
+    /// measured as nothing".
+    /// </summary>
+    public decimal? WebThicknessMm { get; }
+
+    /// <summary>Flange (or leg) thickness at mid-depth. See the type's note: real flanges are drafted.</summary>
+    public decimal FlangeThicknessMm { get; }
+
+    /// <summary>Measured draft of the flange/leg faces away from parallel, in degrees. 0 when parallel.</summary>
+    public decimal TaperDeg { get; }
+
+    /// <summary>The clear span between the two members — the opening the profile actually presents.</summary>
+    public decimal ClearSpanMm { get; }
+
+    public OpenProfileDimensions(
+        decimal heightMm,
+        decimal widthMm,
+        decimal? webThicknessMm,
+        decimal flangeThicknessMm,
+        decimal taperDeg,
+        decimal clearSpanMm)
+    {
+        TubeProfileDimensions.ValidatePositive(heightMm, nameof(heightMm));
+        TubeProfileDimensions.ValidatePositive(widthMm, nameof(widthMm));
+        TubeProfileDimensions.ValidatePositive(flangeThicknessMm, nameof(flangeThicknessMm));
+        if (webThicknessMm is { } web)
+        {
+            TubeProfileDimensions.ValidatePositive(web, nameof(webThicknessMm));
+        }
+
+        // A taper of exactly 0 degrees is the common, correct answer for a hot-rolled profile, and a
+        // negative taper is a draft in the other direction, so neither ValidatePositive nor a sign test
+        // is right here. `decimal` cannot represent NaN or infinity, so there is nothing left to guard.
+
+        // A clear span of 0 is geometrically impossible for a section that has an opening at all, so it
+        // stays strictly positive.
+        TubeProfileDimensions.ValidatePositive(clearSpanMm, nameof(clearSpanMm));
+
+        HeightMm = heightMm;
+        WidthMm = widthMm;
+        WebThicknessMm = webThicknessMm;
+        FlangeThicknessMm = flangeThicknessMm;
+        TaperDeg = taperDeg;
+        ClearSpanMm = clearSpanMm;
+    }
+}
+
 /// <summary>Shape family and its dimension kind must agree.</summary>
 public static class SectionShapeRules
 {
@@ -80,8 +170,18 @@ public static class SectionShapeRules
         {
             SectionShape.RoundPipe => dimensions is PipeProfileDimensions,
             SectionShape.RectangularTube or SectionShape.SigmaProfile => dimensions is TubeProfileDimensions,
+            // An open profile is the one pair where the tolerant arm would be a lie: a channel carrying
+            // tube dimensions would hand a wall to a market that has none.
+            SectionShape.Channel or SectionShape.Angle => dimensions is OpenProfileDimensions,
             _ => false,
         };
+
+    /// <summary>
+    /// True for section families that have no bore. A consumer that computes a wall, an inner width or a
+    /// closed contour identity must consult this and refuse rather than receive a fabricated value.
+    /// </summary>
+    public static bool IsOpen(SectionShape shape) =>
+        shape is SectionShape.Channel or SectionShape.Angle;
 }
 
 /// <summary>What recognition measured from the solid (distinct from any correction).</summary>

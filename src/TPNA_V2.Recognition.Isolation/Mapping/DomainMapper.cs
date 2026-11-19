@@ -27,6 +27,31 @@ public static class DomainMapper
         }
 
         var section = observation.Section;
+
+        // ---- OPEN PROFILES: no wall, no inner width, no closed contour identity --------------------
+        // An open section is not a tube with a missing wall: it has no bore at all, so every value the
+        // tube branch below would compute is a fabrication. Mapping it as a RectangularTube would put a
+        // channel on a stock as a rectangular tube — a wrong part, not an error.
+        //
+        // It is therefore MAPPED AND REFUSED, with its measured dimensions preserved as evidence. This is
+        // a deliberate, named gap rather than a bug: the domain can now HOLD an open section
+        // (`SectionShape.Channel`/`Angle`), but the nester still groups by closed-tube invariants, so
+        // placing one is the next phase. Refusing here is what keeps that honest.
+        if (observation.OpenSection is { } open)
+        {
+            return new RecognitionOutcome(observation, null,
+                $"open profile measured as {open.Family} {open.HeightMm:F3} x {open.WidthMm:F3} mm " +
+                $"(thickness {open.FlangeThicknessMm:F3} mm, taper {open.TaperDeg:F3} deg, " +
+                $"clear span {open.ClearSpanMm:F3} mm) — a supported open section, but the nesting kernel " +
+                "groups only closed tubes today, so it is not placed rather than placed wrongly");
+        }
+
+        if (section is null)
+        {
+            return new RecognitionOutcome(observation, null,
+                "no section measurement — descriptive data cannot be verified (PRD §3)");
+        }
+
         var wall = DomainValue.FromMillimeters((section.Wall1Mm + section.Wall2Mm) / 2.0);
         SectionShape shape;
         ProfileDimensions dimensions;

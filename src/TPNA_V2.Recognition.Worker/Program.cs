@@ -202,7 +202,14 @@ internal static class Program
             o.EndA is null ? null : ToWireEnd(o.EndA),
             o.EndB is null ? null : ToWireEnd(o.EndB),
             o.ContourSampleValid,
-            o.Evidence.IsDefault ? Array.Empty<string>() : o.Evidence.ToArray());
+            o.Evidence.IsDefault ? Array.Empty<string>() : o.Evidence.ToArray())
+        {
+            OpenSection = o.OpenSection is null ? null : ToWireOpenSection(o.OpenSection),
+        };
+
+    private static OpenSectionWireDto ToWireOpenSection(OpenSectionObservation s) =>
+        new(s.Family, s.HeightMm, s.WidthMm, s.WebThicknessMm, s.FlangeThicknessMm,
+            s.TaperDeg, s.ClearSpanMm, s.OuterWidths, s.StationMm);
 
     private static SectionWireDto ToWireSection(SectionObservation s) =>
         new(s.Family, s.D1Mm, s.D2Mm, s.Wall1Mm, s.Wall2Mm, s.ProfileAngleDeg,

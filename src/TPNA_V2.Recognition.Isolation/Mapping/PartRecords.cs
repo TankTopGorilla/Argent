@@ -124,6 +124,43 @@ public sealed record ContourEvidenceRecord(
     string Reason,
     string CanonicalForm);
 
+/// <summary>
+/// A measured OPEN profile (channel or angle) as it crosses the process boundary.
+///
+/// <para><b>Why this is not four more fields on <see cref="SectionObservation"/>.</b> That record's
+/// <c>D1Mm/D2Mm/Wall1Mm/Wall2Mm</c> are tube semantics — two walls around a void — and it is validated
+/// as such: every field strictly positive, and both support-width arrays exactly 360 samples. An open
+/// section has no bore, so it has no wall and no inner width, and a payload claiming either is lying.
+/// Carrying it here keeps that invariant intact instead of making four fields nullable for every part in
+/// the system.</para>
+///
+/// <para><b>Deliberately WPF-free and Geometry-free.</b> This assembly references the domain only, so the
+/// child process can stamp an open section without touching a UI type — the same reason
+/// <see cref="PreviewPalette"/> lives here.</para>
+/// </summary>
+public sealed record OpenSectionObservation(
+    /// <summary>"CHANNEL" | "ANGLE" — the open-profile family vocabulary.</summary>
+    string Family,
+    /// <summary>Overall extent along the profile's long axis, mm (a channel's mouth, an angle's leg).</summary>
+    double HeightMm,
+    /// <summary>Overall extent along the short axis, mm.</summary>
+    double WidthMm,
+    /// <summary>Web thickness, mm. <b>Absent for an angle</b>, which has no web at all.</summary>
+    double? WebThicknessMm,
+    /// <summary>Flange (or leg) thickness at mid-depth, mm. Real flanges are drafted — see the taper.</summary>
+    double FlangeThicknessMm,
+    /// <summary>Measured draft of the flange/leg faces away from parallel, degrees.</summary>
+    double TaperDeg,
+    /// <summary>The clear span the profile presents, mm.</summary>
+    double ClearSpanMm,
+    /// <summary>
+    /// 360-ray OUTER support widths, same convention as <see cref="SectionObservation.OuterWidths"/>.
+    /// Outer only: an open section has no bore, so there is no inner profile and this record carries none.
+    /// </summary>
+    double[] OuterWidths,
+    /// <summary>Absolute station along the stock axis where this was sampled, mm.</summary>
+    double StationMm);
+
 /// <summary>Everything measured from one real file, with review evidence.</summary>
 public sealed record PartObservation(
     string SourcePath,
@@ -137,7 +174,22 @@ public sealed record PartObservation(
     bool ContourSampleValid,
     ContourEvidenceRecord? Contour,
     double? LengthMm,
-    ImmutableArray<string> Evidence);
+    ImmutableArray<string> Evidence)
+{
+    /// <summary>
+    /// The measured open profile, when this part has one. Exactly one of this and <see cref="Section"/> is
+    /// ever non-null: they are different kinds of measurement, not two views of the same one.
+    ///
+    /// <para>Added as an init-only member rather than a constructor parameter so every existing
+    /// construction site — including the two dozen in the test suites — keeps its current arity, and so a
+    /// closed tube literally cannot carry a well-formed open measurement by accident: both set is rejected
+    /// by <see cref="HasExactlyOneSectionKind"/>.</para>
+    /// </summary>
+    public OpenSectionObservation? OpenSection { get; init; }
+
+    /// <summary>True when this observation carries one section kind and not the other.</summary>
+    public bool HasExactlyOneSectionKind => (Section is null) ^ (OpenSection is null);
+}
 
 /// <summary>The mapping outcome: a domain definition when provable, otherwise a review reason.</summary>
 public sealed record RecognitionOutcome(

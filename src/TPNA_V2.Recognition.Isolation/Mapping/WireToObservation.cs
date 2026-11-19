@@ -49,8 +49,26 @@ public static class WireObservations
             result.LengthMm,
             result.Evidence is null
                 ? ImmutableArray<string>.Empty
-                : ImmutableArray.CreateRange(result.Evidence));
+                : ImmutableArray.CreateRange(result.Evidence))
+        {
+            OpenSection = result.OpenSection is null ? null : ToOpenSection(result.OpenSection),
+        };
     }
+
+    /// <summary>
+    /// Wire → observation for an open profile. No wall and no inner widths exist to map: an open section
+    /// has no bore, and <see cref="OpenSectionObservation"/> has no field for either.
+    /// </summary>
+    private static OpenSectionObservation ToOpenSection(OpenSectionWireDto s) => new(
+        s.Family,
+        s.HeightMm,
+        s.WidthMm,
+        s.WebThicknessMm,
+        s.FlangeThicknessMm,
+        s.TaperDeg,
+        s.ClearSpanMm,
+        s.OuterWidths ?? Array.Empty<double>(),
+        s.StationMm);
 
     /// <summary>Name-based, case-insensitive status parse; <paramref name="recognized"/> is
     /// false for null/numeric/unknown strings (Enum.TryParse would accept "7").</summary>

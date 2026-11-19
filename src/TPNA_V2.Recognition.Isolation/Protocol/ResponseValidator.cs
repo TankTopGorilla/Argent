@@ -98,14 +98,27 @@ public static class ResponseValidator
             }
 
             // Only an observed part carries geometry; a non-geometry verdict has no section/end to check.
-            if (result.Section is null)
+            // A part carries EXACTLY ONE kind of section: a closed tube with walls and a bore, or an open
+            // profile with neither. Both, or neither, is a malformed payload rather than a judgement call.
+            bool hasClosed = result.Section is not null;
+            bool hasOpen = result.OpenSection is not null;
+
+            if (hasClosed == hasOpen)
             {
                 failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
-                    "An observed part has no section payload."));
+                    hasClosed
+                        ? "An observed part carries BOTH a closed section and an open profile; they are " +
+                          "different kinds of measurement and only one can be true."
+                        : "An observed part has no section payload (neither a closed section nor an open " +
+                          "profile)."));
+            }
+            else if (hasClosed)
+            {
+                ValidateSection(result.Section!, failures);
             }
             else
             {
-                ValidateSection(result.Section, failures);
+                ValidateOpenSection(result.OpenSection!, failures);
             }
 
             ValidateLength(result.LengthMm, failures);
@@ -238,6 +251,86 @@ public static class ResponseValidator
                     return;
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Validate an OPEN-profile payload. Kept deliberately separate from <see cref="ValidateSection"/>
+    /// because the two contracts are opposites: a closed section is REQUIRED to have a bore (360 inner
+    /// widths, two strictly-positive walls), and an open section is REQUIRED not to.
+    ///
+    /// <para><b>The negative case is the point.</b> An open section has no bore, so a payload carrying
+    /// inner widths is claiming a wall that cannot exist — that is a violation, not ignored data. The
+    /// same goes for a wall thickness, which the record has no field for at all.</para>
+    /// </summary>
+    private static void ValidateOpenSection(OpenSectionWireDto section, List<ProtocolViolation> failures)
+    {
+        if (section.OuterWidths is null)
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                "Open section is missing its outer width array."));
+            return;
+        }
+
+        if (section.Family is not ("CHANNEL" or "ANGLE"))
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.UnsupportedSectionFamily,
+                $"Open section family '{section.Family}' is not one of CHANNEL | ANGLE."));
+            return;
+        }
+
+        // OUTER stays on the closed-section contract: the support profile is how a section is compared,
+        // and an open profile is sampled on exactly the same basis.
+        if (section.OuterWidths.Length != RecognitionProtocol.ContourSampleCount)
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                $"Open section outer width array must contain exactly {RecognitionProtocol.ContourSampleCount} " +
+                $"samples (got {section.OuterWidths.Length})."));
+            return;
+        }
+
+        foreach (double v in section.OuterWidths)
+        {
+            if (!double.IsFinite(v) || v <= 0)
+            {
+                failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                    "Open section outer support widths must be finite and strictly positive."));
+                return;
+            }
+        }
+
+        // A web is a channel's joining member. An angle has none, and the field is absent rather than
+        // zero precisely so a consumer cannot read "no web" as "web measured as nothing".
+        if (section.Family == "ANGLE" && section.WebThicknessMm is not null)
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                $"An ANGLE has no web, but the payload carries WebThicknessMm={section.WebThicknessMm}. " +
+                "A measured zero would be indistinguishable from a real web; report absence instead."));
+            return;
+        }
+
+        if (section.Family == "CHANNEL" &&
+            (section.WebThicknessMm is not { } web || !double.IsFinite(web) || web <= 0))
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                "A CHANNEL must carry a finite, strictly positive web thickness."));
+            return;
+        }
+
+        if (!IsPositiveFinite(section.HeightMm) || !IsPositiveFinite(section.WidthMm) ||
+            !IsPositiveFinite(section.FlangeThicknessMm) || !IsPositiveFinite(section.ClearSpanMm))
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                "Open section dimensions must be finite and strictly positive."));
+            return;
+        }
+
+        // Taper may be exactly 0 (a parallel flange) and may be negative (a draft the other way), so it is
+        // only required to be finite.
+        if (!double.IsFinite(section.TaperDeg) || !double.IsFinite(section.StationMm))
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                "Open section taper and station must be finite."));
         }
     }
 

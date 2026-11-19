@@ -74,7 +74,17 @@ public sealed record PartRecognitionResult(
     /// <summary>False when the sampled section is not prismatic between stations — contour equivalence can then never be established.</summary>
     bool ContourSampleValid,
     /// <summary>Raw ray-scan / review evidence strings, retained verbatim.</summary>
-    string[] Evidence);
+    string[] Evidence)
+{
+    /// <summary>
+    /// The measured OPEN profile, when this part has one. Exactly one of this and <see cref="Section"/> is
+    /// non-null — they are different kinds of measurement, not two views of one.
+    ///
+    /// <para>Init-only so every existing construction site keeps its arity, and so the wire cannot carry a
+    /// closed section and an open section on the same part by accident.</para>
+    /// </summary>
+    public OpenSectionWireDto? OpenSection { get; init; }
+}
 
 /// <summary>Measured section at one station, primitive form of <see cref="SectionObservation"/>.</summary>
 public sealed record SectionWireDto(
@@ -92,6 +102,28 @@ public sealed record SectionWireDto(
     /// <summary>360-ray inner support widths (contour evidence), mm.</summary>
     double[] InnerWidths,
     /// <summary>Absolute station along the stock axis where this was sampled, mm.</summary>
+    double StationMm);
+
+/// <summary>
+/// A measured OPEN profile (channel or angle) on the wire. Carries OUTER support widths only and no wall.
+///
+/// <para>It is a separate DTO rather than nullable fields on <see cref="SectionWireDto"/> because that
+/// record's contract is "a bore exists": both width arrays are required to be exactly 360 samples, and
+/// <c>Wall1Mm</c>/<c>Wall2Mm</c> are required to be strictly positive. An open section satisfies none of
+/// that, and relaxing those fields would let a malformed tube payload through as well.</para>
+/// </summary>
+public sealed record OpenSectionWireDto(
+    /// <summary>"CHANNEL" | "ANGLE".</summary>
+    string Family,
+    double HeightMm,
+    double WidthMm,
+    /// <summary>Web thickness, mm. Absent for an angle, which has no web.</summary>
+    double? WebThicknessMm,
+    double FlangeThicknessMm,
+    double TaperDeg,
+    double ClearSpanMm,
+    /// <summary>360-ray OUTER support widths, mm. Never accompanied by inner widths — there is no bore.</summary>
+    double[] OuterWidths,
     double StationMm);
 
 /// <summary>One end of a part, primitive form of <see cref="EndObservation"/>.</summary>
