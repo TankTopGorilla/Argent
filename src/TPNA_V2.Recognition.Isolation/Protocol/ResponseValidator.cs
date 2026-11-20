@@ -279,13 +279,19 @@ public static class ResponseValidator
             return;
         }
 
-        // OUTER stays on the closed-section contract: the support profile is how a section is compared,
-        // and an open profile is sampled on exactly the same basis.
-        if (section.OuterWidths.Length != RecognitionProtocol.ContourSampleCount)
+        // OUTER widths are OPTIONAL for an open section, and that is a measured fact rather than a
+        // loosening: the support profile casts rays from the outline's AREA CENTROID, and an open
+        // profile's centroid falls in the notch — OUTSIDE the steel — so the ray finds no boundary.
+        // Measured on both real fixtures (C80x8 channel and L110x110x9 angle): 0 samples, not 360.
+        // When present they must obey the closed-section contract exactly, so a malformed profile
+        // still cannot slip through.
+        if (section.OuterWidths.Length != 0 &&
+            section.OuterWidths.Length != RecognitionProtocol.ContourSampleCount)
         {
             failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
-                $"Open section outer width array must contain exactly {RecognitionProtocol.ContourSampleCount} " +
-                $"samples (got {section.OuterWidths.Length})."));
+                $"Open section outer width array must be EMPTY (an open profile cannot cast a centroid " +
+                $"ray) or contain exactly {RecognitionProtocol.ContourSampleCount} samples " +
+                $"(got {section.OuterWidths.Length})."));
             return;
         }
 

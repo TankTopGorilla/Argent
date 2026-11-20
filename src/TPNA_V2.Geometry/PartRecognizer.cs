@@ -45,6 +45,14 @@ public static class PartRecognizer
 
         /// <summary>The cut settled it: the part is not a straight tube of a supported section.</summary>
         Verdict,
+
+        /// <summary>
+        /// The cut settled it the OTHER way: the part is a supported OPEN profile (channel/angle) and
+        /// carries a measured <see cref="OpenSectionObservation"/>. Distinct from <see cref="Classified"/>
+        /// because that path returns a <see cref="ParametricSection"/> with a bore; an open profile has
+        /// none, and the caller must not read one.
+        /// </summary>
+        Measured,
     }
 
     /// <summary>Evidence token for a section measured from the face census (A6).</summary>
@@ -178,10 +186,21 @@ public static class PartRecognizer
                 try
                 {
                     ContourAttempt attempt = TryContourSection(
-                        shape, evidence, out ParametricSection? contoured,
-                        out string? contourReason, out int contourLoops);
+                        shape, path, format, evidence, out ParametricSection? contoured,
+                        out string? contourReason, out int contourLoops,
+                        out PartObservation? openMeasurement);
 
                     Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
+
+                    if (attempt == ContourAttempt.Measured && openMeasurement is not null)
+                    {
+                        // The part is a supported OPEN profile with a real measurement attached. It is
+                        // returned as Observed — not refused — so the domain sees the numbers. Whether
+                        // the kernel can then PLACE it is a separate question answered downstream.
+                        Console.Error.WriteLine($"[phase] contour done {phase.ElapsedMilliseconds}ms open=True");
+                        return openMeasurement;
+                    }
+
                     if (attempt == ContourAttempt.Classified && contoured is not null)
                     {
                         Console.Error.WriteLine($"[phase] contour done {phase.ElapsedMilliseconds}ms ok=True");
@@ -489,12 +508,24 @@ public static class PartRecognizer
             section, endA, endB, true, null, span, evidence.ToImmutable());
     }
 
-    /// <summary>Parametric family name → the observation family vocabulary the domain mapper reads.</summary>
+    /// <summary>
+    /// Parametric family name → the observation family vocabulary the domain mapper reads.
+    /// <para><b>No catch-all.</b> This used to end in <c>_ =&gt; "RECT"</c>, which would silently relabel an
+    /// open profile as a rectangular tube and hand it a wall it does not have — a wrong part on the saw
+    /// rather than an error. An unknown family now fails loudly. The parametric reader only ever emits
+    /// <c>RoundPipe</c>|<c>Square</c>|<c>RectangularTube</c>, so reaching the throw is a real defect and
+    /// must not be absorbed.</para>
+    /// </summary>
     private static string SectionFamily(string parametricFamily) => parametricFamily switch
     {
         "RoundPipe" => "ROUND",
         "Square" => "SQUARE",
-        _ => "RECT",
+        "RectangularTube" => "RECT",
+        // Open profiles do not come from the parametric reader (it has no bore to measure them with);
+        // they are issued by TryClassifyOpen on the contour path, which writes its own observation.
+        _ => throw new ArgumentOutOfRangeException(
+            nameof(parametricFamily), parametricFamily,
+            "unknown parametric section family — the mapper must never absorb it as a rectangular tube"),
     };
 
     // ------------------------------------------------------------------ section-by-contour (D)
@@ -549,14 +580,18 @@ public static class PartRecognizer
     /// the trajectory shows WHERE the section was taken and how far the two stations disagreed.</param>
     private static ContourAttempt TryContourSection(
         Shape shape,
+        string path,
+        string format,
         ImmutableArray<string>.Builder evidence,
         out ParametricSection? section,
         out string? reason,
-        out int contourLoopCount)
+        out int contourLoopCount,
+        out PartObservation? openMeasurement)
     {
         section = null;
         reason = null;
         contourLoopCount = 0;
+        openMeasurement = null;
 
         // The census refused, so there is no axis to inherit: detect one. DetectAxis is the same
         // vote every other path uses, so the stations below mean the same thing they always do.
@@ -740,7 +775,48 @@ public static class PartRecognizer
                     // spend the scan to reach the same answer. The reason is what a machinist reads, so
                     // it carries the dimensions rather than only the family name.
                     reason = DescribeOpenProfile(openProfile);
-                    return ContourAttempt.Verdict;
+
+                    // The measurement must REACH the domain, not just the evidence trail. Until this
+                    // line existed the open profile was measured and thrown away: every consumer below
+                    // saw only `Section == null` and refused with a generic reason. The observation is
+                    // issued here, on the contour path the open classifier already owns.
+                    // Outer widths come from the SAME measured loop the classifier used, in the same
+                    // 360-sample basis a closed section reports, so downstream can compare them.
+                    //
+                    // The support-width ray cast assumes an INTERIOR origin, and an open profile breaks
+                    // that assumption: an L-section's area centroid sits in the notch OUTSIDE the
+                    // material, so a ray from it can find no boundary and the helper throws (measured:
+                    // "a support ray from the centroid (-24.7028, 24.7028) in direction (1, 0) found no
+                    // boundary"). That throw was being swallowed by the contour `catch` below, which
+                    // silently dropped the part into the 360-ray scan — +23 s per angle, 150x on the
+                    // real fixture. So the profile is OPTIONAL evidence here: measured when it can be,
+                    // absent when the geometry cannot support a centroid ray.
+                    double[] outer = Array.Empty<double>();
+                    if (mid.Contour is { Loops.Length: 1 } c0 && TrySafeSupportWidths(c0.Loops[0], out double[] w))
+                    {
+                        outer = w;
+                    }
+
+                    openMeasurement = new PartObservation(
+                        path, format, RecognitionStatus.Observed, null,
+                        null, null, null, true, null, span, evidence.ToImmutable())
+                    {
+                        OpenSection = new OpenSectionObservation(
+                            Family: openProfile.Family == ContourSectionReader.FamilyChannel
+                                ? "CHANNEL" : "ANGLE",
+                            HeightMm: openProfile.HeightMm,
+                            WidthMm: openProfile.WidthMm,
+                            // NaN on the record means "no web at all" (an angle); the wire spells absence
+                            // as null so no consumer can read a zero as a measured web.
+                            WebThicknessMm: double.IsNaN(openProfile.WebThicknessMm)
+                                ? null : openProfile.WebThicknessMm,
+                            FlangeThicknessMm: openProfile.FlangeThicknessMm,
+                            TaperDeg: openProfile.TaperDeg,
+                            ClearSpanMm: openProfile.ClearSpanMm,
+                            OuterWidths: outer,
+                            StationMm: tMin + 0.5 * span),
+                    };
+                    return ContourAttempt.Measured;
                 }
 
                 evidence.Add(
@@ -869,6 +945,31 @@ public static class PartRecognizer
         mid == ContourSectionReader.ContourRefusal.NoBore
         && low == ContourSectionReader.ContourRefusal.NoBore
         && high == ContourSectionReader.ContourRefusal.NoBore;
+
+    /// <summary>
+    /// Support widths, or false when the section geometry cannot produce them.
+    ///
+    /// <para><b>Why this is not just a try/catch around <see cref="SectionContourMath.SupportWidths"/>.</b>
+    /// That helper casts a ray from the loop's AREA CENTROID, which is only guaranteed to be inside the
+    /// material for a section whose centroid lies within the ring. A closed tube satisfies it; a concave
+    /// open profile does NOT — an L110x110x9 angle's centroid lands in the notch, outside the steel, and
+    /// the ray finds no boundary. Failing there is CORRECT for the helper and meaningless for the part,
+    /// so the open path treats the profile as optional evidence rather than a precondition.</para>
+    /// </summary>
+    private static bool TrySafeSupportWidths(ContourLoop loop, out double[] widths)
+    {
+        try
+        {
+            widths = SectionContourMath.SupportWidths(loop, EndProfileBuilder.Samples);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // A centroid-ray failure is a statement about this section's shape, not about the part.
+            widths = Array.Empty<double>();
+            return false;
+        }
+    }
 
     /// <summary>
     /// Cuts <paramref name="shape"/> at one station and classifies the resulting section. Never

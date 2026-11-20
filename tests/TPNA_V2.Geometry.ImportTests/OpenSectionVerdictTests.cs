@@ -370,34 +370,51 @@ public sealed class OpenSectionVerdictTests : IDisposable
             $"the C channel took {elapsed.TotalSeconds:F1} s; the contour reader settles this part in " +
             "~0.15 s and the 360-ray fallback measured 313.4 s to reach the same refusal");
 
-        Assert.Equal(RecognitionStatus.MeasurementFailed, observation.Status);
+        // Phase 3 turns the verdict into DATA: the channel is now Observed with its measurement attached,
+        // which is what lets the domain read its numbers. Still no Section (that means a BORE), still no
+        // ray cast — those are the aec743a guarantees this test exists for.
+        Assert.Equal(RecognitionStatus.Observed, observation.Status);
         Assert.Null(observation.Section);
 
-        // PHASE 2 changed WHAT this verdict says, not THAT there is one. `aec743a` refused the part by
-        // name ("1 loop and no bore ... open profile, not supported"); Phase 2 classifies and MEASURES
-        // it, so the reason now carries the measured dimensions. The aec743a guarantees this test was
-        // written for are all still asserted below: still a verdict about the part (status
-        // MeasurementFailed, no Section issued), still no ray cast, still sourced from the contour cut.
-        string reason = observation.FailureReason!;
-        Assert.Contains("open", reason, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("MEASURED", reason, StringComparison.Ordinal);
-        // The measured basis, so this cannot pass on a message change alone.
-        Assert.Contains("80.000", reason, StringComparison.Ordinal);
-        Assert.Contains("45.000", reason, StringComparison.Ordinal);
-        Assert.Contains("5.500", reason, StringComparison.Ordinal);
+        OpenSectionObservation channelOpen = observation.OpenSection!;
+        Assert.Equal("CHANNEL", channelOpen.Family);
+
+        // The measured basis, so this cannot pass on a status change alone. The real C80x8 fixture is NOT
+        // 8 mm flat: its flange is drafted 6.070 deg with a chamfered toe, so the web is 5.500 and the
+        // flange value is the mid-depth one.
+        Assert.Equal(80.000, channelOpen.HeightMm, 0.01);
+        Assert.Equal(45.000, channelOpen.WidthMm, 0.01);
+        Assert.Equal(5.500, channelOpen.WebThicknessMm!.Value, 0.01);
+        Assert.Equal(6.070, channelOpen.TaperDeg, 0.05);
+        Assert.True(observation.HasExactlyOneSectionKind);
+
+        // A support-width profile is IMPOSSIBLE for this section, and that is a property of the shape
+        // rather than a gap: the profile casts rays from the outline's AREA CENTROID, and a C-section's
+        // centroid falls in the open mouth cavity — outside the steel — so no ray finds a boundary.
+        // MEASURED on this fixture (not assumed): the centroid-ray helper throws
+        // "found no boundary - the ring is not a simple closed polygon". The old code turned that throw
+        // into a silent fall-through to the 360-ray scan (+313 s); the profile is now simply absent.
+        // Every open profile therefore carries no support widths, and a consumer must not require them.
+        Assert.Empty(channelOpen.OuterWidths);
 
         // No ray was cast: "scan progress" is the per-ray heartbeat and is emitted only by a real scan.
         Assert.DoesNotContain(evidence, e => e.Contains("scan progress", StringComparison.Ordinal));
-        // ... and the verdict came from a cut, not from a face-count screen.
+        // ... and the measurement came from the contour cut, not from a face-count screen or the ray path.
+        // NOTE: the open arm RETURNS before PartRecognizer writes its `sectionSource=` token, so that
+        // token is legitimately absent here. The `openProfile=` line is the proof: only the contour
+        // cut's own classifier can compose it.
+        Assert.DoesNotContain(evidence, e =>
+            e.Contains("sectionSource=rayFallback", StringComparison.Ordinal));
         Assert.Contains(evidence, e =>
-            e.Contains("sectionSource=contour", StringComparison.Ordinal) &&
-            e.Contains("verdict", StringComparison.Ordinal));
+            e.StartsWith("openProfile=Channel", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void P1_L_angle_terminates_on_the_contour_verdict_in_seconds()
+    public void P1_L_angle_terminates_as_a_MEASURED_open_profile_in_seconds()
     {
-        // Same defect, same fix, different geometry: the angle measured 440 s before this phase.
+        // Same defect, same fix, different geometry: the angle measured 440 s before the contour verdict
+        // landed. Phase 3 turns that verdict into DATA — the part is now Observed with a measurement
+        // attached instead of being refused, which is what lets the domain see its numbers.
         string path = Fixture("L Profile", "STEP", "P1-L L110X110X9(1)[11].step");
         (PartObservation observation, TimeSpan elapsed, string[] evidence) = Observe(path);
 
@@ -406,20 +423,26 @@ public sealed class OpenSectionVerdictTests : IDisposable
             $"the L angle took {elapsed.TotalSeconds:F1} s; the 360-ray fallback measured 440 s on this " +
             "part and the contour reader settles it in ~0.04 s");
 
-        Assert.Equal(RecognitionStatus.MeasurementFailed, observation.Status);
+        // CONTRACT CHANGED (Phase 3): was MeasurementFailed with a null section. An open profile is now
+        // a MEASUREMENT, so the status is Observed and the numbers ride on the observation itself.
+        Assert.Equal(RecognitionStatus.Observed, observation.Status);
         Assert.Null(observation.Section);
 
-        // Same reversal as the channel above: the verdict stays, the text now carries the measurement.
-        string reason = observation.FailureReason!;
-        Assert.Contains("open", reason, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("MEASURED", reason, StringComparison.Ordinal);
-        Assert.Contains("110.000", reason, StringComparison.Ordinal);
-        Assert.Contains("9.000", reason, StringComparison.Ordinal);
+        OpenSectionObservation open = observation.OpenSection!;
+        Assert.Equal("ANGLE", open.Family);
+        Assert.Equal(110.000, open.HeightMm, 0.01);
+        Assert.Equal(9.000, open.FlangeThicknessMm, 0.01);
 
+        // An angle has NO web, and absence must never be spelled as a measured zero.
+        Assert.Null(open.WebThicknessMm);
+        Assert.True(observation.HasExactlyOneSectionKind);
+
+        // The ray scan is what this phase exists to avoid, so its absence is the real assertion.
         Assert.DoesNotContain(evidence, e => e.Contains("scan progress", StringComparison.Ordinal));
-        Assert.Contains(evidence, e =>
-            e.Contains("sectionSource=contour", StringComparison.Ordinal) &&
-            e.Contains("verdict", StringComparison.Ordinal));
+
+        // The centroid-ray support profile is IMPOSSIBLE for this section (the area centroid sits in the
+        // notch, outside the steel), so the profile is legitimately absent rather than fabricated.
+        Assert.Empty(open.OuterWidths);
     }
 
     // ============================================== 4. the regression this phase must not break

@@ -31,7 +31,9 @@ public class OpenSectionProtocolTests
         FlangeThicknessMm: 7.789,
         TaperDeg: 6.070,
         ClearSpanMm: 76.355,
-        OuterWidths: Enumerable.Repeat(80.0, Samples).ToArray(),
+        // EMPTY, because an open profile's centroid sits in the mouth cavity and a support ray from it
+        // finds no boundary. Measured on both real fixtures.
+        OuterWidths: Array.Empty<double>(),
         StationMm: 430.0);
 
     /// <summary>An equal-leg angle: no web, so the field is ABSENT rather than zero.</summary>
@@ -43,7 +45,7 @@ public class OpenSectionProtocolTests
         FlangeThicknessMm: 9.000,
         TaperDeg: 0.0,
         ClearSpanMm: 101.000,
-        OuterWidths: Enumerable.Repeat(110.0, Samples).ToArray(),
+        OuterWidths: Array.Empty<double>(),
         StationMm: 850.0);
 
     private static byte[] ResponseWith(
@@ -86,7 +88,7 @@ public class OpenSectionProtocolTests
         Assert.Equal(45.000, s.WidthMm, 3);
         Assert.Equal(5.500, s.WebThicknessMm!.Value, 3);
         Assert.Equal(6.070, s.TaperDeg, 3);
-        Assert.Equal(Samples, s.OuterWidths.Length);
+        Assert.Empty(s.OuterWidths);
 
         // The record has no inner array at all — the compile-time half of "an open section has no bore".
         Assert.Null(s.GetType().GetProperty("InnerWidths"));
@@ -136,8 +138,13 @@ public class OpenSectionProtocolTests
     /// The OUTER profile stays on the closed-section contract: it is how a section is compared, and an
     /// open profile is sampled on exactly the same basis. A short array is structurally invalid.
     /// </summary>
+    /// <summary>
+    /// An open section's outer profile is either ABSENT (the normal case — see the fixture measurement)
+    /// or the full 360 samples. A partial array is neither and is rejected, so relaxing "must be 360"
+    /// to "may be empty" did not relax it to "anything goes".
+    /// </summary>
     [Fact]
-    public void An_open_section_with_a_short_outer_profile_is_a_violation()
+    public void An_open_section_with_a_PARTIAL_outer_profile_is_a_violation()
     {
         OpenSectionWireDto shortOuter = Channel() with { OuterWidths = new[] { 80.0, 80.0 } };
 
@@ -145,7 +152,19 @@ public class OpenSectionProtocolTests
             ResponseWith("U/P1#1", open: shortOuter), "corr-open", new[] { "U/P1#1" });
 
         Assert.False(v.IsSuccess);
-        Assert.Contains(v.Failures, f => f.Message.Contains("exactly 360", StringComparison.Ordinal));
+        Assert.Contains(v.Failures, f => f.Message.Contains("must be EMPTY", StringComparison.Ordinal));
+    }
+
+    /// <summary>When the profile IS present it must still be the full closed-section basis.</summary>
+    [Fact]
+    public void An_open_section_carrying_a_full_outer_profile_is_valid()
+    {
+        OpenSectionWireDto full = Channel() with { OuterWidths = Enumerable.Repeat(80.0, Samples).ToArray() };
+
+        ProtocolValidationResult v = ResponseValidator.Validate(
+            ResponseWith("U/P1#1", open: full), "corr-open", new[] { "U/P1#1" });
+
+        Assert.True(v.IsSuccess, string.Join(" | ", v.Failures.Select(f => f.Message)));
     }
 
     [Fact]

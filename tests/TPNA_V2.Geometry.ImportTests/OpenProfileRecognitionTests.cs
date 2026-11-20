@@ -460,11 +460,14 @@ public sealed class OpenProfileRecognitionTests : IDisposable
 
         System.Collections.Immutable.ImmutableArray<string> evidence = observation.Evidence;
 
-        string reason = observation.FailureReason ?? "(no reason)";
-        Assert.Contains("open profile", reason, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("80.000", reason, StringComparison.Ordinal);
-        Assert.Contains("45.000", reason, StringComparison.Ordinal);
-        Assert.Contains("5.500", reason, StringComparison.Ordinal);
+        // Phase 3: the channel is now a MEASUREMENT (Observed) rather than a refusal, so the numbers ride
+        // on the observation instead of in a failure reason. Same measured basis, asserted literally.
+        Assert.Equal(TPNA_V2.Geometry.Mapping.RecognitionStatus.Observed, observation.Status);
+        OpenSectionObservation open = observation.OpenSection!;
+        Assert.Equal("CHANNEL", open.Family);
+        Assert.Equal(80.000, open.HeightMm, 0.01);
+        Assert.Equal(45.000, open.WidthMm, 0.01);
+        Assert.Equal(5.500, open.WebThicknessMm!.Value, 0.01);
 
         // THE WIRING ITSELF. Everything above can be satisfied by ContourSectionReader.TryClassify's own
         // "open profile" refusal, which composes the same measured text - so mutating the PartRecognizer
