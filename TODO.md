@@ -139,10 +139,12 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
       measured, carried across the wire, past the validator and through the mapper, and refused **with its
       numbers**: `CHANNEL 80.000 x 45.000 mm, thickness 7.789, taper 6.070°, clear span 76.355` (1.6 s) and
       `ANGLE 110.000 x 110.000, thickness 9.000, clear span 101.000` (1.4 s). Closed tubes byte-identical.
-- [ ] **Open profiles are PLACED as of `5313d1f` (Phase 3c) — but each fixture splits into TWO groups
-      carrying the SAME label, and the cause is measured.** The two clusters have **identical perimeter
-      and area to 1e-6 mm**, and a **180° rotation** of the normalised basis fits to **0.239 mm (U) /
-      0.377 mm (L)**, while the comparator's best non-rotated fit is **41.6 mm / 49.4 mm**. So they are
+- [ ] **Each fixture splits into TWO grouping clusters carrying the SAME label, and the cause is
+      measured.** (Open profiles now PLACE and EXPORT — Phase 3c `5313d1f`, Phase 4 `104a8b1` — so this
+      is now purely a grouping-quality defect, not a blocker.) The two clusters have **identical
+      perimeter and area to 1e-6 mm**, and a **180° rotation**
+      of the normalised basis fits to **0.239 mm (U) / 0.377 mm (L)**, while the comparator's best
+      non-rotated fit is **41.6 mm / 49.4 mm**. So they are
       the same shape rotated 180°, and `OpenContourEquivalence` misses it because it searches only
       `±PhaseWindowSamples` (**2 samples**) while the rotation needs a **216-sample (U) / 176-sample (L)**
       shift. Two things to decide, and they are separate: (a) widen the phase search to the full circle —
