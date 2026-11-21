@@ -124,7 +124,26 @@ public sealed record OpenSectionWireDto(
     double ClearSpanMm,
     /// <summary>360-ray OUTER support widths, mm. Never accompanied by inner widths — there is no bore.</summary>
     double[] OuterWidths,
-    double StationMm);
+    double StationMm,
+    /// <summary>
+    /// The measured contour outline, FLAT: <c>[x0, y0, x1, y1, …]</c> in the section frame, mm — one
+    /// closed ring without a duplicated final point.
+    ///
+    /// <para><b>Why the raw measured loop and not the 360-outline basis.</b> The 360 resampled outline
+    /// is DERIVED, and re-normalising it is not idempotent: measured on the real fixtures, feeding an
+    /// identity's own <c>OutlineMm</c> back through
+    /// <see cref="Domain.OpenContourIdentity.TryCreate"/> moves points by up to 0.1467 mm (C80x8) and
+    /// 0.2091 mm (L110x110x9) — above the 0.1 mm rule — so a parent rebuilding from a 360 basis would
+    /// mint an identity that compares <c>Different</c> from the child's own. The RAW loop round-trips
+    /// bit-exactly (measured: byte-identical value, <c>Equivalent</c>), so each end derives the same
+    /// basis from the same evidence.</para>
+    ///
+    /// <para><b>Still evidence, never identity.</b> It is coordinates, not a canonical form: the
+    /// parent mints the identity through the domain's one authorised factory, exactly as it does for a
+    /// closed section's width arrays. <see cref="RecognitionProtocol.CanonicalFormPrefix"/> may not
+    /// appear anywhere in it.</para>
+    /// </summary>
+    double[]? LoopMm = null);
 
 /// <summary>One end of a part, primitive form of <see cref="EndObservation"/>.</summary>
 /// <param name="Kind">"SQUARE" | "MITER" | "COMPLEX" | "REVIEW_REQUIRED".</param>

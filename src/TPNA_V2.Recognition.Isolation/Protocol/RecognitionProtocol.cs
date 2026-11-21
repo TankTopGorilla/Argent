@@ -17,8 +17,13 @@ public static class RecognitionProtocol
     /// response whose <see cref="RecognitionResponse.ProtocolVersion"/> differs (a
     /// <see cref="ProtocolViolationCode.VersionMismatch"/>). Bump this whenever the shape or
     /// semantics of the DTOs change.
+    ///
+    /// <para><b>v2</b> added <see cref="OpenSectionWireDto.LoopMm"/> — the measured open-profile
+    /// outline. A v1 worker does not send it, so an open part from a stale worker would arrive with no
+    /// identity basis; rejecting the version makes that a loud protocol failure instead of a part that
+    /// silently cannot group.</para>
     /// </summary>
-    public const string ProtocolVersion = "tpna-recognition-v1";
+    public const string ProtocolVersion = "tpna-recognition-v2";
 
     /// <summary>
     /// Max response size in bytes. Justification: a response carries two 360-double support-width

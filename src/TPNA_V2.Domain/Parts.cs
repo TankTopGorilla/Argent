@@ -20,10 +20,11 @@ public sealed record ImportedPartDefinition
     public EndCut RightEnd { get; }
 
     /// <summary>
-    /// VERIFIED contour-equivalence identity from the future geometry adapter;
-    /// null = unknown, in which case the part is never silently grouped.
+    /// VERIFIED contour proof from the future geometry adapter: either a closed tube's support-width
+    /// profile or an open profile's measured outline (see <see cref="ContourProof"/>). null = unknown,
+    /// in which case the part is never silently grouped.
     /// </summary>
-    public ContourIdentity? Contour { get; }
+    public ContourProof? Contour { get; }
 
     /// <summary>
     /// Measured axial length (mm) along the stock axis. Null = not established, in which
@@ -51,7 +52,7 @@ public sealed record ImportedPartDefinition
         ProfileData profile,
         EndCut leftEnd,
         EndCut rightEnd,
-        ContourIdentity? contour,
+        ContourProof? contour,
         double? lengthMm = null,
         EndProfile? leftProfile = null,
         EndProfile? rightProfile = null)

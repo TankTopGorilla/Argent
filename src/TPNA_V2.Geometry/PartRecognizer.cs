@@ -797,9 +797,42 @@ public static class PartRecognizer
                         outer = w;
                     }
 
+                    // ENDS: kind and normal angle ARE measurable for an open profile — they come from
+                    // the cut faces, not from a section support contour. Only the 360 axial profile is
+                    // unmeasured, and AnalyzeEnds is called with no section widths so it fails closed on
+                    // the profile rather than inventing one (measured: note='no measured 360-sample
+                    // section contour was supplied'). A missing end is never fabricated: if the call
+                    // throws, the observation carries no end and the mapper reports review, as before.
+                    (EndObservation? EndA, EndObservation? EndB) openEnds;
+                    try
+                    {
+                        var (measuredA, measuredB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+                        openEnds = (measuredA, measuredB);
+                        evidence.Add($"openEnds: A={measuredA.Kind}{AngleText(measuredA)} " +
+                                     $"B={measuredB.Kind}{AngleText(measuredB)} " +
+                                     $"(kind and angle are measured from the cut faces; the 360 axial " +
+                                     $"profile is UNMEASURED because an open section has no support contour)");
+                    }
+                    catch (NativeEnvironmentException)
+                    {
+                        throw; // environment failure — never folded into a geometry verdict
+                    }
+                    catch (Exception ex)
+                    {
+                        openEnds = (null, null);
+                        evidence.Add($"openEnds=unmeasured ({ex.GetType().Name}: {ex.Message}) — ends go to " +
+                                     "review rather than being assumed square");
+                    }
+
                     openMeasurement = new PartObservation(
+                        // The ends are RECOGNISER-MEASURED, not absent: AnalyzeEnds is asked for the
+                        // kind and normal angle of each cut face, which needs no section support
+                        // contour. Only the 360-sample axial PROFILE is omitted, because it is solved
+                        // against a section contour an open profile cannot produce (the area centroid
+                        // sits outside the steel). Withholding the whole end would report a
+                        // measured MITER as "requires review" and block the part at the binding gate.
                         path, format, RecognitionStatus.Observed, null,
-                        null, null, null, true, null, span, evidence.ToImmutable())
+                        null, openEnds.EndA, openEnds.EndB, true, null, span, evidence.ToImmutable())
                     {
                         OpenSection = new OpenSectionObservation(
                             Family: openProfile.Family == ContourSectionReader.FamilyChannel
@@ -814,7 +847,16 @@ public static class PartRecognizer
                             TaperDeg: openProfile.TaperDeg,
                             ClearSpanMm: openProfile.ClearSpanMm,
                             OuterWidths: outer,
-                            StationMm: tMin + 0.5 * span),
+                            StationMm: tMin + 0.5 * span)
+                        {
+                            // THE IDENTITY BASIS: the measured outline of the section's single loop.
+                            // Carried as raw points, not resampled — the parent normalises it exactly
+                            // once, through OpenContourIdentity.TryCreate, so both processes derive the
+                            // same basis from the same evidence. Re-normalising a 360 resample is not
+                            // idempotent (measured drift 0.1467-0.2091 mm, past the 0.1 mm rule).
+                            LoopMm = ImmutableArray.CreateRange(
+                                mid.Contour!.Loops[0].Points.Select(p => (X: p.U, Y: p.V))),
+                        },
                     };
                     return ContourAttempt.Measured;
                 }

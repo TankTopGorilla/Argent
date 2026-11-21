@@ -207,9 +207,32 @@ internal static class Program
             OpenSection = o.OpenSection is null ? null : ToWireOpenSection(o.OpenSection),
         };
 
+    /// <summary>
+    /// Wire projection of an open profile. The measured LOOP is flattened to x,y pairs and carried
+    /// verbatim: it is the identity basis, and the parent mints the identity from exactly these
+    /// coordinates (see <see cref="OpenSectionWireDto.LoopMm"/> for why the raw loop and not the 360
+    /// resample). Absent (not measured) stays absent, never an empty ring standing in for one.
+    /// </summary>
     private static OpenSectionWireDto ToWireOpenSection(OpenSectionObservation s) =>
         new(s.Family, s.HeightMm, s.WidthMm, s.WebThicknessMm, s.FlangeThicknessMm,
-            s.TaperDeg, s.ClearSpanMm, s.OuterWidths, s.StationMm);
+            s.TaperDeg, s.ClearSpanMm, s.OuterWidths, s.StationMm,
+            LoopMm: Flatten(s.LoopMm));
+
+    /// <summary>Points → flat <c>[x0, y0, x1, y1, …]</c>; an absent/empty loop stays null.</summary>
+    private static double[]? Flatten(ImmutableArray<(double X, double Y)> loop)
+    {
+        if (loop.IsDefaultOrEmpty)
+            return null;
+
+        var flat = new double[loop.Length * 2];
+        for (int i = 0; i < loop.Length; i++)
+        {
+            flat[2 * i] = loop[i].X;
+            flat[2 * i + 1] = loop[i].Y;
+        }
+
+        return flat;
+    }
 
     private static SectionWireDto ToWireSection(SectionObservation s) =>
         new(s.Family, s.D1Mm, s.D2Mm, s.Wall1Mm, s.Wall2Mm, s.ProfileAngleDeg,

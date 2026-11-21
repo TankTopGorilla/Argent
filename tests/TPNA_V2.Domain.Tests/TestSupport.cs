@@ -24,6 +24,55 @@ internal static class TestSupport
     public static readonly ContourIdentity ContourPipe269 = SyntheticContour(12);
     public static readonly ContourIdentity ContourX = SyntheticContour(13);
 
+    // ---- PHASE 3c: OPEN profile fixtures -------------------------------------------------------
+    // Synthetic outlines, the same literal geometry the Phase 1 identity tests use. Issued through
+    // the production factory, so the fixtures cannot drift from what the domain accepts.
+    // The real customer parts are measured through the CAD path; these are for the pure-domain rules.
+
+    /// <summary>C 80x8 channel outline in mm: 80 tall, 35 flange, 8 thick, CCW from the web corner.</summary>
+    public static readonly OpenContourIdentity C80x8OpenContour = OpenContour(C80x8Loop);
+
+    /// <summary>L 110x110x9 equal-leg angle outline in mm, 9 thick, CCW from the corner.</summary>
+    public static readonly OpenContourIdentity L110x110x9OpenContour = OpenContour(L110x110x9Loop);
+
+    /// <summary>The C 80x8 outline as a point list.</summary>
+    public static System.Collections.Immutable.ImmutableArray<(double X, double Y)> C80x8Loop =>
+        Loop(0, 0, 35, 0, 35, 8, 8, 8, 8, 72, 35, 72, 35, 80, 0, 80);
+
+    /// <summary>The L 110x110x9 outline as a point list.</summary>
+    public static System.Collections.Immutable.ImmutableArray<(double X, double Y)> L110x110x9Loop =>
+        Loop(0, 0, 110, 0, 110, 9, 9, 9, 9, 110, 0, 110);
+
+    /// <summary>Issues an open identity from an outline, failing the TEST (not the caller) on refusal.</summary>
+    public static OpenContourIdentity OpenContour(
+        System.Collections.Immutable.ImmutableArray<(double X, double Y)> loop)
+    {
+        if (!OpenContourIdentity.TryCreate(
+                System.Collections.Immutable.ImmutableArray.Create(loop),
+                out OpenContourIdentity? identity, out string? refusal))
+        {
+            throw new InvalidOperationException("test fixture outline refused: " + refusal);
+        }
+
+        return identity;
+    }
+
+    /// <summary>Verified OPEN profile data for a channel or angle of the given measured dimensions.</summary>
+    public static ProfileData VerifiedOpen(
+        SectionShape shape, decimal heightMm, decimal widthMm, decimal? webMm,
+        decimal flangeMm, decimal taperDeg, decimal clearSpanMm) =>
+        new(new MeasuredProfile(shape, new OpenProfileDimensions(
+                heightMm, widthMm, webMm, flangeMm, taperDeg, clearSpanMm)),
+            correction: null,
+            ProfileValidationStatus.Verified);
+
+    private static System.Collections.Immutable.ImmutableArray<(double X, double Y)> Loop(params double[] xy)
+    {
+        var builder = System.Collections.Immutable.ImmutableArray.CreateBuilder<(double X, double Y)>(xy.Length / 2);
+        for (int i = 0; i < xy.Length; i += 2) builder.Add((xy[i], xy[i + 1]));
+        return builder.MoveToImmutable();
+    }
+
     /// <summary>
     /// TEST-ONLY synthetic section contour. The integer discriminator shifts the whole
     /// support-width profile by exactly that many millimetres, so two different
@@ -63,7 +112,7 @@ internal static class TestSupport
         ProfileData profile,
         EndCut? left = null,
         EndCut? right = null,
-        ContourIdentity? contour = null,
+        ContourProof? contour = null,
         double? lengthMm = null,
         EndProfile? leftProfile = null,
         EndProfile? rightProfile = null) =>

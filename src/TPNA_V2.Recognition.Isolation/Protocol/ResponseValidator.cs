@@ -337,6 +337,63 @@ public static class ResponseValidator
         {
             failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
                 "Open section taper and station must be finite."));
+            return;
+        }
+
+        ValidateOpenLoop(section.LoopMm, failures);
+    }
+
+    /// <summary>
+    /// Structural check of the measured OPEN profile outline: the open section's identity basis.
+    ///
+    /// <para><b>Required, not optional.</b> A CHANNEL/ANGLE payload without a loop cannot be identified
+    /// at all — an open profile has no bore, so its width profile is blind to the mouth (measured: a
+    /// C80x8 and its own bounding rectangle differ by 0.0000 mm on that basis), and the only proof left
+    /// is the outline. Accepting a loop-less open payload would hand the parent a part that must be
+    /// refused at grouping, which is the review row this phase exists to remove. So it is a violation,
+    /// mirroring the existing "a CHANNEL must carry a web" rule: the field is part of the contract, not
+    /// a nicety.</para>
+    ///
+    /// <para>Shape rules only here — flat and even-length, at least 3 ring points, every coordinate
+    /// finite. Whether the ring encloses area is <see cref="Domain.OpenContourIdentity.TryCreate"/>'s
+    /// question (a degenerate ring is refused there, with a message an operator can act on); the
+    /// validator's job is to say the payload is unusable, never to judge the geometry.</para>
+    /// </summary>
+    private static void ValidateOpenLoop(double[]? loopMm, List<ProtocolViolation> failures)
+    {
+        const int MinPoints = 3;
+
+        if (loopMm is null || loopMm.Length == 0)
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                "An open section must carry its measured contour loop (LoopMm): an open profile has no " +
+                "bore, so its outline is the only basis that can identify it."));
+            return;
+        }
+
+        if (loopMm.Length % 2 != 0)
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                $"Open section loop must be flat x,y pairs, so its length must be even (got {loopMm.Length})."));
+            return;
+        }
+
+        int points = loopMm.Length / 2;
+        if (points < MinPoints)
+        {
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                $"Open section loop has {points} point(s); a closed ring needs at least {MinPoints}."));
+            return;
+        }
+
+        foreach (double v in loopMm)
+        {
+            if (!double.IsFinite(v))
+            {
+                failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
+                    "Open section loop coordinates must be finite — a non-finite point is not a measurement."));
+                return;
+            }
         }
     }
 

@@ -58,6 +58,12 @@ public static class WireObservations
     /// <summary>
     /// Wire → observation for an open profile. No wall and no inner widths exist to map: an open section
     /// has no bore, and <see cref="OpenSectionObservation"/> has no field for either.
+    ///
+    /// <para><b>The loop is carried verbatim, not rebuilt or resampled.</b> It is the measured outline —
+    /// the identity basis — and the parent mints the identity from exactly these coordinates, so the
+    /// parent's basis is the child's. Re-normalising here (e.g. resampling to the 360 outline) would
+    /// introduce a SECOND derivation: measured on the real fixtures, re-feeding an identity's own
+    /// outline moves points by up to 0.2091 mm, past the 0.1 mm comparison rule.</para>
     /// </summary>
     private static OpenSectionObservation ToOpenSection(OpenSectionWireDto s) => new(
         s.Family,
@@ -68,7 +74,25 @@ public static class WireObservations
         s.TaperDeg,
         s.ClearSpanMm,
         s.OuterWidths ?? Array.Empty<double>(),
-        s.StationMm);
+        s.StationMm)
+    {
+        LoopMm = ToLoop(s.LoopMm),
+    };
+
+    /// <summary>
+    /// Flat <c>[x0, y0, x1, y1, …]</c> → points. Null/empty stays EMPTY (default), never a fabricated
+    /// ring: "not measured" must reach the domain as absence so the part goes to review.
+    /// </summary>
+    private static ImmutableArray<(double X, double Y)> ToLoop(double[]? flat)
+    {
+        if (flat is null || flat.Length < 2)
+            return ImmutableArray<(double X, double Y)>.Empty;
+
+        var builder = ImmutableArray.CreateBuilder<(double X, double Y)>(flat.Length / 2);
+        for (int i = 0; i + 1 < flat.Length; i += 2)
+            builder.Add((flat[i], flat[i + 1]));
+        return builder.MoveToImmutable();
+    }
 
     /// <summary>Name-based, case-insensitive status parse; <paramref name="recognized"/> is
     /// false for null/numeric/unknown strings (Enum.TryParse would accept "7").</summary>

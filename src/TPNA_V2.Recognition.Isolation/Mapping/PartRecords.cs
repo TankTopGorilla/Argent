@@ -116,13 +116,30 @@ public sealed record SectionObservation(
 /// Contour-equivalence evidence for one part. The identity is present ONLY when this part's
 /// own section was measurable and prismatic (see ContourEvidence); null means "not
 /// established" and the part must go to review instead of grouping. Pairwise equivalence
-/// between two identities is decided later by ContourEquivalence — never by comparing
-/// these records, and never by batch-scoped membership.
+/// between two identities is decided later by ContourEquivalence (closed) or
+/// OpenContourEquivalence (open) — never by comparing these records, and never by
+/// batch-scoped membership.
+///
+/// <para><b>Exactly one identity slot is ever filled.</b> <see cref="Identity"/> carries a closed
+/// tube's support-width profile; <see cref="OpenIdentity"/> carries an open profile's measured
+/// outline. An open section has no bore, so a <see cref="ContourIdentity"/> cannot be minted for one
+/// (its constructor demands equal-length outer and inner arrays) and <see cref="Identity"/> is null
+/// there; a closed section never fills <see cref="OpenIdentity"/>. The two are different kinds of
+/// measurement, and <see cref="Domain.ContourProof.TryCreate"/> is where the pairing is enforced when
+/// the domain definition is built.</para>
 /// </summary>
 public sealed record ContourEvidenceRecord(
     ContourIdentity? Identity,
     string Reason,
-    string CanonicalForm);
+    string CanonicalForm)
+{
+    /// <summary>
+    /// The measured OPEN profile outline identity, when this part has one. Null for a closed section
+    /// and for any part whose contour was not established. Init-only so every existing construction
+    /// site keeps its arity and a closed part cannot acquire an open identity by accident.
+    /// </summary>
+    public OpenContourIdentity? OpenIdentity { get; init; }
+}
 
 /// <summary>
 /// A measured OPEN profile (channel or angle) as it crosses the process boundary.
@@ -156,10 +173,33 @@ public sealed record OpenSectionObservation(
     /// <summary>
     /// 360-ray OUTER support widths, same convention as <see cref="SectionObservation.OuterWidths"/>.
     /// Outer only: an open section has no bore, so there is no inner profile and this record carries none.
+    /// <b>Legitimately EMPTY for a real open profile</b>: the support profile casts rays from the
+    /// outline's AREA CENTROID, which for a channel sits in the mouth cavity and for an angle in the
+    /// notch — OUTSIDE the steel — so a ray finds no boundary. Measured on both real fixtures: 0
+    /// samples, not 360. It is evidence only and is NEVER the open identity basis (a channel and its
+    /// bounding rectangle have identical width profiles — measured difference 0.000 mm).
     /// </summary>
     double[] OuterWidths,
     /// <summary>Absolute station along the stock axis where this was sampled, mm.</summary>
-    double StationMm);
+    double StationMm)
+{
+    /// <summary>
+    /// The measured contour outline, in the section frame, mm — one closed ring WITHOUT a duplicated
+    /// final point.
+    ///
+    /// <para><b>This is the open profile's identity basis.</b> <see cref="OpenContourIdentity"/>
+    /// normalises it (CCW, area centroid at the origin, 360 equal-arc samples anchored at the extremal
+    /// +X vertex) and <see cref="OpenContourEquivalence"/> compares it pointwise against that basis.
+    /// The outline is the only basis that can see the mouth: the width profile cannot (see
+    /// <see cref="OuterWidths"/>).</para>
+    ///
+    /// <para>Empty means "not measured": no open identity can be issued and the part must go to
+    /// review rather than acquire a fabricated section. Init-only so every existing construction site
+    /// keeps its arity.</para>
+    /// </summary>
+    public ImmutableArray<(double X, double Y)> LoopMm { get; init; } =
+        ImmutableArray<(double X, double Y)>.Empty;
+}
 
 /// <summary>Everything measured from one real file, with review evidence.</summary>
 public sealed record PartObservation(

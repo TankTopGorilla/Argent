@@ -248,7 +248,14 @@ public static class PrototypeRunner
             warnings.Add(warning);
     }
 
-    private static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)
+    /// <summary>
+    /// The binding facts for one definition. <b>Internal, not private:</b> this is the seam a test can
+    /// reach without a recognition worker (same reasoning as <see cref="AddMirrorWarnings"/>). Its
+    /// absence for open profiles was invisible — <c>OpenProfileDimensions</c> matched neither
+    /// <c>case</c>, so <c>min</c> and <c>wall</c> stayed null and <see cref="BindingRule.WallPlausible"/>
+    /// failed every channel and angle regardless of how well they measured.
+    /// </summary>
+    internal static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)
     {
         MeasuredProfile effective = definition.Profile.Effective;
         double? min = null;
@@ -262,6 +269,19 @@ public static class PrototypeRunner
             case PipeProfileDimensions pipe:
                 min = (double)pipe.OutsideDiameterMm;
                 wall = (double)pipe.WallThicknessMm;
+                break;
+
+            // An OPEN section has no wall and no bore: OpenProfileDimensions deliberately carries
+            // neither. The binding rule wants to know "is the material thin enough for this section",
+            // and for an open profile the measurable analogue is the THINNEST measured member (its
+            // flange/leg, or its web when that is thinner) against the SMALLEST overall extent. That is
+            // a real measurement, not a fabricated wall — the domain type stays wall-free and the
+            // number used here is min(flange, web), both measured at mid-depth.
+            case OpenProfileDimensions open:
+                min = (double)Math.Min(open.HeightMm, open.WidthMm);
+                wall = (double)(open.WebThicknessMm is { } web
+                    ? Math.Min(open.FlangeThicknessMm, web)
+                    : open.FlangeThicknessMm);
                 break;
         }
 
@@ -347,7 +367,18 @@ public static class PrototypeRunner
             outcome.Result.ConsumedByLength);
     }
 
-    private static string CrossSectionLabel(CrossSectionIdentity identity)
+    /// <summary>
+    /// The job/report label for a cross-section identity, e.g. "Channel 80x45x7.789w5.5".
+    ///
+    /// <para><b>Every family names itself; nothing falls through to "?".</b> A catch-all here is how
+    /// unlike shapes start sharing a label (and, read by a human, start looking like the same job). The
+    /// three dimension kinds are exhaustive by type, so the final arm is a throw: reaching it is a real
+    /// defect, not a formatting preference.</para>
+    ///
+    /// <para><b>Internal, not private:</b> a test seam, like <see cref="FactsOf"/>, so the open arm can be
+    /// asserted without a recognition worker.</para>
+    /// </summary>
+    internal static string CrossSectionLabel(CrossSectionIdentity identity)
     {
         string dimensions = identity.Dimensions switch
         {
@@ -358,7 +389,17 @@ public static class PrototypeRunner
             PipeProfileDimensions pipe =>
                 $"{pipe.OutsideDiameterMm.ToString("0.####", CultureInfo.InvariantCulture)}x" +
                 $"{pipe.WallThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}",
-            _ => "?",
+
+            // An open profile has no wall, so its label states the extent pair plus the flange — the two
+            // numbers a machinist works from. A web is appended only when there IS one, so a channel is
+            // never labelled as though it were an angle of the same size.
+            OpenProfileDimensions open =>
+                $"{Math.Max(open.WidthMm, open.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{Math.Min(open.WidthMm, open.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{open.FlangeThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}" +
+                (open.WebThicknessMm is { } web
+                    ? "w" + web.ToString("0.####", CultureInfo.InvariantCulture)
+                    : string.Empty),
         };
 
         return $"{identity.Shape} {dimensions}";

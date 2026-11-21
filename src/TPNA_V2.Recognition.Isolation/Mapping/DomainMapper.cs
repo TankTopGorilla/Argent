@@ -29,17 +29,13 @@ public static class DomainMapper
         // on OpenSection, so Section is legitimately null and the generic guard would swallow it into
         // "no section measurement" — which is exactly what happened on the real fixture run.
         //
-        // It is MAPPED AND REFUSED, with its measured dimensions preserved as evidence. A deliberate,
-        // named gap rather than a bug: the domain can now HOLD an open section
-        // (`SectionShape.Channel`/`Angle`), but the nester still groups by closed-tube invariants, so
-        // placing one is the next phase. Refusing here is what keeps that honest.
+        // PHASE 3c: an open profile now becomes a PLACED part. The definition is built from
+        // OpenProfileDimensions (no wall — the dimension type has no such property, deliberately) plus the
+        // measured OUTLINE proof. The old text ("the nesting kernel groups only closed tubes") described
+        // the previous phase's limitation and would now be a false statement about a part that is placed.
         if (observation.OpenSection is { } open)
         {
-            return new RecognitionOutcome(observation, null,
-                $"open profile measured as {open.Family} {open.HeightMm:F3} x {open.WidthMm:F3} mm " +
-                $"(thickness {open.FlangeThicknessMm:F3} mm, taper {open.TaperDeg:F3} deg, " +
-                $"clear span {open.ClearSpanMm:F3} mm) — a supported open section, but the nesting kernel " +
-                "groups only closed tubes today, so it is not placed rather than placed wrongly");
+            return MapOpen(observation, open, id, name);
         }
 
         if (observation.Section is null)
@@ -96,6 +92,106 @@ public static class DomainMapper
         string? review = contour is null
             ? "contour equivalence not established (" + (observation.Contour?.Reason ?? "no evidence") + ") — do not group"
             : null;
+
+        return new RecognitionOutcome(observation, definition, review);
+    }
+
+    /// <summary>
+    /// Builds the definition for a measured OPEN profile (channel or angle).
+    ///
+    /// <para><b>What is deliberately absent.</b> No wall, no inner width, and no closed contour identity.
+    /// An open section has no bore, so a wall is not "unknown" — it does not exist, and
+    /// <see cref="OpenProfileDimensions"/> has no property for one. Adding a wall to make a downstream
+    /// rule pass would fabricate the single value this phase exists to keep out.</para>
+    ///
+    /// <para><b>Ends are carried from the measurement, not fabricated.</b> The recogniser measures each
+    /// end's KIND and normal angle from the cut faces (measured on both real fixtures: MITER with the true
+    /// angle at both ends); only the 360 axial PROFILE is absent, because it is solved against a section
+    /// support contour that an open profile cannot produce. So the ends are real observations and are
+    /// mapped normally; the end PROFILE falls back to the conservative constant through
+    /// <see cref="MapProfile"/>'s existing rule, which places material exactly at the datum and can never
+    /// under-reserve an advance. An absent end observation still maps to review-required, as always.</para>
+    ///
+    /// <para><b>Verified, and only when the geometry was actually proven.</b> The runner requires
+    /// <see cref="ProfileValidationStatus.Verified"/> to place anything, and that status is earned here by
+    /// having a measured open profile AND a minted outline identity. Without the outline there is no
+    /// proof, so the part goes to review with the reason instead of being placed unproven.</para>
+    /// </summary>
+    private static RecognitionOutcome MapOpen(
+        PartObservation observation, OpenSectionObservation open, PartDefinitionId id, string name)
+    {
+        if (observation.Status != RecognitionStatus.Observed)
+        {
+            // Defensive: ToOutcome already returned for a non-Observed status. An open measurement on a
+            // non-observed part would be incoherent (the validator rejects it), so never trust it.
+            return new RecognitionOutcome(observation, null,
+                $"recognition {observation.Status}: {observation.FailureReason}");
+        }
+
+        // The family vocabulary is exact and closed. A default here would silently place an unknown shape
+        // as a channel, so an unrecognised family is a named refusal instead.
+        SectionShape shape = open.Family switch
+        {
+            "CHANNEL" => SectionShape.Channel,
+            "ANGLE" => SectionShape.Angle,
+            _ => (SectionShape)(-1),
+        };
+
+        if (shape == (SectionShape)(-1))
+        {
+            return new RecognitionOutcome(observation, null,
+                $"open section family '{open.Family}' is not one of CHANNEL | ANGLE, so no profile is " +
+                "issued rather than a fabricated one");
+        }
+
+        // OpenProfileDimensions validates every value itself (positive extents/flange/clear span, positive
+        // web WHEN PRESENT). A NaN or non-positive measurement throws there; convert it into a review
+        // reason so a bad observation never crashes the run and never becomes a definition.
+        ProfileDimensions dimensions;
+        try
+        {
+            dimensions = new OpenProfileDimensions(
+                DomainValue.FromMillimeters(open.HeightMm),
+                DomainValue.FromMillimeters(open.WidthMm),
+                // An angle has NO web: the wire spells absence as null, and a measured zero must never be
+                // read as a web. NaN (the in-process spelling) is treated the same way.
+                open.WebThicknessMm is { } web && !double.IsNaN(web)
+                    ? DomainValue.FromMillimeters(web)
+                    : null,
+                DomainValue.FromMillimeters(open.FlangeThicknessMm),
+                DomainValue.FromMillimeters(open.TaperDeg),
+                DomainValue.FromMillimeters(open.ClearSpanMm));
+        }
+        catch (ArgumentException ex)
+        {
+            return new RecognitionOutcome(observation, null,
+                $"open section {open.Family} measured dimensions are not usable ({ex.Message}), so no " +
+                "profile is issued rather than a fabricated one");
+        }
+
+        var profile = new ProfileData(
+            new MeasuredProfile(shape, dimensions),
+            correction: null,
+            ProfileValidationStatus.Verified);
+
+        // The proof comes from the OUTLINE the adapter minted, never from the width profile (blind to the
+        // mouth) and never from the dimension scalars. Absence of it is a legitimate review state.
+        ContourProof? proof = observation.Contour?.OpenIdentity is { } openIdentity
+            ? new ContourProof.Open(openIdentity)
+            : null;
+
+        string? review = proof is null
+            ? "open section contour not established (" +
+              (observation.Contour?.Reason ?? "no outline evidence") + ") — do not group"
+            : null;
+
+        EndCut left = MapEnd(observation.EndA, "left end");
+        EndCut right = MapEnd(observation.EndB, "right end");
+
+        // Length is the measured axial span, never a cutting-list value (same rule as the tube path).
+        var definition = new ImportedPartDefinition(
+            id, name, observation.SourcePath, profile, left, right, proof, observation.LengthMm,
+            MapProfile(observation.EndA), MapProfile(observation.EndB));
 
         return new RecognitionOutcome(observation, definition, review);
     }

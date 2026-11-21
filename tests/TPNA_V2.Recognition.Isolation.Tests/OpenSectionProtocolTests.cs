@@ -34,7 +34,10 @@ public class OpenSectionProtocolTests
         // EMPTY, because an open profile's centroid sits in the mouth cavity and a support ray from it
         // finds no boundary. Measured on both real fixtures.
         OuterWidths: Array.Empty<double>(),
-        StationMm: 430.0);
+        StationMm: 430.0,
+        // PHASE 3c: the measured OUTLINE is the identity basis and is REQUIRED (see
+        // OpenSectionPlacementWireTests) — an open section has no bore, so no other basis can identify it.
+        LoopMm: C80x8LoopMm);
 
     /// <summary>An equal-leg angle: no web, so the field is ABSENT rather than zero.</summary>
     private static OpenSectionWireDto Angle() => new(
@@ -46,7 +49,20 @@ public class OpenSectionProtocolTests
         TaperDeg: 0.0,
         ClearSpanMm: 101.000,
         OuterWidths: Array.Empty<double>(),
-        StationMm: 850.0);
+        StationMm: 850.0,
+        LoopMm: L110x110x9LoopMm);
+
+    // ---- PHASE 3c outlines (flat x,y mm). The same literal geometry the Phase 1 identity tests use.
+
+    private static readonly double[] C80x8LoopMm =
+    {
+        0, 0, 35, 0, 35, 8, 8, 8, 8, 72, 35, 72, 35, 80, 0, 80,
+    };
+
+    private static readonly double[] L110x110x9LoopMm =
+    {
+        0, 0, 110, 0, 110, 9, 9, 9, 9, 110, 0, 110,
+    };
 
     private static byte[] ResponseWith(
         string id, SectionWireDto? closed = null, OpenSectionWireDto? open = null)
