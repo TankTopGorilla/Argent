@@ -135,10 +135,16 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
 - [x] ~~Phase 2 recognise open profiles~~ — **DONE (`991302e`)**: a channel and an equal-leg angle are
       now measured from side occupancy, not refused. Both stop at the **Domain**, which cannot hold an
       open section yet — that is Phase 3, and it is the last blocker before an open profile can nest.
-- [ ] **Phase 3 — Domain model and wire protocol.** `SectionShape` has no open-profile member
-      (`Profile.cs:17-21` is RoundPipe/RectangularTube/SigmaProfile), so a measured channel or angle is
-      rejected at the domain boundary. **This is the next dispatch** and the last structural blocker
-      between the product and nesting the profiles a fabricator actually buys.
+- [x] ~~Phase 3 — Domain model and wire protocol~~ — **DONE (`27d13ad` + `bbc1018`)**. An open section is
+      measured, carried across the wire, past the validator and through the mapper, and refused **with its
+      numbers**: `CHANNEL 80.000 x 45.000 mm, thickness 7.789, taper 6.070°, clear span 76.355` (1.6 s) and
+      `ANGLE 110.000 x 110.000, thickness 9.000, clear span 101.000` (1.4 s). Closed tubes byte-identical.
+- [ ] **Open profiles are still NOT placeable.** The kernel groups by closed-tube invariants. This is the
+      last structural gap: export + orientation first (open face DOWN, mirror = different part → review,
+      STEP only), then the kernel change that places one.
+- [ ] **The published copy is stale.** `publish/` was built 2026-11-18 22:50, before Phase 3a/3b. Republish
+      before any acceptance run — the worker carries its own `Geometry.dll`, so a stale publish reproduces
+      the old behaviour.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
 - [x] ~~"The report should say recognition timed out rather than `WorkerCrashed … exit code 143`"~~ —
       **withdrawn 2026-11-15: that was my own measurement artifact, not a product defect.** The parent

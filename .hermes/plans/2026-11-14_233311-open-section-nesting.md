@@ -377,3 +377,28 @@ remains the only output and is verified only by our own reader (TODO item D).
   - **The mouth must be BARE, not merely "not full".** The first rule accepted 0.75 occupancy and let a
     V-notch classify as a channel. `OccupancyBareFraction` (an existing constant) closes it.
   - Phase 3 next: `SectionShape` still has no open-profile member, so nothing can nest yet.
+
+- **Phase 3 — DONE, in two commits (`27d13ad` + `bbc1018`).** The domain can hold an open section, the
+  wire carries one, and the recogniser now emits it. Measured through the CLI on the real fixtures:
+  `CHANNEL 80.000 x 45.000 mm, thickness 7.789, taper 6.070°, clear span 76.355` in **1.6 s**, and
+  `ANGLE 110.000 x 110.000 mm, thickness 9.000, taper 0.000°, clear span 101.000` in **1.4 s**.
+  - **3a (`27d13ad`)** — `SectionShape.Channel`/`Angle` as separate members (unlike shapes never group);
+    `OpenProfileDimensions` with **no wall and no inner width**, and a test that asserts the property does
+    not exist so a later edit cannot quietly add one; `OpenSectionWireDto`; and both catch-alls closed —
+    `SectionFamily`'s `_ => "RECT"` now throws, `DomainMapper`'s `else` no longer maps an open profile to a
+    rectangular tube.
+  - **3b (`bbc1018`)** — the recogniser emits an `Observed` observation carrying `OpenSection`.
+  - **An open profile has NO support-width profile, and that is geometry rather than a gap.** The profile
+    casts rays from the outline's *area centroid*, which for a channel or angle lands in the notch
+    **outside the steel** — measured: `a support ray from the centroid (-24.7028, 24.7028) in direction
+    (1, 0) found no boundary`. `SupportWidths` was deliberately NOT changed (it is correct for a closed
+    tube); the open path treats the profile as optional evidence. The wire contract is therefore "outer
+    EMPTY **or** exactly 360", with a partial array still a violation.
+  - **Still NOT placeable.** The kernel groups by closed-tube invariants, so a measured channel or angle
+    is refused *with its numbers* rather than placed. That is the remaining work.
+  - Three defects were caught by running the real product **after** the unit tests were green: the
+    swallowed `SupportWidths` throw (23 s per part, silently degraded to the 360-ray scan), the validator
+    demanding 360 outer samples the recogniser cannot produce, and `DomainMapper` checking `Section is
+    null` before the open arm.
+- **Next: export + orientation** (open face DOWN, mirror = different part → review, STEP only), then the
+  kernel change that actually places an open section.
