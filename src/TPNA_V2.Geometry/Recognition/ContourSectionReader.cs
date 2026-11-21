@@ -974,7 +974,16 @@ public static class ContourSectionReader
                 ClearSpanAtMidDepthMm: clearAtMidDepth,
                 WebSide: "web: the full side opposite the mouth",
                 Evidence: $"{occupancy} flange+={Fmt(flangeAtPlus)} flange-={Fmt(flangeAtMinus)} " +
-                          $"taperDeg={Fmt(taperDeg, "F3")} mouth=short{(webSign > 0 ? "+" : "-")}");
+                          $"taperDeg={Fmt(taperDeg, "F3")} mouth=short{(webSign > 0 ? "+" : "-")}")
+            {
+                // PHASE 4: the frame rotation and the four occupancies travel with the measurement.
+                // The order is [short+, short-, long+, long-] - the same numbers the Evidence string
+                // above prints, so the rule a consumer applies and the evidence a machinist reads
+                // cannot drift apart.
+                LongAxisU = frame.LongAxisU,
+                LongAxisV = frame.LongAxisV,
+                SideOccupancy = ImmutableArray.Create(occAp, occAm, occBp, occBm),
+            };
             reason = null;
             return true;
         }
@@ -1012,7 +1021,15 @@ public static class ContourSectionReader
                 ClearSpanMm: frame.LongLengthMm - Math.Min(legLong, legShort),
                 ClearSpanAtMidDepthMm: double.NaN,
                 WebSide: "n/a: an angle has no web",
-                Evidence: $"{occupancy} legLong={Fmt(legLong)} legShort={Fmt(legShort)}");
+                Evidence: $"{occupancy} legLong={Fmt(legLong)} legShort={Fmt(legShort)}")
+            {
+                // PHASE 4: the same carry as the channel arm - the frame's rotation plus the four
+                // occupancies. An angle has no web, so its facing datum is the leg whose outer face
+                // is full on the side that runs along the long axis.
+                LongAxisU = frame.LongAxisU,
+                LongAxisV = frame.LongAxisV,
+                SideOccupancy = ImmutableArray.Create(occAp, occAm, occBp, occBm),
+            };
             reason = null;
             return true;
         }
@@ -1330,8 +1347,11 @@ public static class ContourSectionReader
             ringInFrame[i] = (du * longAxisU + dv * longAxisV, du * shortAxisU + dv * shortAxisV);
         }
 
+        // The frame's rotation travels WITH the frame: longAxisU/V is the long axis inside (u, v),
+        // the one fact a consumer that orients the part needs and cannot re-derive from the numbers.
         frame = new OpenFrame(
-            ringInFrame, halfLong, halfShort, 2 * halfLong, 2 * halfShort);
+            ringInFrame, halfLong, halfShort, 2 * halfLong, 2 * halfShort,
+            LongAxisU: longAxisU, LongAxisV: longAxisV);
         return true;
     }
 
@@ -1366,13 +1386,21 @@ public static class ContourSectionReader
         (double U, double V) o, (double U, double V) a, (double U, double V) b) =>
         (a.U - o.U) * (b.V - o.V) - (a.V - o.V) * (b.U - o.U);
 
-    /// <summary>The outline expressed in its own minimum-area rectangle: long axis first.</summary>
+    /// <summary>The outline expressed in its own minimum-area rectangle: long axis first.
+    /// <para><b>The rotation is part of the frame.</b> <see cref="LongAxisU"/>/<see cref="LongAxisV"/> are
+    /// the LONG axis as a unit vector in the section's (u, v) basis (the SHORT axis is
+    /// <c>(−LongAxisV, LongAxisU)</c>). Before Phase 4 this rotation was computed, used to build
+    /// <see cref="Ring"/>, and then dropped — so every downstream consumer saw the numbers in the frame
+    /// but not where the frame pointed, which is exactly what orienting an open profile needs.</para>
+    /// </summary>
     private readonly record struct OpenFrame(
         (double Long, double Short)[] Ring,
         double HalfLongMm,
         double HalfShortMm,
         double LongLengthMm,
-        double ShortLengthMm);
+        double ShortLengthMm,
+        double LongAxisU,
+        double LongAxisV);
 
     // ------------------------------------------------------------------ pure helpers
 

@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace TPNA_V2.Geometry.Recognition;
 
 /// <summary>
@@ -57,4 +59,40 @@ public sealed record OpenSectionMeasurement(
     double ClearSpanMm,
     double ClearSpanAtMidDepthMm,
     string WebSide,
-    string Evidence);
+    string Evidence)
+{
+    /// <summary>
+    /// The outline's own minimum-area frame, as a rotation inside the section's (u, v) basis: the LONG
+    /// axis is <c>(LongAxisU, LongAxisV)</c> and the SHORT axis is <c>(−LongAxisV, LongAxisU)</c>, the
+    /// same handedness <c>ContourSectionReader</c> builds its ring with.
+    ///
+    /// <para><b>Why this is carried, and why it is NOT in <see cref="Evidence"/>.</b> Every number above
+    /// is expressed in that frame, including the two occupancies that say which side is the web and
+    /// which is the mouth — but the frame's own ORIENTATION was computed and discarded before this
+    /// field existed. A consumer that orients the part (the STEP exporter) needs the rotation, not just
+    /// the numbers: the same profile measured in four poses has four different rotations (the real angle
+    /// fixture measures 0°, 90°, −90° and 90° on its four parts) and orienting with a constant would
+    /// roll three of them.</para>
+    ///
+    /// <para><b>NaN by default, deliberately.</b> A measurement whose frame was never carried cannot
+    /// present a fabricated <c>0</c> as "the frame happens to sit at zero". Init-only so every existing
+    /// construction site keeps its arity.</para>
+    /// </summary>
+    public double LongAxisU { get; init; } = double.NaN;
+
+    /// <summary>The long axis's V component; see <see cref="LongAxisU"/>.</summary>
+    public double LongAxisV { get; init; } = double.NaN;
+
+    /// <summary>
+    /// The four side occupancies of the minimum-area frame, in the order
+    /// <c>[short+, short−, long+, long−]</c>: outline arc length lying on that side as a fraction of the
+    /// side's own length.
+    ///
+    /// <para><b>These are the FACING facts.</b> A channel is three full sides plus one BARE one (the
+    /// mouth is the bare web/mouth side, the web the full one); an angle is two ADJACENT full sides
+    /// with the opposite two bare. <see cref="WebSide"/> says this in prose; these numbers let a
+    /// consumer act on it. Empty (never zeros) when the frame was not carried, so "not measured" and
+    /// "measured as bare" cannot be confused.</para>
+    /// </summary>
+    public ImmutableArray<double> SideOccupancy { get; init; } = ImmutableArray<double>.Empty;
+}

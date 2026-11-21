@@ -209,4 +209,53 @@ internal static class Gap5Solids
         using Shape placed = rotated.Transformed(raiseToMidSpan);
         return tube.Cut(placed);
     }
+
+    /// <summary>
+    /// A solid bar whose section is an 80 x 50 rectangle with one shallow V notch cut into its top
+    /// face, extruded along its full length: at EVERY station the outline has exactly ONE reflex run
+    /// (the notch apex), so it passes the one-mouth screen and reaches the SIDE-OCCUPANCY rule.
+    /// <para><b>The shape is chosen to be refused by the bare-mouth clause, not before it.</b> Measured
+    /// side occupancies: three sides full (both flanks and the bottom) and the notched top side covered
+    /// 0.2500 — not full, and above <c>OccupancyBareFraction</c>, so there is no mouth between two legs
+    /// at all. That is a notch in a face, which is neither a channel (3 full + a BARE mouth) nor an
+    /// angle (2 ADJACENT full), and the classifier must refuse it in the occupancy arm.</para>
+    /// <para>This is the SOLID form of the silhouette <c>OpenProfileRecognitionTests</c> cites as
+    /// measuring 0.2500, so the same number pins both the pure classifier and the export path.</para>
+    /// </summary>
+    public static Shape VNotchedBar()
+    {
+        const double width = 80.0, height = 50.0, length = 200.0;
+        const double notchRight = 60.0, apexX = 20.0, apexY = 25.0;
+
+        var points = new List<SketchPoint2d>
+        {
+            P(0, 0), P(width, 0), P(width, height),
+            P(notchRight, height), P(apexX, apexY), P(0, height),
+        };
+        return Extrude(Polygon(points), null, length);
+    }
+
+    /// <summary>
+    /// A solid square bar with a SLOT cut along its FULL length, into one face: the section is a
+    /// concave rectangle-with-a-notch at EVERY station, so a mid-length cut cannot dodge it.
+    /// <para><b>Why this shape and not <see cref="KeywayBar"/>.</b> The keyway ends at 90 mm of a
+    /// 200 mm bar, so the mid-span cut is a plain circle and the exporter refuses it on CONVEXITY —
+    /// never reaching the side-occupancy rule. This bar is slotted end to end, so the section reaches
+    /// a concave outline at the mid-length cut.</para>
+    /// <para><b>Note:</b> this one is refused EARLIER than <see cref="VNotchedBar"/> — its slot is open
+    /// at the top face, so the outline has TWO reflex runs and the one-mouth screen refuses it. Both are
+    /// honest refusals; only <see cref="VNotchedBar"/> exercises the occupancy rule.</para>
+    /// </summary>
+    public static Shape SlottedBar()
+    {
+        const double side = 40.0, length = 200.0, slotWidth = 8.0, slotDepth = 12.0;
+
+        var points = new List<SketchPoint2d>
+        {
+            P(0, 0), P(side, 0), P(side, side), P((side + slotWidth) / 2, side),
+            P((side + slotWidth) / 2, side - slotDepth), P((side - slotWidth) / 2, side - slotDepth),
+            P((side - slotWidth) / 2, side), P(0, side),
+        };
+        return Extrude(Polygon(points), null, length);
+    }
 }

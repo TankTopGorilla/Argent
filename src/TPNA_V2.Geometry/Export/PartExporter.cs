@@ -54,11 +54,19 @@ public sealed record ExportStockOutcome(
 /// <summary>How the export sectioned its parts: parametric sections measured, 360-ray scans
 /// run, valid parametric sections refused for an unusable profile, and shapes the parametric
 /// reader could not describe (the only case that may still scan rays).</summary>
+/// <remarks>
+/// <para><b>PHASE 4 — <see cref="OpenProfile"/>.</b> Open profiles (a channel, an angle) are measured
+/// by the CONTOUR reader, not by the parametric one: they have no bore, so
+/// <c>ParametricSectionReader</c> refuses them at the face census. The counter exists so the wiring is
+/// observable in a worker log and in a test without a test-only hook — an open-profile export that
+/// silently falls back to the ray sweep shows up as <c>openProfile=0 rayScan&gt;0</c>.</para>
+/// </remarks>
 public readonly record struct ExportSectionTally(
     long Parametric,
     long RayScan,
     long UnusableProfile,
-    long ReaderRefused);
+    long ReaderRefused,
+    long OpenProfile = 0);
 
 /// <summary>
 /// The outcome of one parametric section attempt, and the reason the export can never mistake
@@ -373,6 +381,7 @@ public static class PartExporter
     private static long _rayScans;
     private static long _unusableProfiles;
     private static long _readerRefusals;
+    private static long _openProfiles;
 
     /// <summary>
     /// How the export sectioned its parts in this process: parametric sections measured, full
@@ -385,7 +394,8 @@ public static class PartExporter
         Interlocked.Read(ref _parametricSections),
         Interlocked.Read(ref _rayScans),
         Interlocked.Read(ref _unusableProfiles),
-        Interlocked.Read(ref _readerRefusals));
+        Interlocked.Read(ref _readerRefusals),
+        Interlocked.Read(ref _openProfiles));
 
     /// <summary>Zeroes <see cref="SectionTally"/> (one export batch per worker process; tests reset).</summary>
     public static void ResetSectionTally()
@@ -394,11 +404,22 @@ public static class PartExporter
         Interlocked.Exchange(ref _rayScans, 0);
         Interlocked.Exchange(ref _unusableProfiles, 0);
         Interlocked.Exchange(ref _readerRefusals, 0);
+        Interlocked.Exchange(ref _openProfiles, 0);
     }
 
     /// <summary>
-    /// The section attempt for one part: the parametric reader first, and only when that reader
-    /// cannot describe the shape at all does the caller fall back to the ray scan.
+    /// The section attempt for one part, in THREE steps and in this order:
+    /// <list type="number">
+    /// <item>the PARAMETRIC reader (face topology) — a closed tube, microseconds;</item>
+    /// <item>the CONTOUR reader (a section cut) — an OPEN profile (a channel, an angle), ~15 ms on the
+    /// real fixtures. Before Phase 4 this step did not exist, so an open profile made the parametric
+    /// reader refuse and fell straight through to step 3: measured 38.4 s of ray scan for ONE stock
+    /// (<c>out/p4/u-export-base.log</c>), which is the defect this arm removes;</item>
+    /// <item>the 360-ray scan — ONLY for a shape the contour reader cannot cut at all.</item>
+    /// </list>
+    /// <para><b>A reader that DESCRIBED the part but cannot orient it is a NAMED refusal</b>, never a
+    /// fall-through: minutes of scanning to re-derive a verdict already measured is the behaviour this
+    /// path exists to prevent.</para>
     /// </summary>
     private static ParametricExportSectionResult ParametricExportSection(
         Shape shape, double stationMm, (double X, double Y, double Z) axis)
@@ -407,9 +428,9 @@ public static class PartExporter
         {
             if (!ParametricSectionReader.TryRead(shape, out ParametricSection? section, out _) || section is null)
             {
-                // Not a prismatic tube this reader understands: the documented ray fallback.
-                Interlocked.Increment(ref _readerRefusals);
-                return ParametricExportSectionResult.RayFallback();
+                // Not a prismatic tube. Try the OPEN-profile reader BEFORE paying for a ray sweep: an
+                // open section has no bore, which is exactly why the parametric reader refused it.
+                return OpenExportSection(shape, axis, stationMm);
             }
 
             return SectionFromParametric(section, axis, stationMm);
@@ -503,6 +524,185 @@ public static class PartExporter
         "RectangularTube" => "RECT",
         _ => null,
     };
+
+    // ------------------------------------------------------------------ open profiles (Phase 4)
+
+    /// <summary>
+    /// The section attempt for an OPEN profile: cut the part, classify the outline, and orient it by
+    /// the LOCKED facing rule. Reachable ONLY where the parametric reader refused, so a closed tube can
+    /// never be routed here.
+    ///
+    /// <para><b>Every outcome is accounted for and the ray path is the LAST resort:</b></para>
+    /// <list type="bullet">
+    /// <item>the contour cannot be cut (not a prismatic body, a defect, no loops) → the documented
+    /// <see cref="ParametricExportSectionResult.RayFallback"/>, because that reader has said nothing
+    /// about the part;</item>
+    /// <item>the contour IS a supported open profile → <see cref="SectionFromOpen"/>, which either
+    /// yields a section or a named refusal;</item>
+    /// <item>the contour is a single concave loop that is NOT a channel or an angle → a named refusal
+    /// carrying the reader's own measured reason. It is NOT a ray fallback: this reader measured the
+    /// part and found it unsupported, and scanning rays would spend minutes to reach the same
+    /// verdict.</item>
+    /// </list>
+    /// </summary>
+    private static ParametricExportSectionResult OpenExportSection(
+        Shape shape, (double X, double Y, double Z) axis, double stationMm)
+    {
+        SectionContour? contour;
+        try
+        {
+            if (!ContourSectionReader.TryRead(shape, axis, stationMm, out contour, out string? cutWhy) ||
+                contour is null)
+            {
+                // Nothing measured: the honest fallback. Counted so a silent multi-minute scan of a
+                // shape that "should" have been readable stays visible.
+                Interlocked.Increment(ref _readerRefusals);
+                _ = cutWhy;
+                return ParametricExportSectionResult.RayFallback();
+            }
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw; // environment failure is never a geometry verdict
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Increment(ref _readerRefusals);
+            _ = ex;
+            return ParametricExportSectionResult.RayFallback();
+        }
+
+        OpenSectionMeasurement? open;
+        string? openWhy;
+        try
+        {
+            if (!ContourSectionReader.TryClassifyOpen(contour, out open, out openWhy) || open is null)
+            {
+                // The contour was cut and read, but it is NOT a channel or an angle. That is a verdict
+                // about the part, so it is a refusal by name - never a licence to scan.
+                Interlocked.Increment(ref _unusableProfiles);
+                return ParametricExportSectionResult.Refused(
+                    openWhy ?? "the section contour is an open outline that is not a channel or an angle");
+            }
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(
+                $"the open-profile classifier threw {ex.GetType().Name}: {ex.Message}");
+        }
+
+        return SectionFromOpen(open, axis, stationMm);
+    }
+
+    /// <summary>
+    /// The export section for a measured OPEN profile, or a NAMED refusal. Pure — no CAD call — so the
+    /// whole orientation contract is testable without a kernel.
+    ///
+    /// <para><b>Why the angle comes from <see cref="OpenProfileFacingRule"/> and never from
+    /// <see cref="SectionProfileAngle"/>.</b> That rule finds the THIN (minimum-support-width)
+    /// direction, and an open section has no support-width profile at all: its area centroid sits in the
+    /// mouth cavity / the notch, i.e. outside the steel, so no support ray hits a boundary (measured on
+    /// both fixtures: 0 samples, not 360). Synthesising one would be a bounding box in disguise, which
+    /// this project forbids. The facing rule instead consumes the outline's own minimum-area frame —
+    /// the rotation the reader now carries — plus the four side occupancies that already decide which
+    /// side is the web.</para>
+    ///
+    /// <para><b>Axis agreement.</b> The occupancies live in a section basis fixed by an axis, exactly as
+    /// the support widths do, so the same <see cref="AxisAgreementCos"/> screen applies: an angle
+    /// transferred between two different axes is not a rotation of the part.</para>
+    /// </summary>
+    internal static ParametricExportSectionResult SectionFromOpen(
+        OpenSectionMeasurement open, (double X, double Y, double Z) axis, double stationMm)
+    {
+        ArgumentNullException.ThrowIfNull(open);
+
+        OpenProfileFamily? family = open.Family switch
+        {
+            ContourSectionReader.FamilyChannel => OpenProfileFamily.Channel,
+            ContourSectionReader.FamilyAngle => OpenProfileFamily.Angle,
+            _ => null,
+        };
+
+        if (family is null)
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(
+                $"open profile family '{open.Family}' has no export convention");
+        }
+
+        // The contour reader normalises the axis canonically (TryUnitAxis), so a part read twice from the
+        // same geometry reports ONE axis. The exporter's axis comes from DetectAxis and is canonically
+        // signed the same way; measured cos = 1.000000000 on all eight real parts.
+        double cos = Dot(CanonicalAxis(axis), axis);
+        if (!(cos >= AxisAgreementCos))
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(FormattableString.Invariant(
+                $"open profile axis agreement is cos={cos:F9} (required >= {AxisAgreementCos:F12}): the outline was measured in a different section basis"));
+        }
+
+        ImmutableArray<double> occupancy = open.SideOccupancy;
+        if (occupancy.IsDefaultOrEmpty || occupancy.Length != 4)
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(FormattableString.Invariant(
+                $"the open profile's side occupancy was not carried with the measurement (family={open.Family}, samples={(occupancy.IsDefault ? 0 : occupancy.Length)}, need 4) - its facing cannot be derived, so no orientation is issued"));
+        }
+
+        if (!OpenProfileFacingRule.TryThinDirectionAngleDeg(
+                family.Value,
+                open.LongAxisU,
+                open.LongAxisV,
+                occupancy[0], occupancy[1], occupancy[2], occupancy[3],
+                out double angleDeg, out string? facingWhy))
+        {
+            Interlocked.Increment(ref _unusableProfiles);
+            return ParametricExportSectionResult.Refused(
+                FormattableString.Invariant($"open profile {open.Family}: ") + facingWhy);
+        }
+
+        Interlocked.Increment(ref _openProfiles);
+
+        // D1/D2 magnitudes come from the outline; the WALLS are absent by construction (an open section
+        // has no bore), so the tube-only fields carry 0 rather than a fabricated wall. Nothing downstream
+        // of the export frame reads them: StockFrameBuilder uses the angle, and the section-extent
+        // warning compares D1/D2 against the placed extents.
+        double height = Math.Max(open.HeightMm, open.WidthMm);
+        double width = Math.Min(open.HeightMm, open.WidthMm);
+
+        return ParametricExportSectionResult.FromSection(new SectionObservation(
+            family == OpenProfileFamily.Channel ? "CHANNEL" : "ANGLE",
+            D1Mm: width,
+            D2Mm: height,
+            // An open profile has NO wall and no bore. Zero, deliberately, and never read as a wall:
+            // the family name says so, and the facing rule is the only consumer of this section.
+            Wall1Mm: 0,
+            Wall2Mm: 0,
+            ProfileAngleDeg: angleDeg,
+            // The support-width profile is EMPTY by geometry (see the summary): it is evidence only and
+            // is never the open identity basis. Passing empty keeps that fact visible downstream.
+            OuterWidths: Array.Empty<double>(),
+            InnerWidths: Array.Empty<double>(),
+            StationMm: stationMm));
+    }
+
+    /// <summary>The canonical axis sign <c>ContourSectionReader.TryUnitAxis</c> applies, so the two
+    /// agree by construction (X-dominant, then +Y, then +Z).</summary>
+    private static (double X, double Y, double Z) CanonicalAxis((double X, double Y, double Z) axis)
+    {
+        double length = Math.Sqrt((axis.X * axis.X) + (axis.Y * axis.Y) + (axis.Z * axis.Z));
+        if (!(length > 1e-12)) return axis;
+
+        double x = axis.X / length, y = axis.Y / length, z = axis.Z / length;
+        const double eps = 1e-9;
+        bool flip = x < -eps || (Math.Abs(x) <= eps && (y < -eps || (Math.Abs(y) <= eps && z < 0)));
+        return flip ? (-x, -y, -z) : (x, y, z);
+    }
 
     /// <summary>
     /// The 360-ray section: COM line at the mid station, then the measured section-centre
