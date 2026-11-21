@@ -139,27 +139,18 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
       measured, carried across the wire, past the validator and through the mapper, and refused **with its
       numbers**: `CHANNEL 80.000 x 45.000 mm, thickness 7.789, taper 6.070°, clear span 76.355` (1.6 s) and
       `ANGLE 110.000 x 110.000, thickness 9.000, clear span 101.000` (1.4 s). Closed tubes byte-identical.
-- [ ] **Open profiles are still NOT placeable — this is now the ONE blocker, and it is small.** Cause is
-      exact, not vague: `DomainMapper` returns `Definition = null` for an open profile, so
-      `RecognitionOutcome.IsReview` is true and the part is never placed. Building a definition needs
-      `Parts.cs:91 TryGetVerifiedCrossSection`, which requires a CLOSED `ContourIdentity`
-      (`OuterWidthsMm`/`InnerWidthsMm`) — while an open part has an `OpenContourIdentity`
-      (`OutlineMm`, `PerimeterMm`, `SignedAreaMm2`), a different type the kernel cannot hold.
-      **Why that is a small change rather than a rewrite (all verified):**
-      - `SectionShapeRules.Accepts` already has the `Channel|Angle => OpenProfileDimensions` arm;
-      - `CrossSectionMatcher.SameSection` already compares `Shape` FIRST, so unlike shapes can never group;
-      - the nesting path contains **zero** references to `Wall1Mm`/`Wall2Mm`/`InnerWidths` — it is
-        wall-agnostic, so an open part needs no wall invented for it;
-      - there is exactly **ONE** production `new CrossSectionIdentity` site (`Parts.cs:91`).
-      So: let the identity carry either contour kind, dispatch to `OpenContourEquivalence`, build the
-      definition in the mapper. Mirror → review (D2), never a silent merge.
-- [ ] **ORDER CORRECTED: placement comes BEFORE export, not after.** `ExportService.BuildRequest`
-      iterates `job.Stocks.SelectMany(stock => stock.Placements)`, so a channel cannot be exported until
-      it has a placement — export alone cannot prove open-section geometry end to end. `ExportPartInput`
-      itself is profile-free (`InstanceId`, `SourcePath`, `StartMm`, `ExpectedLengthMm`), so export needs
-      no new measurement once placement exists. The plan's Phase 4-then-kernel order is wrong for this
-      reason; sequencing is placement → export/orientation → mixed job → acceptance.
-- [ ] **The published copy is stale.** `publish/` was built 2026-11-18 22:50, before Phase 3a/3b. Republish
+- [ ] **Open profiles are PLACED as of `5313d1f` (Phase 3c) — but each fixture splits into TWO groups
+      carrying the SAME label, and the cause is measured.** The two clusters have **identical perimeter
+      and area to 1e-6 mm**, and a **180° rotation** of the normalised basis fits to **0.239 mm (U) /
+      0.377 mm (L)**, while the comparator's best non-rotated fit is **41.6 mm / 49.4 mm**. So they are
+      the same shape rotated 180°, and `OpenContourEquivalence` misses it because it searches only
+      `±PhaseWindowSamples` (**2 samples**) while the rotation needs a **216-sample (U) / 176-sample (L)**
+      shift. Two things to decide, and they are separate: (a) widen the phase search to the full circle —
+      cheap, but **0.239/0.377 mm is above the 0.1 mm rule even once found**, so widening alone will not
+      merge them; (b) whether a 180° rotation of an open profile is the *same part* (a proper rotation a
+      machine can perform) or a *different* one. Do not silently widen the tolerance to force a merge.
+      Evidence: `out/idprobe-U6.log`, `out/idprobe-L6.log` (probe source: `scratch/idprobe/`).
+- [ ] **The published copy is stale.** `publish/` was built 2026-11-18 22:50, before Phase 3a/3b/3c. Republish
       before any acceptance run — the worker carries its own `Geometry.dll`, so a stale publish reproduces
       the old behaviour.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
