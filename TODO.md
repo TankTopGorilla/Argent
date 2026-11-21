@@ -139,9 +139,26 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
       measured, carried across the wire, past the validator and through the mapper, and refused **with its
       numbers**: `CHANNEL 80.000 x 45.000 mm, thickness 7.789, taper 6.070°, clear span 76.355` (1.6 s) and
       `ANGLE 110.000 x 110.000, thickness 9.000, clear span 101.000` (1.4 s). Closed tubes byte-identical.
-- [ ] **Open profiles are still NOT placeable.** The kernel groups by closed-tube invariants. This is the
-      last structural gap: export + orientation first (open face DOWN, mirror = different part → review,
-      STEP only), then the kernel change that places one.
+- [ ] **Open profiles are still NOT placeable — this is now the ONE blocker, and it is small.** Cause is
+      exact, not vague: `DomainMapper` returns `Definition = null` for an open profile, so
+      `RecognitionOutcome.IsReview` is true and the part is never placed. Building a definition needs
+      `Parts.cs:91 TryGetVerifiedCrossSection`, which requires a CLOSED `ContourIdentity`
+      (`OuterWidthsMm`/`InnerWidthsMm`) — while an open part has an `OpenContourIdentity`
+      (`OutlineMm`, `PerimeterMm`, `SignedAreaMm2`), a different type the kernel cannot hold.
+      **Why that is a small change rather than a rewrite (all verified):**
+      - `SectionShapeRules.Accepts` already has the `Channel|Angle => OpenProfileDimensions` arm;
+      - `CrossSectionMatcher.SameSection` already compares `Shape` FIRST, so unlike shapes can never group;
+      - the nesting path contains **zero** references to `Wall1Mm`/`Wall2Mm`/`InnerWidths` — it is
+        wall-agnostic, so an open part needs no wall invented for it;
+      - there is exactly **ONE** production `new CrossSectionIdentity` site (`Parts.cs:91`).
+      So: let the identity carry either contour kind, dispatch to `OpenContourEquivalence`, build the
+      definition in the mapper. Mirror → review (D2), never a silent merge.
+- [ ] **ORDER CORRECTED: placement comes BEFORE export, not after.** `ExportService.BuildRequest`
+      iterates `job.Stocks.SelectMany(stock => stock.Placements)`, so a channel cannot be exported until
+      it has a placement — export alone cannot prove open-section geometry end to end. `ExportPartInput`
+      itself is profile-free (`InstanceId`, `SourcePath`, `StartMm`, `ExpectedLengthMm`), so export needs
+      no new measurement once placement exists. The plan's Phase 4-then-kernel order is wrong for this
+      reason; sequencing is placement → export/orientation → mixed job → acceptance.
 - [ ] **The published copy is stale.** `publish/` was built 2026-11-18 22:50, before Phase 3a/3b. Republish
       before any acceptance run — the worker carries its own `Geometry.dll`, so a stale publish reproduces
       the old behaviour.
