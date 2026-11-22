@@ -303,6 +303,23 @@ the reference; if a full rack exceeds ~500 k triangles, decimate per-body or loa
       repo. `--selftest` PASS (4 screens, 19 part rects, 4 bars, exit 0); SQ 19-part job **2.2 s**
       end-to-end with `stocks=4 written=4 failed=0`; exported stocks re-read as 4 solids each with
       **worst pairwise common volume 0 mm³**.
+- [ ] **A unit-mismatch guard was LOST with the CSV and can be restored.** Removing the cutting list
+      deleted `BindingRule.LengthUnitSuspect` (a *failure*, not a warning — my own brief had that wrong),
+      which caught a measured length disagreeing with a listed one by **25.4×** (inches) or **1000×**
+      (metres). A 1000 mm part entered as inches nests as 39 mm. It cannot survive without an external
+      reference to compare against, and the surviving `LengthKnown` rule only checks `length > 0`, so it
+      cannot see a unit error. **Recovery path:** the import dialog (Phase 4) can carry an optional
+      user-stated nominal length per part, and the same ratio test reinstates the guard without a CSV.
+      Commit `2ab942c`.
+- [ ] **The mirror-disclosure warning lost its list cross-check (`2ab942c`).** HD-1 used to report a
+      three-way result — the list agreed with the measured end order, agreed only after a swap, or
+      matched neither. With no second opinion to compare against it now states only that the export may
+      be axially mirrored and tells the operator to verify the first part against the drawing. Not a
+      bug; a real reduction, recorded so it is not mistaken for one later.
+- [ ] **The SQ `plan.json` byte-identical gate is retired.** `definition.cuttingListLengthMm` left the
+      JSON, so the hash necessarily changed. Replacement (re-measured, not copied): `stocks=4`,
+      `placements=19`, `commonCuts=5`, `remnantMm=4474`, and the **full placement map** must match.
+      Never re-introduce a hash assertion for this job without saying why the JSON is stable again.
 - [ ] Tag `v0.6-workshop-prototype`, merge to `master` (currently `a6f8511`)
 - [x] ~~Re-run the acceptance matrix after any further Geometry change~~ — **DONE 2026-11-21** at
       `fcc2750`: `publish/` removed and rebuilt from scratch (`137M`, 62 OCCT DLLs, 9 licence files,
