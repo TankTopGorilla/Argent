@@ -132,9 +132,12 @@ public static class EndCutMirrorWarnings
     /// One end in the operator vocabulary the cut schedule already uses (<see cref="EndCutDto.Describe"/>),
     /// folded to a single line: this text is embedded in a report bullet, and a review reason can
     /// carry line breaks.
+    ///
+    /// <para>Unlike a cut-schedule CELL, this bullet has no header above it stating what an angle
+    /// means, so the unit is named here — once per warning, by the caller, never once per end.</para>
     /// </summary>
     private static string Describe(EndCut end) =>
-        OneLine(EndCutDto.From(end).Describe());
+        OneLine(EndCutDto.From(end).DescribeWithUnit());
 
     /// <summary>An empty cell reads as <c>(empty)</c> instead of two bare quotes.</summary>
     private static string Quote(string cell) =>

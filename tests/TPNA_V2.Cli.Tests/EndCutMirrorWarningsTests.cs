@@ -30,7 +30,9 @@ public class EndCutMirrorWarningsTests
     public void A_90_and_45_part_is_reported_with_both_ends_and_its_instance_count()
     {
         // P3/P7: one square end, one 45° miter, list 90/45. The full sentence is pinned so the
-        // wording, the order of the ends and the instance count cannot drift apart.
+        // wording, the order of the ends and the instance count cannot drift apart. The unit stays
+        // here: a warning bullet has NO schedule header above it, and this text travels inside
+        // plan.json's warnings, so it must be self-contained.
         string? warning = EndCutMirrorWarnings.For(Candidate(
             new SquareEndCut(), new SimpleEndCut(45), "90", "45"));
 

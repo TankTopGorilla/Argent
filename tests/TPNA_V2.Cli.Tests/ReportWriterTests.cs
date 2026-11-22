@@ -205,7 +205,7 @@ public class ReportWriterTests
         Assert.Contains("| Seq | Part | Length (mm) | Left cut | Right cut | Starts at (mm) | Ends at (mm) |", markdown);
 
         // Every end shape renders in the operator's vocabulary, in physical order.
-        Assert.Contains("| 1 | P1#1 | 3460.000 | Square | 35.862° (normal-vs-axis) | 0.000 | 3460.000 |", markdown);
+        Assert.Contains("| 1 | P1#1 | 3460.000 | Square | 35.862° | 0.000 | 3460.000 |", markdown);
         Assert.Contains("| 2 | P6#1 | 4280.500 | REVIEW: two faces with no fit | 2 regions: 54.138° / 35.862° | 3463.000 | 7743.500 |", markdown);
 
         // The remnant is printed at the right-hand end of the bar.
@@ -216,6 +216,64 @@ public class ReportWriterTests
         Assert.Contains("## 5. Warnings", markdown);
         Assert.Contains("## 1. Recognition and binding", markdown);
         Assert.Contains("## 2. Jobs", markdown);
+    }
+
+    /// <summary>
+    /// PART B — the cut schedule states the angle convention ONCE, in its header, and never on the
+    /// cells. Measured on the real U fixture before the fix: <c>(normal-vs-axis)</c> appeared
+    /// <b>13 times</b> in one report.md (the header plus every one of the 12 non-square cells), which
+    /// wrapped the table for no information gain. The header sentence already defines the convention,
+    /// so a per-row suffix is noise on every row.
+    ///
+    /// <para>The assertion is on the RENDERED text, not on <see cref="EndCutDto.Describe"/>: the
+    /// defect was visible in what an operator reads, and a unit test that only inspected the
+    /// formatting helper would not have caught a second injection site in the writer.</para>
+    /// </summary>
+    [Fact]
+    public void The_cut_schedule_states_the_angle_convention_once_and_never_per_row()
+    {
+        // Six non-square cells: three parts with a simple miter at BOTH ends (the real U fixture's
+        // shape, where the defect was measured), plus the complex two-region end.
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "P1", 860, 0, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(30.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(30.0))),
+            new PlacedRow("P2#1", "P2", 890, 863, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0))),
+            new PlacedRow("P4#1", "P4", 1700, 1756, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(61.928)),
+                RightEnd: EndCutDto.From(new ComplexEndCut(new[]
+                {
+                    new CutFaceRegion(54.138, 537.84),
+                    new CutFaceRegion(35.862, 317.84),
+                }))));
+
+        string markdown = WriteAndRead(CutResult(rows));
+
+        // The convention is stated — exactly once — by the §3 header.
+        Assert.Equal(1, CountOccurrences(markdown, "normal-vs-axis"));
+
+        // And it is the header that carries it, in so many words.
+        Assert.Contains("Cut angles are the measured cut-plane normal against the tube axis", markdown);
+        Assert.Contains("saw = 90° - normal", markdown);
+
+        // The measured degrees are still there, on every cell that has an angle.
+        Assert.Contains("30.000°", markdown);
+        Assert.Contains("45.000°", markdown);
+        Assert.Contains("61.928°", markdown);
+        Assert.Contains("2 regions: 54.138° / 35.862°", markdown);
+
+        // The schedule was a table and must stay one: a suffix that wrapped every cell is what this
+        // change removes, not the rows themselves.
+        Assert.Contains("| 1 | P1#1 | 860.000 | 30.000° | 30.000° | 0.000 | 860.000 |", markdown);
+        Assert.Contains("| 2 | P2#1 | 890.000 | 45.000° | 45.000° | 863.000 | 1753.000 |", markdown);
+
+        // Specifically: NO cut-schedule cell carries the token. The only other place the token may
+        // appear in a report is a mirror-risk warning bullet, which has no header above it and is
+        // asserted separately; here there are no warnings at all.
+        string schedule = markdown[markdown.IndexOf("## 3. Cut schedule", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("° (normal-vs-axis)", schedule);
     }
 
     [Fact]

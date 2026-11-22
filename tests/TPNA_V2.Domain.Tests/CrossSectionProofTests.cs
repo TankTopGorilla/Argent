@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using TPNA_V2.Domain;
 
 namespace TPNA_V2.Domain.Tests;
@@ -238,6 +239,86 @@ public class CrossSectionProofTests
             new JobSettings(stockLengthMm: 6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 0),
             new[] { new PartRequest(a1, 1) });
         Assert.Single(job.Instances);
+    }
+
+    /// <summary>
+    /// THE WIRING TEST for the user's locked rot180 rule: two definitions of ONE channel, one of
+    /// them the 180° in-plane rotation of the other, must form **ONE** group through
+    /// <see cref="CrossSectionGrouper.Group"/> — not through the pairwise comparator alone.
+    ///
+    /// <para><b>Why it must be the grouper and not just <c>Compare</c>.</b> <c>CrossSection.cs:295</c>
+    /// has its own comparison call site, and this project has already shipped a hook whose removal
+    /// left every suite green while the feature vanished. A correct comparator that the grouper does
+    /// not reach produces two jobs with the same label — exactly the defect this phase fixes, and
+    /// exactly what the real U and L fixtures did before it.</para>
+    ///
+    /// <para>The rotation is applied about the fixture's own bounding-box centre (17.5, 40) and the
+    /// rotated loop is re-issued through the PRODUCTION factory
+    /// (<see cref="OpenContourIdentity.TryCreate"/>), so the prop under test is the whole identity +
+    /// grouping path, not a point list the test arranged to be easy.</para>
+    /// </summary>
+    [Fact]
+    public void The_GROUPING_LOOP_groups_a_channel_with_its_180_degree_rotation_into_ONE_group()
+    {
+        // Rotate the C80x8 outline 180 deg in its own plane, about its bounding-box centre.
+        var rotatedLoop = TestSupport.C80x8Loop
+            .Select(p => (X: 2 * 17.5 - p.X, Y: 2 * 40.0 - p.Y))
+            .ToImmutableArray();
+        OpenContourIdentity rotated = TestSupport.OpenContour(rotatedLoop);
+
+        // The two identities are genuinely DIFFERENT values (different point order/pose), so the
+        // group below cannot be an artifact of value equality.
+        Assert.NotEqual(TestSupport.C80x8OpenContour.Value, rotated.Value);
+
+        ImportedPartDefinition original = TestSupport.Def(
+            "U/P1", "channel, as drawn",
+            TestSupport.VerifiedOpen(SectionShape.Channel, 80.000m, 45.000m, 5.500m, 7.789m, 6.070m, 76.355m),
+            contour: new ContourProof.Open(TestSupport.C80x8OpenContour), lengthMm: 860);
+        ImportedPartDefinition flipped = TestSupport.Def(
+            "U/P2", "channel, rotated 180 in its own plane",
+            TestSupport.VerifiedOpen(SectionShape.Channel, 80.000m, 45.000m, 5.500m, 7.789m, 6.070m, 76.355m),
+            contour: new ContourProof.Open(rotated), lengthMm: 890);
+
+        GroupingOutcome outcome = CrossSectionGrouper.Group(new[] { original, flipped });
+
+        Assert.Empty(outcome.Reviews);
+        CrossSectionGroup group = Assert.Single(outcome.Groups);
+        Assert.Equal(2, group.Definitions.Length);
+
+        // And the group builds the ONE job the operator expects (this is the gate: jobs, not groups).
+        Job job = Job.Create(
+            new JobId("channel"),
+            group.Identity,
+            new JobSettings(stockLengthMm: 12000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 0),
+            group.Definitions.Select(d => new PartRequest(d, 1)));
+        Assert.Equal(2, job.Instances.Length);
+    }
+
+    /// <summary>
+    /// The same wiring test for the ANGLE fixture, because the real L job split for the same reason
+    /// and an equal-leg angle is not the channel's symmetry case.
+    /// </summary>
+    [Fact]
+    public void The_GROUPING_LOOP_groups_an_angle_with_its_180_degree_rotation_into_ONE_group()
+    {
+        var rotatedLoop = TestSupport.L110x110x9Loop
+            .Select(p => (X: 2 * 55.0 - p.X, Y: 2 * 55.0 - p.Y))
+            .ToImmutableArray();
+        OpenContourIdentity rotated = TestSupport.OpenContour(rotatedLoop);
+
+        ImportedPartDefinition original = TestSupport.Def(
+            "L/P1", "angle, as drawn",
+            TestSupport.VerifiedOpen(SectionShape.Angle, 110.000m, 110.000m, null, 9.000m, 0m, 101.000m),
+            contour: new ContourProof.Open(TestSupport.L110x110x9OpenContour), lengthMm: 1700);
+        ImportedPartDefinition flipped = TestSupport.Def(
+            "L/P2", "angle, rotated 180 in its own plane",
+            TestSupport.VerifiedOpen(SectionShape.Angle, 110.000m, 110.000m, null, 9.000m, 0m, 101.000m),
+            contour: new ContourProof.Open(rotated), lengthMm: 1020);
+
+        GroupingOutcome outcome = CrossSectionGrouper.Group(new[] { original, flipped });
+
+        Assert.Empty(outcome.Reviews);
+        Assert.Single(outcome.Groups);
     }
 
     /// <summary>

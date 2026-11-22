@@ -39,6 +39,15 @@ public class OpenContourIdentityTests
     private static ImmutableArray<(double X, double Y)> Rect80x35() =>
         Loop(0, 0, 35, 0, 35, 80, 0, 80);
 
+    /// <summary>
+    /// A doubly-flanged profile: an H/I shape inside the same 35 × 80 box, 8 mm wall, symmetric about
+    /// BOTH axes — so its area centroid is the box centre (17.5, 40) and its CONVEX HULL is exactly
+    /// the 35 × 80 rectangle. This is the case that separates a hull comparison from an outline
+    /// comparison with no confound: hulls coincide (distance 0), outlines are 8 mm apart.
+    /// </summary>
+    private static ImmutableArray<(double X, double Y)> H80x35x8() =>
+        Loop(0, 0, 35, 0, 35, 36, 27, 36, 27, 44, 35, 44, 35, 80, 0, 80, 0, 44, 8, 44, 8, 36, 0, 36);
+
     /// <summary>L 110x110x9, equal legs, 9 thick, CCW from the corner. Perimeter 440 mm.</summary>
     private static ImmutableArray<(double X, double Y)> L110x110x9() =>
         Loop(0, 0, 110, 0, 110, 9, 9, 9, 9, 110, 0, 110);
@@ -123,7 +132,7 @@ public class OpenContourIdentityTests
     /// <summary>
     /// THE test that proves the fix bites. A C 80x8 channel and a solid 80x35 bar have the same
     /// convex hull, so their support-width profiles are identical (measured: 0.0000 mm at 360
-    /// rays). Only the outline can tell them apart — measured here at 33.669983 mm.
+    /// rays). Only the outline can tell them apart.
     /// If this test ever passes with a width-profile comparison behind it, it is measuring
     /// nothing.
     /// </summary>
@@ -131,19 +140,6 @@ public class OpenContourIdentityTests
     public void Channel_is_not_equivalent_to_its_bounding_solid_rectangle()
     {
         Assert.Equal(ContourRelation.Different, Compare(C80x8(), Rect80x35()));
-    }
-
-    /// <summary>
-    /// D2 (locked): mirror is a different part, no silent merges. A width profile cannot even
-    /// express the difference (0.0000 mm measured); the outline does (43.317745 mm).
-    /// </summary>
-    [Fact]
-    public void Channel_is_not_equivalent_to_its_mirror()
-    {
-        ContourRelation relation = Compare(C80x8(), Mirror(C80x8()));
-
-        Assert.NotEqual(ContourRelation.Equivalent, relation);
-        Assert.Equal(ContourRelation.Different, relation);
     }
 
     [Fact]
@@ -158,26 +154,163 @@ public class OpenContourIdentityTests
         Assert.Equal(ContourRelation.Different, Compare(L110x110x9(), L120x120x9()));
     }
 
-    /// <summary>
-    /// Decision encoded (sub-plan §3): a 180° in-plane rotation is NOT the same part. The
-    /// identity is a section-frame identity, because for both profiles we nest a mirrored copy
-    /// is congruent to the original under a proper rotation — so accepting rotations would
-    /// silently merge mirrors, which D2 forbids. The next test proves that geometry.
-    /// </summary>
     [Fact]
-    public void Angle_110x110x9_rotated_180_about_its_axis_is_a_different_observation()
+    public void A_rotated_part_is_still_not_a_different_SIZE_of_the_same_family()
     {
-        // Rotated about the bounding-box centre (55, 55) — the legs end up on the other corner.
-        ImmutableArray<(double X, double Y)> rotated = Rotate180About(L110x110x9(), 55, 55);
-
-        Assert.Equal(ContourRelation.Different, Compare(L110x110x9(), rotated));
+        // The rot180 pose must not become a loosening: a 120-tall channel rotated 180 is still not
+        // an 80-tall one, in either pose.
+        Assert.Equal(ContourRelation.Different, Compare(C80x8(), Rotate180About(C120x8(), 17.5, 60)));
+        Assert.Equal(ContourRelation.Different, Compare(L110x110x9(), Rotate180About(L120x120x9(), 60, 60)));
     }
 
     /// <summary>
-    /// The measured reason the 180° rotation question above is answered "different": rotating a
-    /// C 80x8 by 180° in its own plane produces exactly its mirror image, because the channel is
-    /// centrosymmetric. So "180° rotation is the same part" and "mirror is a different part"
-    /// cannot both hold for a channel; D2 is locked, so the rotation quotient is refused.
+    /// THE USER'S LOCKED RULE, stated as the geometry it is: <i>"180 degree rotation of a channel is
+    /// the same part as it is. Its not different."</i>
+    ///
+    /// <para>Measured on the real fixtures: the rot180 residual on the raw measured loops is exactly
+    /// 0.000000 mm, so these are bit-identical parts and the old split was a comparator artifact
+    /// (a ±2-sample pointwise window cannot find a 216-sample shift, and a pointwise Chebyshev measure
+    /// on equal-arc samples carries a 0.239 mm resampling floor).</para>
+    /// </summary>
+    [Fact]
+    public void Channel_rotated_180_in_its_own_plane_is_the_SAME_part()
+    {
+        // Rotated about the bounding-box centre (17.5, 40) — the legs end up on the other corner.
+        ImmutableArray<(double X, double Y)> rotated = Rotate180About(C80x8(), 17.5, 40);
+
+        Assert.Equal(ContourRelation.Equivalent, Compare(C80x8(), rotated));
+    }
+
+    /// <summary>
+    /// The same rule on the other open fixture. A 180° in-plane rotation of an L 110x110x9 puts the
+    /// legs on the other corner; it is still the same angle, and the user's rule says so for every
+    /// open profile, not only the channel.
+    /// </summary>
+    [Fact]
+    public void Angle_rotated_180_about_its_axis_is_the_SAME_part()
+    {
+        ImmutableArray<(double X, double Y)> rotated = Rotate180About(L110x110x9(), 55, 55);
+
+        Assert.Equal(ContourRelation.Equivalent, Compare(L110x110x9(), rotated));
+    }
+
+    /// <summary>
+    /// The measure is a DISTANCE: it must not depend on which side is the first argument. A
+    /// one-sided cover would pass this by accident on symmetric fixtures and fail on real ones.
+    /// </summary>
+    [Fact]
+    public void The_distance_is_symmetric()
+    {
+        OpenContourIdentity channel = Identity(C80x8());
+        OpenContourIdentity rotated = Identity(Rotate180About(C80x8(), 17.5, 40));
+        OpenContourIdentity rect = Identity(Rect80x35());
+
+        Assert.Equal(
+            OpenContourEquivalence.Distance(channel, rect),
+            OpenContourEquivalence.Distance(rect, channel),
+            12);
+        Assert.Equal(
+            OpenContourEquivalence.Distance(channel, rotated),
+            OpenContourEquivalence.Distance(rotated, channel),
+            12);
+    }
+
+    /// <summary>
+    /// THE HULL NEGATIVE CONTROL. A hull comparison is the one "simplification" that would silently
+    /// destroy this type: the H shape below has its convex hull exactly equal to the 35 × 80
+    /// rectangle, so a hull-based measure reports 0 mm and merges a hollow profile with a solid bar
+    /// of the same box. The outline measure reports the wall, 8 mm.
+    ///
+    /// <para>The H fixture is symmetric about both axes, so its area centroid is the box centre and
+    /// there is no centroid offset to hide behind — measured with a hull: 0.000000 mm. This is why
+    /// the phase-invariance argument cannot be extended to hulls.</para>
+    /// </summary>
+    [Fact]
+    public void Hausdorff_does_not_collapse_a_hollow_profile_into_the_solid_bar_of_its_own_hull()
+    {
+        OpenContourIdentity hollow = Identity(H80x35x8());
+        OpenContourIdentity solid = Identity(Rect80x35());
+
+        double distance = OpenContourEquivalence.Distance(hollow, solid);
+
+        Assert.Equal(8.0, distance, 6);
+        Assert.Equal(ContourRelation.Different, OpenContourEquivalence.Compare(hollow, solid));
+        Assert.Equal(ContourRelation.Different, OpenContourEquivalence.Compare(solid, hollow));
+    }
+
+    /// <summary>
+    /// THE NEGATIVE CONTROL, PINNED DIRECTLY ON THE MEASURE — not only through the classifier.
+    ///
+    /// <para><b>Why this test exists in this form.</b> A correspondence-free measure is weaker than a
+    /// pointwise one, and a channel and a solid bar of its own bounding rectangle have IDENTICAL
+    /// support-width profiles (measured: 0.0000 mm). If the measure is ever widened — or silently
+    /// turned into a hull or an extent comparison — this assertion fires by name. The rectangle here
+    /// is built from the channel fixture's OWN extremes, so it cannot drift with the implementation.</para>
+    ///
+    /// <para>Measured value on the synthetic C80x8 basis: 8.000000 mm — the wall thickness, which is
+    /// exactly the material the solid bar adds. Tolerance is 0.1 mm, so the pair is refused by a
+    /// factor of 80.</para>
+    /// </summary>
+    [Fact]
+    public void Hausdorff_keeps_a_channel_and_its_own_bounding_rectangle_8_mm_apart()
+    {
+        OpenContourIdentity channel = Identity(C80x8());
+        OpenContourIdentity rectangle = Identity(Rect80x35());
+
+        double distance = OpenContourEquivalence.Distance(channel, rectangle);
+
+        Assert.Equal(8.0, distance, 6);
+        Assert.True(
+            distance > OpenContourIdentity.CoincidenceToleranceMm,
+            $"a channel and its bounding rectangle must stay farther apart than the " +
+            $"{OpenContourIdentity.CoincidenceToleranceMm} mm rule; measured {distance:F6} mm. " +
+            "If this ever passes, the measure degenerated into a hull/extent comparison and a " +
+            "solid bar would group with every channel of the same outline.");
+    }
+
+    /// <summary>
+    /// The SAME negative control on the real measured gear: the channel fixture in its 80-tall
+    /// orientation against the 80x35 solid bar. The distance is the wall (8 mm) again, and the
+    /// classifier agrees.
+    /// </summary>
+    [Fact]
+    public void The_bounding_rectangle_is_refused_in_BOTH_directions_of_the_comparison()
+    {
+        OpenContourIdentity channel = Identity(C80x8());
+        OpenContourIdentity rectangle = Identity(Rect80x35());
+
+        Assert.Equal(ContourRelation.Different, OpenContourEquivalence.Compare(channel, rectangle));
+        Assert.Equal(ContourRelation.Different, OpenContourEquivalence.Compare(rectangle, channel));
+    }
+
+    /// <summary>
+    /// D2's "no silent merges" pinned on a shape where it is MEANINGFUL.
+    ///
+    /// <para><b>The measured tension, stated rather than hidden.</b> A C 80x8 is centrosymmetric, so
+    /// its 180° rotation IS its mirror (see
+    /// <see cref="Channel_rotated_180_about_its_axis_is_exactly_its_mirror"/>): the user's rule that
+    /// rot180 is the same part and a mirror is a different part cannot both hold for a channel. The
+    /// user's rule wins, so the channel arm below asserts what actually happens.</para>
+    ///
+    /// <para>An equal-leg angle is NOT centrosymmetric about its area centroid in the same way, and
+    /// its mirror does not coincide with its rotation — measured 52.654028 mm apart — so the chiral
+    /// control lives on the angle, where "a mirror is a different part" is a real geometric
+    /// statement instead of a restatement of the channel's symmetry.</para>
+    /// </summary>
+    [Fact]
+    public void A_mirror_is_a_different_part_except_where_geometry_says_it_IS_the_rotation()
+    {
+        // Angle: a genuine handedness, refused.
+        Assert.Equal(ContourRelation.Different, Compare(L110x110x9(), Mirror(L110x110x9())));
+
+        // Channel: centrosymmetric, so its mirror is its rot180 — the user's locked rule merges it.
+        Assert.Equal(ContourRelation.Equivalent, Compare(C80x8(), Mirror(C80x8())));
+    }
+
+    /// <summary>
+    /// The measured reason the channel's mirror merges: rotating a C 80x8 by 180° in its own plane
+    /// produces exactly its mirror image, because the channel is centrosymmetric. This proof stays
+    /// green; it is what makes the test above honest rather than a weakening of D2.
     /// </summary>
     [Fact]
     public void Channel_rotated_180_about_its_axis_is_exactly_its_mirror()

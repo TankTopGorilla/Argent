@@ -33,7 +33,7 @@ public class EndCutDtoTests
         Assert.Equal(54.138, dto.NormalAngleDeg.Value, 3);
         Assert.Empty(dto.Regions);
         Assert.Null(dto.Reason);
-        Assert.Equal("54.138° (normal-vs-axis)", dto.Describe());
+        Assert.Equal("54.138°", dto.Describe());
     }
 
     [Fact]

@@ -122,7 +122,9 @@ public sealed record SectionObservation(
 ///
 /// <para><b>Exactly one identity slot is ever filled.</b> <see cref="Identity"/> carries a closed
 /// tube's support-width profile; <see cref="OpenIdentity"/> carries an open profile's measured
-/// outline. An open section has no bore, so a <see cref="ContourIdentity"/> cannot be minted for one
+/// outline. A rotated open part is the same part (the user's locked rule: 180° of a channel IS the
+/// channel), so the open rule searches that one pose; it does no reflection search, because on these
+/// achiral profiles a reflection is indistinguishable from a rotation. An open section has no bore, so a <see cref="ContourIdentity"/> cannot be minted for one
 /// (its constructor demands equal-length outer and inner arrays) and <see cref="Identity"/> is null
 /// there; a closed section never fills <see cref="OpenIdentity"/>. The two are different kinds of
 /// measurement, and <see cref="Domain.ContourProof.TryCreate"/> is where the pairing is enforced when
@@ -189,7 +191,9 @@ public sealed record OpenSectionObservation(
     ///
     /// <para><b>This is the open profile's identity basis.</b> <see cref="OpenContourIdentity"/>
     /// normalises it (CCW, area centroid at the origin, 360 equal-arc samples anchored at the extremal
-    /// +X vertex) and <see cref="OpenContourEquivalence"/> compares it pointwise against that basis.
+    /// +X vertex for its VALUE, plus the centred loop's own vertices as <c>OverlayMm</c> for the
+    /// pairwise rule) and <see cref="OpenContourEquivalence"/> compares the overlay by a symmetric
+    /// point-to-polyline Hausdorff distance over the two poses — as drawn and rotated 180°.
     /// The outline is the only basis that can see the mouth: the width profile cannot (see
     /// <see cref="OuterWidths"/>).</para>
     ///

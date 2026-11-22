@@ -137,13 +137,70 @@ public class HtmlReportWriterTests
         {
             Assert.Contains("<table class=\"cuts\">", html);
             Assert.Contains("normal-vs-axis", html);
-            Assert.Contains("35.862° (normal-vs-axis)", html);
+            Assert.Contains("35.862°", html);
             Assert.Contains("REVIEW: no fit &lt;script&gt;", html);
             Assert.Contains("shared with P1#1", html);
             Assert.Contains("Remnant at the right-hand end", html);
             Assert.Contains("<b>5080.000 mm</b>", html);
             Assert.DoesNotContain("<script", html);
         });
+    }
+
+    /// <summary>
+    /// PART B for the HTML deliverable: the convention lives in the ONE <c>.convention</c> paragraph
+    /// at the top of the plan, not on every cut cell. Measured on the real U fixture before the fix:
+    /// 25 occurrences in one report.html (the paragraph plus both cells of all 12 non-square ends).
+    /// </summary>
+    [Fact]
+    public void The_html_cut_schedule_states_the_angle_convention_once_and_never_per_row()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "P1", 860, 0, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(30.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(30.0))),
+            new PlacedRow("P2#1", "P2", 890, 863, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0))));
+
+        var stock = new StockRow(1, rows, WasteMm: 10250, CommonCutCount: 0);
+        var job = new JobReport(
+            "J1", "Channel 80x45x7.789w5.5", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 1750.0 / 12000.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 12000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        WithReport(result, (_, html) =>
+        {
+            // Stated once, by the convention paragraph.
+            Assert.Equal(1, CountOccurrences(html, "normal-vs-axis"));
+            Assert.Contains("<p class=\"convention\">", html);
+            Assert.Contains("saw = 90° - normal", html);
+
+            // The measured degrees survive on the cells.
+            Assert.Contains("30.000°", html);
+            Assert.Contains("45.000°", html);
+
+            // Cells are the bare operator vocabulary.
+            Assert.Contains("<td>30.000°</td>", html);
+            Assert.Contains("<td>45.000°</td>", html);
+        });
+    }
+
+    private static int CountOccurrences(string text, string needle)
+    {
+        int count = 0;
+        int index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+
+        return count;
     }
 
     private static PrototypeResult Build(

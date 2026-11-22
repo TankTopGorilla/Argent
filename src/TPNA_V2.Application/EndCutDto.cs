@@ -28,6 +28,7 @@ public sealed record EndCutDto(
     public const string ComplexKind = "COMPLEX";
     public const string ReviewRequiredKind = "REVIEW_REQUIRED";
 
+    /// <summary>The unit token a self-contained angle needs (a bullet with no schedule header above it).</summary>
     private const string NormalVsAxisSuffix = " (normal-vs-axis)";
 
     /// <summary>
@@ -41,15 +42,35 @@ public sealed record EndCutDto(
         "no end-cut was recorded for this placement");
 
     /// <summary>
-    /// The operator text for one end, shared by the Markdown and HTML writers so the two
-    /// deliverables cannot describe a cut differently. Angles are normal-vs-axis degrees;
-    /// a square end says <c>Square</c> and a complex end lists every region, never one angle.
+    /// The operator text for one CUT-SCHEDULE CELL, shared by the Markdown and HTML writers so the
+    /// two deliverables cannot describe a cut differently. Angles are normal-vs-axis degrees; a
+    /// square end says <c>Square</c> and a complex end lists every region, never one angle.
+    ///
+    /// <para><b>The unit is NOT repeated here.</b> Both deliverables state the convention ONCE in
+    /// the schedule's header (<c>ReportWriter</c>'s §3 paragraph, <c>HtmlReportWriter</c>'s
+    /// <c>.convention</c> paragraph): "measured cut-plane normal against the tube axis
+    /// (normal-vs-axis), in degrees: 0° is a square end … saw = 90° - normal". Carrying
+    /// <c>(normal-vs-axis)</c> on every cell as well repeated it 13 times in one report and wrapped
+    /// the table, saying nothing the header had not already said. A cell is therefore the measured
+    /// number and the degree sign, nothing else.</para>
+    ///
+    /// <para>For text that has NO such header above it — a report warning bullet — use
+    /// <see cref="DescribeWithUnit"/>, which names the convention at the point of use.</para>
     /// </summary>
-    public string Describe() => Kind switch
+    public string Describe() => Describe(unit: false);
+
+    /// <summary>
+    /// The same text with the unit named at the point of use (<c>45.000° (normal-vs-axis)</c>), for a
+    /// context that has no schedule header to define it — the mirror-risk warning bullet, which
+    /// travels inside <c>plan.json</c>'s warnings as well as the report and must be self-contained.
+    /// </summary>
+    public string DescribeWithUnit() => Describe(unit: true);
+
+    private string Describe(bool unit) => Kind switch
     {
         SquareKind => "Square",
         SimpleKind => NormalAngleDeg is { } angle
-            ? Format(angle) + NormalVsAxisSuffix
+            ? Format(angle) + (unit ? NormalVsAxisSuffix : string.Empty)
             : "REVIEW: a simple end without its measured angle",
         ComplexKind => Regions.IsDefaultOrEmpty
             ? "REVIEW: a complex end without its regions"

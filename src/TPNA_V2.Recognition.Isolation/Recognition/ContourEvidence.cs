@@ -125,8 +125,9 @@ public static class ContourEvidence
         return new ContourEvidenceRecord(
             null,
             "measured OUTLINE of the section's single contour loop, normalised to " +
-            $"{OpenContourIdentity.SampleCount} equal-arc samples about the area centroid and compared " +
-            "pointwise within " + OpenContourIdentity.CoincidenceToleranceMm.ToString(
+            $"{OpenContourIdentity.SampleCount} equal-arc samples about the area centroid; compared " +
+            "pairwise as outlines, as drawn or rotated 180 degrees, within " +
+            OpenContourIdentity.CoincidenceToleranceMm.ToString(
                 "F2", System.Globalization.CultureInfo.InvariantCulture) +
             " mm; an open profile has no bore, so the support-width profile cannot identify it. " +
             "The identity value is derived from THIS part's outline only — equivalence is decided " +

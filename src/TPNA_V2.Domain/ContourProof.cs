@@ -9,7 +9,7 @@ namespace TPNA_V2.Domain;
 /// are compared by different rules. A tube identity is a 360-sample support-width profile (outer and
 /// inner, a bore exists) and is compared by <see cref="ContourEquivalence"/> under an in-plane
 /// rotation. An open identity is a real outline (a single loop, no bore) and is compared by
-/// <see cref="OpenContourEquivalence"/> pointwise on that outline. A single type holding either as
+/// <see cref="OpenContourEquivalence"/> on that outline. A single type holding either as
 /// <c>object</c> — or a closed identity whose width fields were made nullable — would let a malformed
 /// payload pass as the other kind. This type makes the two kinds explicit and imposes the invariant in
 /// the constructor: <b>exactly one</b> proof is ever present, and its kind must agree with the section
