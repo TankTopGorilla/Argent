@@ -61,6 +61,12 @@ internal static class Program
         if (exportPath is not null)
             return ExportEntry.Run(exportPath, GetOption(args, "--response") ?? string.Empty);
 
+        // Preview mode: ONE un-placed source part, meshed for the import dialog. A third protocol on
+        // the same discipline; the payload file IS the response (see PartPreviewEntry).
+        string? previewPath = GetOption(args, "--preview");
+        if (previewPath is not null)
+            return PartPreviewEntry.Run(previewPath, GetOption(args, "--response") ?? string.Empty);
+
         long tReq = Phase2ADiag.Ts();
         string? requestPath = GetOption(args, "--request");
         string? responsePath = GetOption(args, "--response");

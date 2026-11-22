@@ -32,8 +32,27 @@ public static class PreviewMeshFormat
     /// <summary>The axis the camera treats as up when it opens.</summary>
     public const string Up = "z";
 
-    /// <summary>Coordinate unit of every vertex.</summary>
+    /// <summary>
+    /// Coordinate unit of every vertex.
+    /// </summary>
     public const string Unit = "mm";
+
+    /// <summary>
+    /// <see cref="PreviewMeshFile.Frame"/> of an EXPORT payload: vertices are in the stock's own
+    /// frame, where <c>x</c> runs along the bar from its start. This is what every payload written
+    /// before the <c>--preview</c> verb meant, so it is also the value a payload that omits the field
+    /// is read as — an absent frame can never be mistaken for a part frame.
+    /// </summary>
+    public const string StockFrame = "stock";
+
+    /// <summary>
+    /// <see cref="PreviewMeshFile.Frame"/> of a single-PART payload (the <c>--preview</c> verb):
+    /// vertices are in the PART's own frame, <b>not</b> a stock frame. There is no stock, no station,
+    /// no start clearance and no remnant — the part spans <c>-length/2 .. +length/2</c> along <c>+X</c>
+    /// and is centred on <c>Y = Z = 0</c>. A view drawing this must not draw a capacity track or a
+    /// remnant envelope: those would describe a bar that does not exist.
+    /// </summary>
+    public const string PartFrame = "part";
 
     /// <summary>Right-handed frame, matching the exported STEP.</summary>
     public const string Handedness = "right";
@@ -54,6 +73,13 @@ public static class PreviewMeshFormat
 /// <summary>
 /// One run's display mesh. <see cref="Stocks"/> holds one entry per stock that was actually written;
 /// a failed stock has no bodies and is simply absent, because there is nothing on it to draw.
+///
+/// <para><b><see cref="Frame"/>.</b> Every payload written before the <c>--preview</c> verb existed
+/// carried STOCK coordinates, so <see cref="PreviewMeshFormat.StockFrame"/> is both their meaning and
+/// the default: a payload that omits the field is a stock payload, never a part one. The
+/// <c>--preview</c> verb writes <see cref="PreviewMeshFormat.PartFrame"/> instead, where the single
+/// body spans <c>-length/2 .. +length/2</c> along <c>+X</c> and is centred on Y/Z — see
+/// <see cref="PreviewMeshFormat.PartFrame"/> for why a view must not add a capacity track to it.</para>
 /// </summary>
 public sealed record PreviewMeshFile(
     int Schema,
@@ -62,7 +88,8 @@ public sealed record PreviewMeshFile(
     string Axis,
     string Up,
     string Handedness,
-    PreviewStockMesh[] Stocks)
+    PreviewStockMesh[] Stocks,
+    string Frame = PreviewMeshFormat.StockFrame)
 {
     /// <summary>An empty payload with every constant filled in from <see cref="PreviewMeshFormat"/>.</summary>
     public static PreviewMeshFile Create(params PreviewStockMesh[] stocks) =>
@@ -356,6 +383,15 @@ public static class PreviewMeshJson
         if (!string.Equals(file.Unit, PreviewMeshFormat.Unit, StringComparison.Ordinal))
         {
             return PreviewMeshLoad.Unavailable($"payload unit '{file.Unit}' is not '{PreviewMeshFormat.Unit}'");
+        }
+
+        // An absent frame deserializes as the stock frame (the record default), so this rejects only
+        // a payload that NAMES a frame the reader does not know — never an older stock payload.
+        if (!string.Equals(file.Frame, PreviewMeshFormat.StockFrame, StringComparison.Ordinal)
+            && !string.Equals(file.Frame, PreviewMeshFormat.PartFrame, StringComparison.Ordinal))
+        {
+            return PreviewMeshLoad.Unavailable(
+                $"payload frame '{file.Frame}' is neither '{PreviewMeshFormat.StockFrame}' nor '{PreviewMeshFormat.PartFrame}'");
         }
 
         if (file.Stocks is null || file.Stocks.Length == 0)

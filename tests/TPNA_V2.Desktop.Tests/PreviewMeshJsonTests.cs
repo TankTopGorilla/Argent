@@ -83,6 +83,52 @@ public sealed class PreviewMeshJsonTests
     }
 
     [Fact]
+    public void PreviewMeshJson_reads_a_payload_without_a_frame_as_a_stock_payload()
+    {
+        // BACKWARD COMPATIBILITY, and the reason the field is optional. Every payload written before
+        // the --preview verb existed has no "frame" property, and those payloads are STOCK meshes. If
+        // the field were required, every export already on disk would stop parsing.
+        const string legacy =
+            "{\"schema\":1,\"kind\":\"tpna-preview-mesh\",\"unit\":\"mm\",\"axis\":\"x\",\"up\":\"z\"," +
+            "\"handedness\":\"right\",\"stocks\":[{\"jobId\":\"job-a\",\"index\":1," +
+            "\"file\":\"job-a_001.step\",\"lengthMm\":6000,\"bodies\":[{\"instanceId\":\"inst-1\"," +
+            "\"partId\":\"P1\",\"colourKey\":0,\"startMm\":0,\"lengthMm\":100," +
+            "\"vertices\":[0,0,0,1,0,0,0,1,0],\"indices\":[0,1,2]}]}]}";
+
+        PreviewMeshLoad loaded = PreviewMeshJson.Parse(legacy);
+
+        Assert.True(loaded.IsAvailable, loaded.Message);
+        Assert.Equal(PreviewMeshFormat.StockFrame, loaded.File!.Frame);
+    }
+
+    [Fact]
+    public void PreviewMeshJson_round_trips_the_part_frame()
+    {
+        PreviewMeshFile file = PreviewMeshFile.Create(
+            new PreviewStockMesh("part.step", 1, "part.step", 860,
+                new[] { Body(triangles: 3) })) with { Frame = PreviewMeshFormat.PartFrame };
+
+        PreviewMeshLoad loaded = PreviewMeshJson.Parse(PreviewMeshJson.Serialize(file));
+
+        Assert.True(loaded.IsAvailable, loaded.Message);
+        Assert.Equal(PreviewMeshFormat.PartFrame, loaded.File!.Frame);
+    }
+
+    [Fact]
+    public void PreviewMeshJson_rejects_a_payload_naming_an_unknown_frame()
+    {
+        PreviewMeshFile file = PreviewMeshFile.Create(
+            new PreviewStockMesh("job-a", 1, "job-a_001.step", 6000,
+                new[] { Body(triangles: 3) })) with { Frame = "assembly" };
+
+        PreviewMeshLoad loaded = PreviewMeshJson.Parse(PreviewMeshJson.Serialize(file));
+
+        Assert.False(loaded.IsAvailable);
+        Assert.StartsWith(Unavailable, loaded.Message, StringComparison.Ordinal);
+        Assert.Contains("frame", loaded.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void PreviewMeshJson_rejects_a_payload_from_an_unknown_schema()
     {
         PreviewMeshFile file = PreviewMeshFile.Create(
