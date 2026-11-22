@@ -20,11 +20,15 @@ public sealed class StockRackTests : IDisposable
 
     private string SettingsPath => Path.Combine(_directory, "settings.json");
 
-    /// <summary>Every key an existing installation could have on disk before the rack existed.</summary>
+    /// <summary>
+    /// Every key an existing installation could have on disk before the rack existed. The
+    /// <c>PartTablePath</c> key is still in it ON PURPOSE: a settings file written by the build that
+    /// had a part-table field must load, and the loader must ignore a key this build no longer knows.
+    /// </summary>
     private const string LegacySettingsJson = """
         {
           "PartsDirectory": "C:\\parts",
-          "CuttingListPath": "C:\\parts\\parts.csv",
+          "PartTablePath": "C:\\parts\\listing.csv",
           "OutputDirectory": "C:\\out",
           "StockLengthMm": 6500,
           "StartGapMm": 12,
@@ -44,13 +48,12 @@ public sealed class StockRackTests : IDisposable
     }
 
     private static SetupViewModel Create(AppSettings settings, Action<AppSettings>? persist = null) =>
-        new(() => null, () => null, settings, persist);
+        new(() => null, settings, persist);
 
     private static SetupViewModel WithRack(params (double Length, int Count)[] rows)
     {
         AppSettings settings = new(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts\parts.csv",
             OutputDirectory: @"C:\out");
         SetupViewModel vm = Create(settings);
         vm.StockRows.Clear();
@@ -94,7 +97,6 @@ public sealed class StockRackTests : IDisposable
         SetupViewModel saving = Create(
             new AppSettings(
                 PartsDirectory: @"C:\parts",
-                CuttingListPath: @"C:\parts\parts.csv",
                 OutputDirectory: @"C:\out"),
             s => saved = s);
         saving.StockRows.Clear();

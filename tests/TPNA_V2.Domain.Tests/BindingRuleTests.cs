@@ -12,10 +12,9 @@ public class BindingRuleTests
         bool contourEstablished = true,
         double? lengthMm = 1200,
         bool leftClassified = true,
-        bool rightClassified = true,
-        double? cuttingListLengthMm = 1200) =>
+        bool rightClassified = true) =>
         new("A", sectionMinMm, wallMm, profileVerified, contourEstablished, lengthMm,
-            leftClassified, rightClassified, cuttingListLengthMm);
+            leftClassified, rightClassified);
 
     [Fact]
     public void All_facts_present_means_placement_ready()
@@ -62,16 +61,6 @@ public class BindingRuleTests
         Assert.Equal(2, decision.Failures.Length);
         Assert.Equal(BindingRule.ContourEstablished, decision.Failures[0].Rule);
         Assert.Equal(BindingRule.LengthKnown, decision.Failures[1].Rule);
-    }
-
-    [Fact]
-    public void A_cutting_list_length_mismatch_is_a_warning_not_a_rejection()
-    {
-        BindingDecision decision = BindingDecision.Evaluate(Facts(cuttingListLengthMm: 1205));
-
-        Assert.True(decision.PlacementReady);
-        BindingWarning warning = Assert.Single(decision.Warnings);
-        Assert.Contains("cutting list", warning.Message);
     }
 
     [Fact]

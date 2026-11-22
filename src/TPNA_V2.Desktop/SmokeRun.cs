@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -15,11 +16,15 @@ namespace TPNA_V2.Desktop;
 /// <see cref="ExportService"/>, with no window. Because the app is a WinExe, stdout is not a
 /// dependable channel: the phase lines, the summary and the export line go to
 /// <c>smoke/smoke.txt</c>, and the exit code (0/1) is the machine-readable verdict.
+///
+/// <para><b>Quantities are positional here, not a CSV.</b> The parts directory supplies the list;
+/// any argument after the fixed six is a <c>&lt;stem&gt;=&lt;n&gt;</c> quantity, which is how the
+/// three approved fixture runs stay reproducible through the desktop's own code path.</para>
 /// </summary>
 internal static class SmokeRun
 {
-    /// <summary>Arguments after <c>--smoke</c>: parts, csv, out, stock, gap, kerf, commonCuts.</summary>
-    private const int ArgumentCount = 7;
+    /// <summary>The fixed arguments after <c>--smoke</c>: parts, out, stock, gap, kerf, commonCuts.</summary>
+    private const int RequiredArguments = 6;
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -32,15 +37,16 @@ internal static class SmokeRun
 
         try
         {
-            if (args.Length != ArgumentCount)
+            if (args.Length < RequiredArguments)
             {
                 throw new ArgumentException(
-                    "usage: --smoke <parts> <csv> <out> <stock> <gap> <kerf> <commonCuts>");
+                    "usage: --smoke <parts> <out> <stock> <gap> <kerf> <commonCuts> [<stem>=<n> ...]");
             }
 
             PrototypeOptions options = Parse(args);
             lines.Add(
-                $"smoke: parts={options.PartsDirectory} csv={options.CuttingListPath} out={options.OutputDirectory}");
+                $"smoke: parts={options.PartsDirectory} qty={DescribeQuantities(options.Quantities)} " +
+                $"out={options.OutputDirectory}");
             lines.Add(
                 $"settings: stock={Compact(options.StockLengthMm)} gap={Compact(options.InterPartGapMm)} " +
                 $"kerf={Compact(options.KerfMm)} commonCuts={options.AllowCommonCuts.ToString().ToLowerInvariant()}");
@@ -104,28 +110,27 @@ internal static class SmokeRun
     }
 
     /// <summary>
-    /// Reads the seven positional arguments. Relative paths are repo-relative, not process-CWD
-    /// relative: this is a repo-level verification command and `dotnet run` may start the app in
-    /// the project directory.
+    /// Reads the six fixed positional arguments plus any trailing quantity overrides. Relative paths
+    /// are repo-relative, not process-CWD relative: this is a repo-level verification command and
+    /// `dotnet run` may start the app in the project directory.
     /// </summary>
     private static PrototypeOptions Parse(string[] args)
     {
         string root = RepoRoot.Locate();
         string parts = Resolve(root, args[0]);
-        string cuttingList = Resolve(root, args[1]);
-        string outputDirectory = Resolve(root, args[2]);
+        string outputDirectory = Resolve(root, args[1]);
 
-        double stock = Number(args[3], "stock");
-        double gap = Number(args[4], "gap");
-        double kerf = Number(args[5], "kerf");
+        double stock = Number(args[2], "stock");
+        double gap = Number(args[3], "gap");
+        double kerf = Number(args[4], "kerf");
         if (stock <= 0)
         {
             throw new ArgumentException("--smoke stock must be greater than 0");
         }
 
-        if (!bool.TryParse(args[6], out bool commonCuts))
+        if (!bool.TryParse(args[5], out bool commonCuts))
         {
-            throw new ArgumentException($"--smoke commonCuts must be true or false (got '{args[6]}')");
+            throw new ArgumentException($"--smoke commonCuts must be true or false (got '{args[5]}')");
         }
 
         if (!Directory.Exists(parts))
@@ -133,14 +138,8 @@ internal static class SmokeRun
             throw new DirectoryNotFoundException($"parts folder not found: {parts}");
         }
 
-        if (!File.Exists(cuttingList))
-        {
-            throw new FileNotFoundException($"cutting list not found: {cuttingList}", cuttingList);
-        }
-
         return new PrototypeOptions(
             PartsDirectory: parts,
-            CuttingListPath: cuttingList,
             StockLengthMm: stock,
             StartGapMm: 0,
             InterPartGapMm: gap,
@@ -151,8 +150,50 @@ internal static class SmokeRun
             Timeout: TimeSpan.FromMinutes(15),
             OutputDirectory: outputDirectory,
             AllowCommonCuts: commonCuts,
-            KerfMm: kerf);
+            KerfMm: kerf,
+            Quantities: Quantities(args[RequiredArguments..]));
     }
+
+    /// <summary>
+    /// The trailing <c>&lt;stem&gt;=&lt;n&gt;</c> arguments, parsed exactly as the CLI's
+    /// <c>--qty</c> parses them: a stem, a whole non-negative piece count, <c>0</c> meaning skip.
+    /// </summary>
+    private static ImmutableArray<PartQuantity> Quantities(string[] specs)
+    {
+        if (specs.Length == 0)
+        {
+            return default;
+        }
+
+        var quantities = ImmutableArray.CreateBuilder<PartQuantity>(specs.Length);
+        foreach (string spec in specs)
+        {
+            int separator = spec.LastIndexOf('=');
+            if (separator <= 0 || separator == spec.Length - 1)
+            {
+                throw new ArgumentException($"--smoke quantity must be <stem>=<n> (got '{spec}')");
+            }
+
+            string stem = spec[..separator].Trim();
+            string number = spec[(separator + 1)..].Trim();
+            if (!int.TryParse(number, NumberStyles.Integer, CultureInfo.InvariantCulture, out int quantity)
+                || quantity < 0)
+            {
+                throw new ArgumentException(
+                    $"--smoke quantity for '{stem}' must be a whole number of pieces, 0 or more (got '{number}')");
+            }
+
+            quantities.Add(new PartQuantity(stem, quantity));
+        }
+
+        return quantities.ToImmutable();
+    }
+
+    /// <summary>The overrides as one log token, so the smoke report states what it actually ran.</summary>
+    private static string DescribeQuantities(ImmutableArray<PartQuantity> quantities) =>
+        quantities.IsDefaultOrEmpty
+            ? "all-default(1)"
+            : string.Join(",", quantities.Select(q => $"{q.Stem}={q.Quantity}"));
 
     private static string Resolve(string root, string path) =>
         Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : Path.GetFullPath(path, root);

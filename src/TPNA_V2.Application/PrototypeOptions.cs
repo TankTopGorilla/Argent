@@ -4,9 +4,15 @@ using TPNA_V2.Domain;
 namespace TPNA_V2.Application;
 
 /// <summary>One prototype run's resolved configuration.</summary>
+/// <remarks>
+/// <para><b>There is no cutting-list member, on purpose.</b> A shop exports STEP from SolidWorks and
+/// nobody there hand-authors a <c>PartTable.csv</c>, so <see cref="PartsDirectory"/> alone defines
+/// what to nest: every discovered file is requested once, and <see cref="Quantities"/> is the only
+/// per-part input left. The member is trailing and optional so a caller that needs no quantity
+/// override says nothing, exactly like a run with no flags.</para>
+/// </remarks>
 public sealed record PrototypeOptions(
     string PartsDirectory,
-    string CuttingListPath,
     double StockLengthMm,
     double StartGapMm,
     double InterPartGapMm,
@@ -19,4 +25,5 @@ public sealed record PrototypeOptions(
     bool AllowCommonCuts = false,
     double KerfMm = 0,
     ImmutableArray<StockBatch> StockBatches = default,
-    double RemnantThresholdMm = 300);
+    double RemnantThresholdMm = 300,
+    ImmutableArray<PartQuantity> Quantities = default);

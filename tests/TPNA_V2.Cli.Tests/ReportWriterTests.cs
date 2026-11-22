@@ -21,7 +21,7 @@ public class ReportWriterTests
             ImmutableArray.Create(new UnplacedPart(new PartInstanceId("B#1"), 9000, "does not fit")),
             Utilization: 0.33);
         var definition = new DefinitionReport(
-            "A", "A", Path.GetFullPath(Path.Combine("parts", "A.step")), 2, 1000, 1000, true,
+            "A", "A", Path.GetFullPath(Path.Combine("parts", "A.step")), 2, 1000, true,
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
         var blocked = ImmutableArray.Create(
             new BlockedDefinition("C", "C", 3, "grouping: AmbiguousToleranceChain — not pairwise compatible"));
@@ -69,8 +69,8 @@ public class ReportWriterTests
         // definition (3 instances). Every instance must be in exactly one bucket.
         var definition = Ready("A", quantity: 2);
         var review = new DefinitionReport(
-            "C", "C", Path.GetFullPath(Path.Combine("parts", "C.step")), 3, null, 900, false,
-            ImmutableArray.Create("binding: length mismatch — measured 1000 vs cutting list 900"),
+            "C", "C", Path.GetFullPath(Path.Combine("parts", "C.step")), 3, null, false,
+            ImmutableArray.Create("binding: axial length was not measured"),
             ImmutableArray<string>.Empty);
 
         var job = new JobReport(
@@ -104,7 +104,7 @@ public class ReportWriterTests
 
         // The review definition is a real unresolved row, so §3 can no longer say "None."
         Assert.DoesNotContain("_None._", markdown);
-        Assert.Contains("- **C** × 3 — binding: length mismatch — measured 1000 vs cutting list 900", markdown);
+        Assert.Contains("- **C** × 3 — binding: axial length was not measured", markdown);
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class ReportWriterTests
     public void A_multi_line_failure_stays_inside_its_table_cell(string failure)
     {
         var definition = new DefinitionReport(
-            "D", "D", Path.GetFullPath(Path.Combine("parts", "D.step")), 1, null, 900, false,
+            "D", "D", Path.GetFullPath(Path.Combine("parts", "D.step")), 1, null, false,
             ImmutableArray.Create(failure),
             ImmutableArray<string>.Empty);
         var result = new PrototypeResult(
@@ -177,7 +177,7 @@ public class ReportWriterTests
     }
 
     private static DefinitionReport Ready(string id, int quantity) =>
-        new(id, id, Path.GetFullPath(Path.Combine("parts", id + ".step")), quantity, 1000, 1000, true,
+        new(id, id, Path.GetFullPath(Path.Combine("parts", id + ".step")), quantity, 1000, true,
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
 
     [Fact]

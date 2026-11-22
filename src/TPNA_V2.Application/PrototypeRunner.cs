@@ -7,8 +7,13 @@ using TPNA_V2.Recognition.Isolation;
 namespace TPNA_V2.Application;
 
 /// <summary>
-/// End-to-end prototype pipeline: cutting list → resolved CAD files → isolated recognition
-/// (child process) → binding gate → cross-section grouping → per-job nesting → report.
+/// End-to-end prototype pipeline: parts directory discovery → isolated recognition (child process)
+/// → binding gate → cross-section grouping → per-job nesting → report.
+///
+/// <para><b>The directory is the part list.</b> There is no CSV stage: <see cref="PartDirectory"/>
+/// discovers every STEP/IGES file, each defaults to one piece, and
+/// <see cref="PrototypeOptions.Quantities"/> is the only per-part input. Discovery happens BEFORE
+/// recognition, so a bad parts folder fails in milliseconds rather than after a worker batch.</para>
 /// </summary>
 public static class PrototypeRunner
 {
@@ -39,16 +44,21 @@ public static class PrototypeRunner
             inventory: inventory,
             remnantThresholdMm: options.RemnantThresholdMm);
 
-        IReadOnlyList<CuttingListRow> rows = CuttingList.Load(options.CuttingListPath, out string? sourceEncoding);
-        var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(rows.Count);
-        var rowsByStem = new Dictionary<string, CuttingListRow>(StringComparer.OrdinalIgnoreCase);
+        // The parts directory IS the part list: every STEP/IGES file found is requested once, and
+        // --qty is the only override. Discovery runs first so an empty or ambiguous folder fails
+        // immediately, with a message naming it, instead of after a recognition batch.
+        IReadOnlyList<SelectedPart> selected = PartDirectory.Select(
+            PartDirectory.Discover(options.PartsDirectory, options.Format),
+            options.Quantities);
 
-        foreach (CuttingListRow row in rows)
+        var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(selected.Count);
+        var selectedById = new Dictionary<PartDefinitionId, SelectedPart>();
+
+        foreach (SelectedPart part in selected)
         {
-            string path = PartFileResolver.Resolve(options.PartsDirectory, row.FileName, options.Format);
-            string stem = Path.GetFileNameWithoutExtension(row.FileName);
-            rowsByStem[stem] = row;
-            inputs.Add((new PartDefinitionId(stem), stem, path));
+            var id = new PartDefinitionId(part.Id);
+            selectedById[id] = part;
+            inputs.Add((id, part.Name, part.Path));
         }
 
         progress?.Report(new RunProgress("recognizing", $"{inputs.Count} parts"));
@@ -79,7 +89,7 @@ public static class PrototypeRunner
             RemnantThresholdMm: settings.RemnantThresholdMm);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
-        var jobDefinitions = new List<(ImportedPartDefinition Definition, CuttingListRow Row)>();
+        var jobDefinitions = new List<(ImportedPartDefinition Definition, SelectedPart Part)>();
         var warnings = ImmutableArray.CreateBuilder<string>();
         // HD-1: a part whose two ends differ may be exported as the axial mirror of the cutting
         // list (StockFrameBuilder's axis sign is recognition's, not the part's). Collected here and
@@ -90,20 +100,20 @@ public static class PrototypeRunner
         for (int i = 0; i < inputs.Count; i++)
         {
             (PartDefinitionId id, string name, string inputPath) = inputs[i];
-            CuttingListRow row = rowsByStem[name];
+            SelectedPart part = selectedById[id];
             RecognitionOutcome outcome = outcomes[i];
 
             if (outcome.Definition is null)
             {
                 definitions.Add(new DefinitionReport(
-                    id.Value, name, inputPath, row.Quantity, null, row.LengthMm, false,
+                    id.Value, name, inputPath, part.Quantity, null, false,
                     ImmutableArray.Create(outcome.ReviewReason ?? "recognition did not produce a definition"),
                     ImmutableArray<string>.Empty));
                 continue;
             }
 
             ImportedPartDefinition definition = outcome.Definition;
-            BindingFacts facts = FactsOf(definition, row);
+            BindingFacts facts = FactsOf(definition);
             BindingDecision decision = BindingDecision.Evaluate(facts);
 
             definitions.Add(new DefinitionReport(
@@ -112,25 +122,22 @@ public static class PrototypeRunner
                 // DomainMapper stores the absolute source path it observed; the resolved input
                 // path is the same file and only covers a definition that lost it.
                 definition.SourceFileName ?? inputPath,
-                row.Quantity,
+                part.Quantity,
                 definition.LengthMm,
-                row.LengthMm,
                 decision.PlacementReady,
                 decision.Failures.Select(f => f.Rule + ": " + f.Detail).ToImmutableArray(),
                 decision.Warnings.Select(w => w.Message).ToImmutableArray()));
 
             if (decision.PlacementReady)
             {
-                jobDefinitions.Add((definition, row));
+                jobDefinitions.Add((definition, part));
                 // Only a part that can actually be cut can be cut mirrored: a blocked or review
                 // definition never reaches a stock, so warning about its orientation is noise.
                 mirrorCandidates.Add(new MirrorCandidate(
                     definition.Id.Value,
-                    row.Quantity,
+                    part.Quantity,
                     definition.LeftEnd,
-                    definition.RightEnd,
-                    row.LeftEndCut,
-                    row.RightEndCut));
+                    definition.RightEnd));
             }
         }
 
@@ -148,8 +155,8 @@ public static class PrototypeRunner
 
         GroupingOutcome grouping = CrossSectionGrouper.Group(jobDefinitions.Select(j => j.Definition));
 
-        var rowByDefinition = jobDefinitions.ToDictionary(
-            j => j.Definition.Id, j => j.Row, EqualityComparer<PartDefinitionId>.Default);
+        var partByDefinition = jobDefinitions.ToDictionary(
+            j => j.Definition.Id, j => j.Part, EqualityComparer<PartDefinitionId>.Default);
         var groupedIds = grouping.Groups
             .SelectMany(g => g.Definitions)
             .Select(d => d.Id)
@@ -159,8 +166,8 @@ public static class PrototypeRunner
         foreach (GroupingReview review in grouping.Reviews)
         {
             warnings.Add($"grouping review: {review.Definition.Id.Value}: {review.Reason} — {review.Detail}");
-            int quantity = rowByDefinition.TryGetValue(review.Definition.Id, out CuttingListRow? reviewRow)
-                ? reviewRow.Quantity
+            int quantity = partByDefinition.TryGetValue(review.Definition.Id, out SelectedPart? reviewPart)
+                ? reviewPart.Quantity
                 : 0;
             blocked.Add(new BlockedDefinition(
                 review.Definition.Id.Value,
@@ -171,7 +178,7 @@ public static class PrototypeRunner
 
         // Invariant 6: a placement-ready definition that reached neither a group nor a review
         // must be reported as blocked, never dropped.
-        foreach ((ImportedPartDefinition definition, CuttingListRow row) in jobDefinitions)
+        foreach ((ImportedPartDefinition definition, SelectedPart part) in jobDefinitions)
         {
             if (groupedIds.Contains(definition.Id) || reviewedIds.Contains(definition.Id))
                 continue;
@@ -179,7 +186,7 @@ public static class PrototypeRunner
             blocked.Add(new BlockedDefinition(
                 definition.Id.Value,
                 definition.Name,
-                row.Quantity,
+                part.Quantity,
                 "grouping produced no group and no review"));
         }
 
@@ -194,8 +201,8 @@ public static class PrototypeRunner
             List<PartRequest> requests = group.Definitions
                 .Select(d =>
                 {
-                    CuttingListRow row = jobDefinitions.Single(j => j.Definition.Id == d.Id).Row;
-                    return new PartRequest(d, row.Quantity);
+                    SelectedPart part = jobDefinitions.Single(j => j.Definition.Id == d.Id).Part;
+                    return new PartRequest(d, part.Quantity);
                 })
                 .ToList();
 
@@ -226,10 +233,8 @@ public static class PrototypeRunner
 
         progress?.Report(new RunProgress("writing", options.OutputDirectory));
 
-        return new PrototypeResult(runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable())
-        {
-            SourceEncoding = sourceEncoding,
-        };
+        return new PrototypeResult(
+            runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable());
     }
 
     /// <summary>
@@ -254,8 +259,11 @@ public static class PrototypeRunner
     /// absence for open profiles was invisible — <c>OpenProfileDimensions</c> matched neither
     /// <c>case</c>, so <c>min</c> and <c>wall</c> stayed null and <see cref="BindingRule.WallPlausible"/>
     /// failed every channel and angle regardless of how well they measured.
+    ///
+    /// <para>The listed length went with the CSV it came from: the measured length is the only
+    /// length fact this gate can be handed.</para>
     /// </summary>
-    internal static BindingFacts FactsOf(ImportedPartDefinition definition, CuttingListRow row)
+    internal static BindingFacts FactsOf(ImportedPartDefinition definition)
     {
         MeasuredProfile effective = definition.Profile.Effective;
         double? min = null;
@@ -293,8 +301,7 @@ public static class PrototypeRunner
             definition.Contour is not null,
             definition.LengthMm,
             definition.LeftEnd is not ReviewRequiredEndCut,
-            definition.RightEnd is not ReviewRequiredEndCut,
-            row.LengthMm);
+            definition.RightEnd is not ReviewRequiredEndCut);
     }
 
     private static JobReport ToReport(Job job, string label, NestOutcome outcome)

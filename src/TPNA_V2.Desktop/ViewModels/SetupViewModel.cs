@@ -15,17 +15,19 @@ namespace TPNA_V2.Desktop.ViewModels;
 /// Job setup screen. Every numeric field is validated exactly like the job settings contract
 /// so the UI cannot submit a configuration the domain would reject. File pickers are delegates, which
 /// keeps the view model testable without a WPF dialog.
+///
+/// <para><b>Two paths, not three.</b> The screen asks for a parts folder and an output folder. The
+/// parts folder is the part list — there is no part-table file to choose any more — so the third
+/// picker and its field are gone rather than left disabled.</para>
 /// </summary>
 public sealed class SetupViewModel : ObservableObject
 {
     private static readonly string[] StrategyNames = { "ffd", "best-fit", "random" };
 
     private readonly Func<string?> _pickFolder;
-    private readonly Func<string?> _pickCuttingList;
     private readonly Action<AppSettings>? _persist;
 
     private string _partsDirectory;
-    private string _cuttingListPath;
     private string _outputDirectory;
     private double _startGapMm;
     private double _interPartGapMm;
@@ -40,23 +42,20 @@ public sealed class SetupViewModel : ObservableObject
     private readonly ObservableCollection<StockRowViewModel> _stockRows;
     private readonly HashSet<StockRowViewModel> _subscribedRows = new(ReferenceEqualityComparer.Instance);
 
-    public SetupViewModel(Func<string?> pickFolder, Func<string?> pickCuttingList)
-        : this(pickFolder, pickCuttingList, AppSettingsStore.Load(), AppSettingsStore.Save)
+    public SetupViewModel(Func<string?> pickFolder)
+        : this(pickFolder, AppSettingsStore.Load(), AppSettingsStore.Save)
     {
     }
 
     public SetupViewModel(
         Func<string?> pickFolder,
-        Func<string?> pickCuttingList,
         AppSettings defaults,
         Action<AppSettings>? persist = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
-        _pickCuttingList = pickCuttingList ?? throw new ArgumentNullException(nameof(pickCuttingList));
         _persist = persist;
 
         _partsDirectory = defaults.PartsDirectory;
-        _cuttingListPath = defaults.CuttingListPath;
         _outputDirectory = defaults.OutputDirectory;
         _startGapMm = defaults.StartGapMm;
         _interPartGapMm = defaults.InterPartGapMm;
@@ -81,7 +80,6 @@ public sealed class SetupViewModel : ObservableObject
         }
 
         BrowsePartsCommand = new RelayCommand(BrowseParts);
-        BrowseCuttingListCommand = new RelayCommand(BrowseCuttingList);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         AddStockRowCommand = new RelayCommand(AddStockRow);
         RemoveStockRowCommand = new RelayCommand(RemoveStockRow, parameter => parameter is StockRowViewModel);
@@ -97,18 +95,6 @@ public sealed class SetupViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _partsDirectory, value))
-            {
-                RaiseRunStateChanged();
-            }
-        }
-    }
-
-    public string CuttingListPath
-    {
-        get => _cuttingListPath;
-        set
-        {
-            if (SetProperty(ref _cuttingListPath, value))
             {
                 RaiseRunStateChanged();
             }
@@ -275,7 +261,7 @@ public sealed class SetupViewModel : ObservableObject
     /// invalid field. Empty only when nothing blocks a run.
     /// </summary>
     public string ValidationMessage => !HasPaths()
-        ? "Select the parts folder, cutting list and output folder."
+        ? "Select the parts folder and output folder."
         : ValidationError ?? string.Empty;
 
     public bool IsValid => ValidationError is null;
@@ -283,8 +269,6 @@ public sealed class SetupViewModel : ObservableObject
     public bool CanRun => !IsRunning && IsValid && HasPaths();
 
     public RelayCommand BrowsePartsCommand { get; }
-
-    public RelayCommand BrowseCuttingListCommand { get; }
 
     public RelayCommand BrowseOutputCommand { get; }
 
@@ -301,15 +285,6 @@ public sealed class SetupViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(picked))
         {
             PartsDirectory = picked;
-        }
-    }
-
-    private void BrowseCuttingList()
-    {
-        string? picked = _pickCuttingList();
-        if (!string.IsNullOrWhiteSpace(picked))
-        {
-            CuttingListPath = picked;
         }
     }
 
@@ -434,7 +409,7 @@ public sealed class SetupViewModel : ObservableObject
         }
 
         AppSettings next = Snapshot().WithRecentJob(
-            new RecentJob(DateTimeOffset.Now, PartsDirectory, CuttingListPath, stockCount));
+            new RecentJob(DateTimeOffset.Now, PartsDirectory, stockCount));
 
         _recentJobs = next.RecentJobs;
         _persist(next);
@@ -443,7 +418,6 @@ public sealed class SetupViewModel : ObservableObject
     /// <summary>The settings file view of the fields, carrying the history the session loaded.</summary>
     private AppSettings Snapshot() => new(
         PartsDirectory: PartsDirectory,
-        CuttingListPath: CuttingListPath,
         OutputDirectory: OutputDirectory,
         StockLengthMm: StockLengthMm,
         StartGapMm: StartGapMm,
@@ -462,7 +436,6 @@ public sealed class SetupViewModel : ObservableObject
     /// <summary>The exact run configuration the fields describe.</summary>
     public PrototypeOptions BuildOptions() => new(
         PartsDirectory: PartsDirectory,
-        CuttingListPath: CuttingListPath,
         StockLengthMm: StockLengthMm,
         StartGapMm: StartGapMm,
         InterPartGapMm: InterPartGapMm,
@@ -572,7 +545,6 @@ public sealed class SetupViewModel : ObservableObject
 
     private bool HasPaths() =>
         !string.IsNullOrWhiteSpace(PartsDirectory)
-        && !string.IsNullOrWhiteSpace(CuttingListPath)
         && !string.IsNullOrWhiteSpace(OutputDirectory);
 
     private void RaiseRunStateChanged()

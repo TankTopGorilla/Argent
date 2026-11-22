@@ -63,13 +63,13 @@ public class CorrectionPassTests
     [Theory]
     [InlineData("STEP")]
     [InlineData("IGES")]
-    public async Task PipeP1LengthMatchesCuttingList_BothFormats(string format)
+    public async Task PipeP1LengthMatchesTheManifestLength_BothFormats(string format)
     {
-        // Cutting list P1 = 682 mm. Before the fix the STEP export measured 650.000 mm
+        // Manifest P1 = 682 mm. Before the fix the STEP export measured 650.000 mm
         // (vertex-only axial extrema: the miter ellipse's extremes lie in the curve
         // interior, and the STEP end faces carry only 8 collinear vertices), while the
         // IGES export of the SAME part measured 682.000. Edge-sampled extrema make both
-        // formats agree with the cutting list.
+        // formats agree with the manifest.
         RecognitionOutcome o = await One("P1", format);
 
         Assert.Equal(RecognitionStatus.Observed, o.Observation.Status);
@@ -92,7 +92,7 @@ public class CorrectionPassTests
     }
 
     [Fact]
-    public async Task PipeP2LengthStillMatchesCuttingList()
+    public async Task PipeP2LengthStillMatchesTheManifestLength()
     {
         RecognitionOutcome o = await One("P2", "STEP");
         Assert.Equal(482.0, o.Observation.LengthMm!.Value, 0.5);

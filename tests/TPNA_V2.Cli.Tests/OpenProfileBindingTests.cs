@@ -20,9 +20,6 @@ namespace TPNA_V2.Cli.Tests;
 /// </summary>
 public class OpenProfileBindingTests
 {
-    private static CuttingListRow Row(double lengthMm) =>
-        new("P1-C channel 80 X 8 x 860.step", "80x8-U", 6, lengthMm, "60", "60");
-
     private static ImportedPartDefinition Channel(
         EndCut? left = null, EndCut? right = null, ContourProof? contour = null) =>
         new(new PartDefinitionId("U/P1"),
@@ -69,7 +66,7 @@ public class OpenProfileBindingTests
     [Fact]
     public void FactsOf_supplies_a_section_extent_and_a_thinnest_member_for_an_open_profile()
     {
-        BindingFacts facts = PrototypeRunner.FactsOf(Channel(), Row(860));
+        BindingFacts facts = PrototypeRunner.FactsOf(Channel());
 
         Assert.NotNull(facts.SectionMinMm);
         Assert.NotNull(facts.WallMm);
@@ -85,7 +82,7 @@ public class OpenProfileBindingTests
     public void An_open_channel_with_its_measured_ends_is_PLACEMENT_READY()
     {
         BindingFacts facts = PrototypeRunner.FactsOf(
-            Channel(contour: new ContourProof.Open(ChannelContour())), Row(860));
+            Channel(contour: new ContourProof.Open(ChannelContour())));
 
         BindingDecision decision = BindingDecision.Evaluate(facts);
 
@@ -101,7 +98,7 @@ public class OpenProfileBindingTests
     [Fact]
     public void An_open_channel_without_a_contour_proof_is_NOT_placement_ready()
     {
-        BindingFacts facts = PrototypeRunner.FactsOf(Channel(contour: null), Row(860));
+        BindingFacts facts = PrototypeRunner.FactsOf(Channel(contour: null));
 
         BindingDecision decision = BindingDecision.Evaluate(facts);
 
@@ -118,8 +115,7 @@ public class OpenProfileBindingTests
     {
         BindingFacts facts = PrototypeRunner.FactsOf(
             Channel(left: new ReviewRequiredEndCut("left end: no end measurement"),
-                    contour: new ContourProof.Open(ChannelContour())),
-            Row(860));
+                    contour: new ContourProof.Open(ChannelContour())));
 
         BindingDecision decision = BindingDecision.Evaluate(facts);
 

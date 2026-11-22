@@ -38,13 +38,13 @@ public class PlanDocumentTests
           "definitions": [
             {
               "id": "A", "name": "A", "quantity": 2,
-              "measuredLengthMm": 1000, "cuttingListLengthMm": 1000,
+              "measuredLengthMm": 1000,
               "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}},
               "failures": [], "warnings": []
             },
             {
               "id": "B", "name": "B", "quantity": 1,
-              "measuredLengthMm": 1000, "cuttingListLengthMm": 1000,
+              "measuredLengthMm": 1000,
               "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceB)}},
               "failures": [], "warnings": []
             }
@@ -427,7 +427,7 @@ public class PlanDocumentTests
         var result = new PrototypeResult(
             new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
             ImmutableArray.Create(new DefinitionReport(
-                "A", "A", SourceA, 2, 1000, 1000, true,
+                "A", "A", SourceA, 2, 1000, true,
                 ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
             ImmutableArray.Create(job),
             ImmutableArray<BlockedDefinition>.Empty,
@@ -481,7 +481,7 @@ public class PlanDocumentTests
                 Inventory: StockInventory.Of(new StockBatch(6000, 2), new StockBatch(12000, 1)),
                 RemnantThresholdMm: 300),
             ImmutableArray.Create(new DefinitionReport(
-                "A", "A", SourceA, 2, 1000, 1000, true,
+                "A", "A", SourceA, 2, 1000, true,
                 ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
             ImmutableArray.Create(job),
             ImmutableArray<BlockedDefinition>.Empty,

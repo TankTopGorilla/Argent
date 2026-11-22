@@ -11,7 +11,6 @@ public sealed class RunViewModelTests
 {
     private static readonly PrototypeOptions Options = new(
         PartsDirectory: @"C:\parts",
-        CuttingListPath: @"C:\parts.csv",
         StockLengthMm: 6000,
         StartGapMm: 0,
         InterPartGapMm: 3,

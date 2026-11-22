@@ -66,7 +66,7 @@ public sealed class ResultsViewModelTests
         var unplaced = ImmutableArray.Create(new UnplacedPart(new PartInstanceId("too-long"), 7200, "part exceeds stock"));
         var blocked = ImmutableArray.Create(new BlockedDefinition("def-b", "Bracket", 2, "no source file"));
         var definitions = ImmutableArray.Create(new DefinitionReport(
-            "def-r", "Rail", null, 3, null, null, false,
+            "def-r", "Rail", null, 3, null, false,
             ImmutableArray.Create("length mismatch"), ImmutableArray<string>.Empty));
 
         var result = new PrototypeResult(

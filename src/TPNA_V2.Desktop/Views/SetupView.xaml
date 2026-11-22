@@ -25,7 +25,7 @@
             <Setter Property="BorderBrush" Value="#D1D5DB" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
-        <!-- The primary action is disabled until the three folders are set. A local
+        <!-- The primary action is disabled until both folders are set. A local
              Foreground="White" outranks the button template's disabled trigger, which left a
              white label on a near-white disabled background; the colour lives in the style so
              the disabled state can darken it. -->
@@ -52,7 +52,7 @@
                        FontSize="26"
                        FontWeight="SemiBold"
                        Foreground="#111827" />
-            <TextBlock Text="Choose the CAD parts and cutting list, then set the stock the parts are cut from."
+            <TextBlock Text="Choose the folder holding the CAD parts, then set the stock the parts are cut from. Every part in the folder is nested once."
                        FontSize="13"
                        Foreground="#6B7280"
                        Margin="0,4,0,22" />
@@ -78,10 +78,9 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <!-- The rack block got its own row: the plain fields had taken the rest. -->
                         <RowDefinition Height="Auto" />
-                        <!-- The rack block (row 10) got its own row: rows 0-9 were all taken. -->
-                        <RowDefinition Height="Auto" />
-                        <!-- Row 11: the 3D preview switch, after the rack. -->
+                        <!-- The 3D preview switch, after the rack. -->
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -94,62 +93,53 @@
                             Command="{Binding BrowsePartsCommand}"
                             Style="{StaticResource BrowseButton}" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Cutting list (.csv)" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Output folder" Style="{StaticResource FieldLabel}" />
                     <TextBox Grid.Row="1" Grid.Column="1"
-                             Text="{Binding CuttingListPath, UpdateSourceTrigger=PropertyChanged}"
-                             Style="{StaticResource FieldBox}" />
-                    <Button Grid.Row="1" Grid.Column="2"
-                            Content="Browse…"
-                            Command="{Binding BrowseCuttingListCommand}"
-                            Style="{StaticResource BrowseButton}" />
-
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Output folder" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="2" Grid.Column="1"
                              Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource FieldBox}" />
-                    <Button Grid.Row="2" Grid.Column="2"
+                    <Button Grid.Row="1" Grid.Column="2"
                             Content="Browse…"
                             Command="{Binding BrowseOutputCommand}"
                             Style="{StaticResource BrowseButton}" />
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Remnant minimum (mm)" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="3" Grid.Column="1"
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Remnant minimum (mm)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Grid.Row="2" Grid.Column="1"
                              Text="{Binding RemnantThresholdMm, StringFormat={}{0:0.###}}"
                              ToolTip="Leftovers at least this long go back on the rack instead of the scrap bin."
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Inter-part gap (mm)" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="4" Grid.Column="1"
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Inter-part gap (mm)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Grid.Row="3" Grid.Column="1"
                              Text="{Binding InterPartGapMm, StringFormat={}{0:0.###}}"
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Kerf (mm)" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="5" Grid.Column="1"
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Kerf (mm)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Grid.Row="4" Grid.Column="1"
                              Text="{Binding KerfMm, StringFormat={}{0:0.###}}"
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Start gap (mm)" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="6" Grid.Column="1"
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Start gap (mm)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Grid.Row="5" Grid.Column="1"
                              Text="{Binding StartGapMm, StringFormat={}{0:0.###}}"
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Right clamp deadzone (mm)" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="7" Grid.Column="1"
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Right clamp deadzone (mm)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Grid.Row="6" Grid.Column="1"
                              Text="{Binding RightClampDeadzoneMm, StringFormat={}{0:0.###}}"
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Strategy" Style="{StaticResource FieldLabel}" />
-                    <ComboBox Grid.Row="8" Grid.Column="1"
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Strategy" Style="{StaticResource FieldLabel}" />
+                    <ComboBox Grid.Row="7" Grid.Column="1"
                               ItemsSource="{Binding Strategies}"
                               SelectedItem="{Binding Strategy}"
                               HorizontalAlignment="Left"
@@ -157,8 +147,8 @@
                               Height="32"
                               Margin="0,0,12,14" />
 
-                    <TextBlock Grid.Row="9" Grid.Column="0" Text="Common cuts" Style="{StaticResource FieldLabel}" />
-                    <CheckBox Grid.Row="9" Grid.Column="1"
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Common cuts" Style="{StaticResource FieldLabel}" />
+                    <CheckBox Grid.Row="8" Grid.Column="1"
                               Content="Allow valid mating cuts to share one cut"
                               IsChecked="{Binding AllowCommonCuts}"
                               VerticalAlignment="Center"
@@ -166,12 +156,12 @@
 
                     <!-- The rack: one row per bar length on the shelf, each with its own count.
                          Bounded height plus a scrollbar so a long rack never grows the window. -->
-                    <TextBlock Grid.Row="10" Grid.Column="0"
+                    <TextBlock Grid.Row="9" Grid.Column="0"
                                Text="Stock rack"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,6,16,0" />
-                    <StackPanel Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                    <StackPanel Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
                         <TextBlock Text="Each row is a bar length you have and how many of it. Nothing here means one length, unlimited."
                                    FontSize="12"
                                    Foreground="#6B7280"
@@ -256,12 +246,12 @@
                     <!-- 3D preview: the export worker also writes a display mesh beside the STEP
                          files, so the preview screen can draw the real geometry. Off by default so a
                          bench or batch run pays nothing for a mesh nobody looks at. -->
-                    <TextBlock Grid.Row="11" Grid.Column="0"
+                    <TextBlock Grid.Row="10" Grid.Column="0"
                                Text="3D preview"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,8,16,0" />
-                    <CheckBox Grid.Row="11" Grid.Column="1"
+                    <CheckBox Grid.Row="10" Grid.Column="1"
                               Content="Write the display mesh this export's 3D preview draws"
                               IsChecked="{Binding PreviewMesh}"
                               VerticalAlignment="Center"

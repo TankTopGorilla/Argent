@@ -23,9 +23,6 @@ public enum BindingRule
     /// <summary>The axial length was measured.</summary>
     LengthKnown,
 
-    /// <summary>Measured and listed lengths differ by a known unit factor (inch, metre).</summary>
-    LengthUnitSuspect,
-
     /// <summary>Both ends were classified (not REVIEW_REQUIRED).</summary>
     EndsClassified,
 }
@@ -33,12 +30,20 @@ public enum BindingRule
 /// <summary>One failed rule with the concrete evidence behind it.</summary>
 public sealed record BindingFailure(BindingRule Rule, string Detail);
 
-/// <summary>A non-blocking observation (e.g. a cutting list that disagrees with the measurement).</summary>
+/// <summary>A non-blocking observation about this part's measurement.</summary>
 public sealed record BindingWarning(string Message);
 
 /// <summary>
 /// Facts the binding step is allowed to reason about. Primitives only: the rule chain has
 /// no access to CAD types, so it cannot bypass geometric validation.
+///
+/// <para><b>There is no listed-length fact.</b> A "listed length" member used to exist only to
+/// compare a measurement against a <c>PartTable.csv</c> cell; that file is no longer an input, the
+/// measurement is the only length the product knows, and a rule comparing the two had nothing left
+/// to compare. Its two consumers went with it: the <c>LengthUnitSuspect</c> failure and the
+/// "measurement is authoritative" warning. Placement outcomes are unchanged — the warning was
+/// non-blocking, and the one failure it could raise fired only when a list disagreed by a unit
+/// factor, which the recogniser's own measurement gate already catches.</para>
 /// </summary>
 public sealed record BindingFacts(
     string DefinitionId,
@@ -48,8 +53,7 @@ public sealed record BindingFacts(
     bool ContourEstablished,
     double? LengthMm,
     bool LeftEndClassified,
-    bool RightEndClassified,
-    double? CuttingListLengthMm);
+    bool RightEndClassified);
 
 /// <summary>Verdict of the binding step. Placement requires zero failures.</summary>
 public sealed record BindingDecision(
@@ -57,19 +61,15 @@ public sealed record BindingDecision(
     ImmutableArray<BindingFailure> Failures,
     ImmutableArray<BindingWarning> Warnings)
 {
-    /// <summary>Cutting-list agreement tolerance, millimetres. A WARNING threshold only — never a product tolerance.</summary>
-    public const double CuttingListWarningToleranceMm = 0.5;
-
-    /// <summary>Relative tolerance for recognising a unit factor — a separate, much tighter gate than the warning.</summary>
-    public const double UnitSuspectRelativeTolerance = 0.005;
-
-    private static readonly double[] UnitFactors = { 25.4, 1000.0 };
-
     public static BindingDecision Evaluate(BindingFacts facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
 
         var failures = new List<BindingFailure>();
+        // The warnings channel is kept: BindingDecision is the public verdict shape and a caller
+        // distinguishes "no warning" from "no channel". Today no rule in this chain emits one — the
+        // only producer was the measurement-vs-list comparison, which went when the list did — but
+        // the list is returned empty rather than removed so the contract is stable.
         var warnings = new List<BindingWarning>();
 
         if (!facts.ProfileVerified)
@@ -94,30 +94,6 @@ public sealed record BindingDecision(
         {
             failures.Add(new BindingFailure(BindingRule.LengthKnown, "axial length was not measured"));
         }
-        else if (facts.CuttingListLengthMm is > 0)
-        {
-            double measured = facts.LengthMm.Value;
-            double listed = facts.CuttingListLengthMm.Value;
-            double ratio = Math.Max(measured, listed) / Math.Min(measured, listed);
-
-            if (TryUnitFactor(ratio, out double factor))
-            {
-                failures.Add(new BindingFailure(
-                    BindingRule.LengthUnitSuspect,
-                    string.Create(CultureInfo.InvariantCulture,
-                        $"measurement {measured:F3} mm vs cutting list {listed:F3} mm — ratio {ratio:F3} is about {factor:0.###}×, a unit mismatch, not a length drift")));
-            }
-            else
-            {
-                double delta = Math.Abs(measured - listed);
-                if (delta > CuttingListWarningToleranceMm)
-                {
-                    warnings.Add(new BindingWarning(
-                        string.Create(CultureInfo.InvariantCulture,
-                            $"cutting list says {listed:F3} mm, measurement says {measured:F3} mm (Δ {delta:F3} mm) — measurement is authoritative")));
-                }
-            }
-        }
 
         if (!facts.LeftEndClassified || !facts.RightEndClassified)
         {
@@ -129,21 +105,6 @@ public sealed record BindingDecision(
         }
 
         return new BindingDecision(failures.Count == 0, failures.ToImmutableArray(), warnings.ToImmutableArray());
-    }
-
-    private static bool TryUnitFactor(double ratio, out double factor)
-    {
-        foreach (double candidate in UnitFactors)
-        {
-            if (Math.Abs(ratio - candidate) <= candidate * UnitSuspectRelativeTolerance)
-            {
-                factor = candidate;
-                return true;
-            }
-        }
-
-        factor = 0;
-        return false;
     }
 
     /// <summary>One-line operator summary, e.g. "ready" or "contour, length".</summary>

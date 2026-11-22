@@ -117,12 +117,12 @@ public class NewFixtureRealTests
         Assert.Equal(2.0, s.Wall2Mm, DimTolMm);
         // Cut list P1: 682 @ 45/45. Historical note: before the correction pass the measured
         // length evidence was 650.000 (= 682 − Ø32). CorrectionPassTests
-        // .PipeP1LengthMatchesCuttingList_BothFormats now asserts 682 ± 0.5 mm.
+        // .PipeP1LengthMatchesTheManifestLength_BothFormats now asserts 682 ± 0.5 mm.
         // P2 (CSV 482) matches exactly and is asserted separately.
     }
 
     [Fact]
-    public async Task RoundPipeP2LengthMatchesCuttingList_AndPipesGroupRegardlessOfLength()
+    public async Task RoundPipeP2LengthMatchesTheManifestLength_AndPipesGroupRegardlessOfLength()
     {
         RecognitionOutcome p1 = await One(Row("PIPE", "P1", "STEP"));
         RecognitionOutcome p2 = await One(Row("PIPE", "P2", "STEP"));

@@ -23,7 +23,6 @@ public sealed class ShellViewModel : ObservableObject
 
     public ShellViewModel(
         Func<string?> pickFolder,
-        Func<string?> pickCuttingList,
         PrototypeRun? runner = null,
         Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null,
         string? settingsPath = null)
@@ -33,7 +32,7 @@ public sealed class ShellViewModel : ObservableObject
         _settingsPath = settingsPath;
 
         AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
-        Setup = new SetupViewModel(pickFolder, pickCuttingList, settings, SaveSettings);
+        Setup = new SetupViewModel(pickFolder, settings, SaveSettings);
         Results = new ResultsViewModel(null);
         Preview = CreatePreview();
         _export = CreateExport(null);

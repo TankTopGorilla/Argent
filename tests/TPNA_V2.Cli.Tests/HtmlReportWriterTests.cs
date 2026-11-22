@@ -221,7 +221,7 @@ public class HtmlReportWriterTests
             Utilization: placed / 1000);
 
         var definition = new DefinitionReport(
-            "A", "A", Path.GetFullPath(Path.Combine("parts", "A.step")), rows.Length, 300, 300, true,
+            "A", "A", Path.GetFullPath(Path.Combine("parts", "A.step")), rows.Length, 300, true,
             ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
 
         return new PrototypeResult(

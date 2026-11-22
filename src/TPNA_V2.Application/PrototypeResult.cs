@@ -51,13 +51,17 @@ public sealed record JobReport(
     ImmutableArray<StockConsumption> Consumed = default);
 
 /// <summary>One definition through the binding gate.</summary>
+/// <remarks>
+/// <b>One length, and it is measured.</b> A "listed" length column used to report what a
+/// <c>PartTable.csv</c> said the part should be. That file is no longer an input, so there is no
+/// second number to print and <see cref="MeasuredLengthMm"/> is the only length the product knows.
+/// </remarks>
 public sealed record DefinitionReport(
     string DefinitionId,
     string Name,
     string? SourcePath,
     int Quantity,
     double? MeasuredLengthMm,
-    double? CuttingListLengthMm,
     bool PlacementReady,
     ImmutableArray<string> Failures,
     ImmutableArray<string> Warnings);
@@ -89,13 +93,6 @@ public sealed record PrototypeResult(
     ImmutableArray<BlockedDefinition> Blocked,
     ImmutableArray<string> Warnings)
 {
-    /// <summary>
-    /// The codepage the cutting list was decoded with when it was not UTF-8 (e.g.
-    /// <c>windows-1254</c>); <c>null</c> for a UTF-8 or UTF-16 list. Reported in <c>report.md</c>
-    /// only, never in <c>plan.json</c>, so a plan stays byte-identical to its UTF-8 twin.
-    /// </summary>
-    public string? SourceEncoding { get; init; }
-
     public int TotalStocks => Jobs.Sum(j => j.Stocks.Length);
 
     /// <summary>Placed instances: every stock placement across every job.</summary>
@@ -126,8 +123,8 @@ public sealed record PrototypeResult(
     public int TotalReview => Definitions.Count(d => !d.PlacementReady);
 
     /// <summary>
-    /// Instances of the review definitions. Every bucket in the report is in instances, so
-    /// this is the quantity that reconciles against the cutting list.
+    /// Instances of the review definitions. Every bucket in the report is in instances, so this is
+    /// the quantity that reconciles against the requested pieces.
     /// </summary>
     public int TotalReviewQuantity => Definitions.Where(d => !d.PlacementReady).Sum(d => d.Quantity);
 

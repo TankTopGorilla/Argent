@@ -86,7 +86,7 @@ public static class HtmlReportWriter
             El(sb,
                 "<p class=\"convention\">Cut angles are the measured cut-plane normal against the " +
                 "tube axis (normal-vs-axis), in degrees: 0° is a square end and 45° is a 45° miter. " +
-                "They are not deviation from square and not the cutting list's saw setting " +
+                "They are not deviation from square and not the saw's own setting " +
                 "(saw = 90° - normal). A cut marked <em>shared</em> is one saw cut that produces " +
                 "both faces.</p>");
 

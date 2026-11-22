@@ -39,10 +39,9 @@ public sealed class SetupViewRenderTests
             {
                 var settings = new AppSettings(
                     PartsDirectory: @"C:\parts",
-                    CuttingListPath: @"C:\parts\parts.csv",
                     OutputDirectory: @"C:\out",
                     StockLengthMm: 6000);
-                var vm = new SetupViewModel(() => null, () => null, settings);
+                var vm = new SetupViewModel(() => null, settings);
                 vm.StockRows.Add(new StockRowViewModel(12000, 4));
                 vm.RemnantThresholdMm = 350;
 

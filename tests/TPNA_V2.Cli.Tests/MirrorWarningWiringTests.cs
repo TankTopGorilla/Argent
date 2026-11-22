@@ -19,9 +19,8 @@ public class MirrorWarningWiringTests
 {
     private static ImmutableArray<string>.Builder Warnings() => ImmutableArray.CreateBuilder<string>();
 
-    private static MirrorCandidate Candidate(
-        string id = "P3-x", int quantity = 4, string leftCell = "90", string rightCell = "45") =>
-        new(id, quantity, new SquareEndCut(), new SimpleEndCut(45), leftCell, rightCell);
+    private static MirrorCandidate Candidate(string id = "P3-x", int quantity = 4) =>
+        new(id, quantity, new SquareEndCut(), new SimpleEndCut(45));
 
     /// <summary>
     /// An asymmetric, placement-ready part must put a warning into the runner's channel. This is
@@ -47,7 +46,7 @@ public class MirrorWarningWiringTests
 
         PrototypeRunner.AddMirrorWarnings(
             warnings,
-            new[] { new MirrorCandidate("P1-x", 2, new SquareEndCut(), new SquareEndCut(), "90", "90") });
+            new[] { new MirrorCandidate("P1-x", 2, new SquareEndCut(), new SquareEndCut()) });
 
         Assert.Empty(warnings);
     }
@@ -63,7 +62,7 @@ public class MirrorWarningWiringTests
 
         PrototypeRunner.AddMirrorWarnings(
             warnings,
-            new[] { Candidate("P3-x"), Candidate("P7-x"), Candidate("P4-x", 2, "45", "90") });
+            new[] { Candidate("P3-x"), Candidate("P7-x"), Candidate("P4-x", 2) });
 
         Assert.Equal(3, warnings.Count);
         Assert.Contains("P3-x", warnings[0], StringComparison.Ordinal);

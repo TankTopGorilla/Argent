@@ -24,11 +24,9 @@ public sealed class SettingsPersistenceTests : IDisposable
         var job = new RecentJob(
             new DateTimeOffset(2026, 11, 9, 14, 30, 0, TimeSpan.FromHours(3)),
             @"C:\parts",
-            @"C:\parts\list.csv",
             4);
         AppSettings settings = new AppSettings(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts\list.csv",
             OutputDirectory: @"C:\out",
             StockLengthMm: 6500,
             StartGapMm: 12,
@@ -55,7 +53,7 @@ public sealed class SettingsPersistenceTests : IDisposable
         for (int i = 0; i < 7; i++)
         {
             settings = settings.WithRecentJob(new RecentJob(
-                DateTimeOffset.UnixEpoch.AddMinutes(i), $@"C:\p{i}", $@"C:\p{i}.csv", i));
+                DateTimeOffset.UnixEpoch.AddMinutes(i), $@"C:\p{i}", i));
         }
 
         Assert.Equal(new[] { 2, 3, 4, 5, 6 }, settings.RecentJobs.Select(j => j.StockCount));
@@ -70,11 +68,10 @@ public sealed class SettingsPersistenceTests : IDisposable
         var saved = new List<AppSettings>();
         AppSettings initial = new AppSettings(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts.csv",
             OutputDirectory: @"C:\out").WithRecentJob(new RecentJob(
-                DateTimeOffset.UnixEpoch, @"C:\old", @"C:\old.csv", 2));
+                DateTimeOffset.UnixEpoch, @"C:\old", 2));
 
-        var vm = new SetupViewModel(() => null, () => null, initial, saved.Add);
+        var vm = new SetupViewModel(() => null, initial, saved.Add);
         vm.StockLengthMm = 6500;
         vm.KerfMm = 1.5;
 
@@ -94,12 +91,11 @@ public sealed class SettingsPersistenceTests : IDisposable
     {
         AppSettings initial = new(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts.csv",
             OutputDirectory: @"C:\out");
         AppSettingsStore.SaveTo(SettingsPath, initial);
 
         var saved = new List<AppSettings>();
-        var vm = new SetupViewModel(() => null, () => null, AppSettingsStore.LoadFrom(SettingsPath), saved.Add);
+        var vm = new SetupViewModel(() => null, AppSettingsStore.LoadFrom(SettingsPath), saved.Add);
 
         vm.RecordCompletedRun(4);
 
@@ -107,7 +103,6 @@ public sealed class SettingsPersistenceTests : IDisposable
         RecentJob job = Assert.Single(written.RecentJobs);
         Assert.Equal(4, job.StockCount);
         Assert.Equal(@"C:\parts", job.PartsDirectory);
-        Assert.Equal(@"C:\parts.csv", job.CuttingListPath);
         Assert.True(job.Timestamp > DateTimeOffset.Now.AddMinutes(-1));
 
         AppSettingsStore.SaveTo(SettingsPath, written);
@@ -119,13 +114,11 @@ public sealed class SettingsPersistenceTests : IDisposable
     {
         AppSettingsStore.SaveTo(SettingsPath, new AppSettings(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts.csv",
             OutputDirectory: @"C:\out",
             StockLengthMm: 7200,
             KerfMm: 2));
 
         var shell = new ShellViewModel(
-            () => null,
             () => null,
             runner: (_, _, _) => throw new InvalidOperationException("selftest never runs a job"),
             settingsPath: SettingsPath);

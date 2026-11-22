@@ -47,7 +47,7 @@ internal static class SelfTest
         {
             RenderResult render = Render(BuildContent(), renderPngPath);
 
-            var setup = new SetupViewModel(() => null, () => null, new AppSettings());
+            var setup = new SetupViewModel(() => null, new AppSettings());
             RenderResult setupRender = Render(new SetupView { DataContext = setup }, setupPngPath);
 
             var resultsView = new ResultsView { DataContext = new ResultsViewModel(CreateResultsFixture()) };

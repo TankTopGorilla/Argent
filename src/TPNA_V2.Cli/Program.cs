@@ -13,10 +13,23 @@ internal static class Program
     /// <summary>The complete option surface; anything else is a usage error (exit 2), never ignored.</summary>
     private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--parts", "--cutting-list", "--stock", "--stock-batch", "--remnant-min",
+        "--parts", "--qty", "--stock", "--stock-batch", "--remnant-min",
         "--gap", "--start-gap", "--clamp",
         "--strategy", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
         "--kerf",
+    };
+
+    /// <summary>
+    /// Options this build REMOVED, with the replacement to use instead. They are not accepted: the
+    /// point is that a stale script fails loudly instead of nesting every part once and printing a
+    /// plan that looks plausible while every quantity in it is wrong. The message names both the
+    /// option and what replaced it, because "unknown option" alone leaves an operator guessing.
+    /// </summary>
+    private static readonly Dictionary<string, string> RemovedOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["--cutting-list"] =
+            "the cutting list was removed; the parts directory is the part list now " +
+            "(--parts <dir>) and --qty <stem>=<n> overrides a quantity",
     };
 
     internal static async Task<int> Main(string[] args)
@@ -78,17 +91,26 @@ internal static class Program
         }
     }
 
-    private static PrototypeOptions ParseNest(string[] args)
+    /// <summary>
+    /// <b>Internal, not private:</b> the seam a test can reach without running a job. Parsing is
+    /// where an option can be accepted and then dropped — <c>--qty</c> was parsed into a local list
+    /// before anything proved that list reached <see cref="PrototypeOptions.Quantities"/>, and a
+    /// mutation that discarded it left every other test green.
+    /// </summary>
+    internal static PrototypeOptions ParseNest(string[] args)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var repairs = new List<string>();
         var stockBatches = new List<string>();
+        var quantities = new List<string>();
 
         for (int i = 0; i < args.Length; i++)
         {
             string key = args[i];
             if (!key.StartsWith("--", StringComparison.Ordinal))
                 throw new ArgumentException($"unexpected argument '{key}'");
+            if (RemovedOptions.TryGetValue(key, out string? replacement))
+                throw new ArgumentException($"unknown option '{key}': {replacement}");
             if (!KnownOptions.Contains(key))
                 throw new ArgumentException($"unknown option '{key}'");
             if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -99,6 +121,8 @@ internal static class Program
                 repairs.Add(value);
             else if (key.Equals("--stock-batch", StringComparison.OrdinalIgnoreCase))
                 stockBatches.Add(value);
+            else if (key.Equals("--qty", StringComparison.OrdinalIgnoreCase))
+                quantities.Add(value);
             else
                 values[key] = value;
         }
@@ -140,9 +164,10 @@ internal static class Program
         if (!double.IsFinite(remnantMin) || remnantMin < 0)
             throw new ArgumentException("--remnant-min must be finite and non-negative");
 
+        ImmutableArray<PartQuantity> quantityOverrides = ParseQuantities(quantities);
+
         return new PrototypeOptions(
             PartsDirectory: Path.GetFullPath(Required("--parts")),
-            CuttingListPath: Path.GetFullPath(Required("--cutting-list")),
             StockLengthMm: batches.IsDefaultOrEmpty ? Number("--stock", 6000) : batches.Max(b => b.LengthMm),
             StartGapMm: Number("--start-gap", 0),
             InterPartGapMm: Number("--gap", 3),
@@ -155,7 +180,61 @@ internal static class Program
             AllowCommonCuts: commonCuts,
             KerfMm: kerf,
             StockBatches: batches,
-            RemnantThresholdMm: remnantMin);
+            RemnantThresholdMm: remnantMin,
+            Quantities: quantityOverrides);
+    }
+
+    /// <summary>
+    /// <c>--qty &lt;stem&gt;=&lt;n&gt;</c>, once per part. The stem is a file name without its
+    /// extension — the only stable key a parts folder gives us — and <c>0</c> means SKIP: the part is
+    /// discovered but not requested.
+    ///
+    /// <para>Every malformed spec names <c>--qty</c> itself. A value error that read as
+    /// "unknown option '--qty'" would send an operator looking for a different flag.</para>
+    /// </summary>
+    private static ImmutableArray<PartQuantity> ParseQuantities(List<string> raw)
+    {
+        if (raw.Count == 0)
+            return default;
+
+        var parsed = ImmutableArray.CreateBuilder<PartQuantity>(raw.Count);
+        foreach (string spec in raw)
+        {
+            int separator = spec.LastIndexOf('=');
+            if (separator <= 0 || separator == spec.Length - 1)
+            {
+                throw new ArgumentException(
+                    $"--qty must be <stem>=<n> (e.g. \"P1-C channel 80 X 8 x 860=6\"); got '{spec}'");
+            }
+
+            string stem = spec[..separator].Trim();
+            string number = spec[(separator + 1)..].Trim();
+
+            if (stem.Length == 0)
+            {
+                throw new ArgumentException($"--qty needs a part stem before '=' (got '{spec}')");
+            }
+
+            if (!int.TryParse(number, NumberStyles.Integer, CultureInfo.InvariantCulture, out int quantity)
+                || quantity < 0)
+            {
+                throw new ArgumentException(
+                    $"--qty quantity for '{stem}' must be a whole number of pieces, 0 or more " +
+                    $"(0 skips the part); got '{number}'");
+            }
+
+            // Declared here, not only in PartDirectory.Select: a duplicate is a command-line
+            // mistake the operator can fix, and saying so before any discovery is cheaper.
+            if (parsed.Any(q => string.Equals(q.Stem, stem, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ArgumentException(
+                    $"--qty '{stem}' is declared more than once; give one number per part");
+            }
+
+            parsed.Add(new PartQuantity(stem, quantity));
+        }
+
+        return parsed.ToImmutable();
     }
 
     /// <summary>
@@ -233,14 +312,16 @@ internal static class Program
     {
         Console.WriteLine(
             """
-            tpna nest — nest a profile cutting list against measured CAD parts
+            tpna nest — nest the parts in a directory against measured CAD files
 
             Required:
-              --parts <dir>            directory containing the STEP/IGES parts
-              --cutting-list <csv>     PartTable CSV (File Name/Quantity/Length/end cuts, EN or TR,
-                                       ',' or ';', decimal comma, Profile optional)
+              --parts <dir>            directory searched (recursively) for the STEP/IGES parts.
+                                       Every part found is nested once.
 
             Optional:
+              --qty <stem>=<n>         pieces of one part, repeatable. <stem> is a file name without
+                                       its extension, e.g. --qty "P1-C channel 80 X 8 x 860=6".
+                                       --qty <stem>=0 SKIPS that part.
               --stock <mm>             stock length, unlimited supply (default 6000)
               --stock-batch <l>x<n>    what is on the rack, once per length (e.g. 6000x4 12000x2);
                                        <l> alone means unlimited. Cannot be combined with --stock.

@@ -36,14 +36,6 @@ public static class ReportWriter
         sb.AppendLine($"- inter-part gap: **{Compact(result.Settings.InterPartGapMm)}** mm");
         sb.AppendLine($"- kerf: **{Compact(result.Settings.KerfMm)}** mm");
         sb.AppendLine($"- stock inventory: **{result.Settings.EffectiveInventory.Describe()}**");
-        // Only when the UTF-8 path did not apply: a UTF-8 list says nothing here, so every
-        // report.md that was already correct stays byte-identical.
-        if (result.SourceEncoding is { Length: > 0 } sourceEncoding)
-        {
-            sb.AppendLine(
-                $"- cutting list encoding: **{Escape(sourceEncoding)}** (the list is not UTF-8; " +
-                "decoded with the codepage whose header names matched)");
-        }
 
         if (result.TotalStocks > 0)
         {
@@ -57,12 +49,12 @@ public static class ReportWriter
 
         sb.AppendLine("## 1. Recognition and binding");
         sb.AppendLine();
-        sb.AppendLine("| Definition | Qty | Measured length | Cutting-list length | Ready | Failures | Warnings |");
-        sb.AppendLine("|---|---:|---:|---:|---|---|---|");
+        sb.AppendLine("| Definition | Qty | Measured length | Ready | Failures | Warnings |");
+        sb.AppendLine("|---|---:|---:|---|---|---|");
         foreach (DefinitionReport d in result.Definitions)
         {
             sb.AppendLine(
-                $"| {Escape(d.DefinitionId)} | {d.Quantity} | {Mm(d.MeasuredLengthMm)} | {Mm(d.CuttingListLengthMm)} | " +
+                $"| {Escape(d.DefinitionId)} | {d.Quantity} | {Mm(d.MeasuredLengthMm)} | " +
                 $"{(d.PlacementReady ? "yes" : "no")} | {Escape(string.Join("; ", d.Failures))} | " +
                 $"{Escape(string.Join("; ", d.Warnings))} |");
         }
@@ -136,7 +128,7 @@ public static class ReportWriter
             }
 
             // Review definitions carry their quantity in the header counts; without this list
-            // the report showed "None." beside parts that never reached the cutting list.
+            // the report showed "None." beside parts that never reached a stock.
             if (notReady.Length > 0)
             {
                 sb.AppendLine();
@@ -174,7 +166,7 @@ public static class ReportWriter
         sb.AppendLine(
             "Cut angles are the measured cut-plane normal against the tube axis (normal-vs-axis), " +
             "in degrees: 0° is a square end and 45° is a 45° miter. They are not deviation from " +
-            "square and not the cutting list's saw setting (saw = 90° - normal). A cut marked " +
+            "square and not the saw's own setting (saw = 90° - normal). A cut marked " +
             "*shared* is one saw cut that produces both faces.");
 
         if (result.TotalStocks == 0)
@@ -322,7 +314,6 @@ public static class ReportWriter
                 // Provenance for `tpna export`: which CAD file this definition was measured from.
                 sourcePath = d.SourcePath,
                 measuredLengthMm = Round(d.MeasuredLengthMm),
-                cuttingListLengthMm = Round(d.CuttingListLengthMm),
                 placementReady = d.PlacementReady,
                 failures = d.Failures,
                 warnings = d.Warnings,

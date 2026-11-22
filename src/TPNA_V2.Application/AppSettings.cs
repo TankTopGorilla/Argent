@@ -6,13 +6,17 @@ using TPNA_V2.Domain;
 namespace TPNA_V2.Application;
 
 /// <summary>
-/// One remembered run: when it started, what it read and how many stock bars the plan needed.
-/// The stock count is only known once nesting has run, so the entry is appended on completion.
+/// One remembered run: when it started, which parts folder it read and how many stock bars the plan
+/// needed. The stock count is only known once nesting has run, so the entry is appended on
+/// completion.
 /// </summary>
+/// <remarks>
+/// The parts-folder half of this record used to name a part-table file as well. That file is no
+/// longer an input, so the pair collapsed into the one path a job is actually defined by.
+/// </remarks>
 public sealed record RecentJob(
     DateTimeOffset Timestamp,
     string PartsDirectory,
-    string CuttingListPath,
     int StockCount);
 
 /// <summary>
@@ -29,7 +33,6 @@ public sealed record RecentJob(
 /// </summary>
 public sealed record AppSettings(
     string PartsDirectory = "",
-    string CuttingListPath = "",
     string OutputDirectory = "",
     double StockLengthMm = 6000,
     double StartGapMm = 0,
@@ -77,7 +80,6 @@ public sealed record AppSettings(
     public bool Equals(AppSettings? other) =>
         other is not null
         && PartsDirectory == other.PartsDirectory
-        && CuttingListPath == other.CuttingListPath
         && OutputDirectory == other.OutputDirectory
         && StockLengthMm.Equals(other.StockLengthMm)
         && StartGapMm.Equals(other.StartGapMm)
@@ -94,7 +96,7 @@ public sealed record AppSettings(
     public override int GetHashCode()
     {
         int hash = HashCode.Combine(
-            PartsDirectory, CuttingListPath, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh);
+            PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {

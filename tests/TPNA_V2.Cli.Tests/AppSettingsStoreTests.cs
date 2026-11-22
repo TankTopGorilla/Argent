@@ -16,7 +16,6 @@ public class AppSettingsStoreTests
         string path = Path.Combine(directory, "settings.json");
         var settings = new AppSettings(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts\list.csv",
             OutputDirectory: @"C:\out",
             StockLengthMm: 6500,
             StartGapMm: 12,
@@ -79,11 +78,15 @@ public class AppSettingsStoreTests
     /// <summary>
     /// The file an existing installation already has on disk: every key it could have written before the
     /// rack existed, and no <c>stockBatches</c>. It must load as the one-unlimited-length job it was.
+    ///
+    /// <para><c>PartTablePath</c> is a key this build no longer has, kept on purpose: a settings file
+    /// written by an older installation must still load, and the loader ignores members it does not
+    /// know rather than resetting the whole file to defaults.</para>
     /// </summary>
     private const string LegacySettingsJson = """
         {
           "PartsDirectory": "C:\\parts",
-          "CuttingListPath": "C:\\parts\\list.csv",
+          "PartTablePath": "C:\\parts\\listing.csv",
           "OutputDirectory": "C:\\out",
           "StockLengthMm": 6500,
           "StartGapMm": 12,

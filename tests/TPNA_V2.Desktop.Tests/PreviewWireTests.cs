@@ -51,10 +51,8 @@ public sealed class PreviewWireTests
         AppSettings saved = new();
         var setup = new SetupViewModel(
             () => null,
-            () => null,
             new AppSettings(
                 PartsDirectory: "C:/parts",
-                CuttingListPath: "C:/parts/parts.csv",
                 OutputDirectory: "C:/out"),
             settings => saved = settings);
 
@@ -74,7 +72,6 @@ public sealed class PreviewWireTests
         try
         {
             var shell = new ShellViewModel(
-                () => null,
                 () => null,
                 settingsPath: Path.Combine(directory, "settings.json"));
             shell.Setup.OutputDirectory = directory;

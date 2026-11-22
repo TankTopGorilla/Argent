@@ -11,7 +11,6 @@ public sealed class SetupViewModelTests
     {
         var settings = new AppSettings(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\lists\parts.csv",
             OutputDirectory: @"C:\out",
             StockLengthMm: 6500,
             StartGapMm: 12,
@@ -24,7 +23,6 @@ public sealed class SetupViewModelTests
         SetupViewModel vm = Create(settings);
 
         Assert.Equal(@"C:\parts", vm.PartsDirectory);
-        Assert.Equal(@"C:\lists\parts.csv", vm.CuttingListPath);
         Assert.Equal(@"C:\out", vm.OutputDirectory);
         Assert.Equal(6500, vm.StockLengthMm);
         Assert.Equal(12, vm.StartGapMm);
@@ -91,7 +89,6 @@ public sealed class SetupViewModelTests
     {
         SetupViewModel vm = Create();
         vm.PartsDirectory = @"C:\work\parts";
-        vm.CuttingListPath = @"C:\work\parts.csv";
         vm.OutputDirectory = @"C:\work\out";
         vm.StockLengthMm = 4200;
         vm.StartGapMm = 7;
@@ -109,7 +106,6 @@ public sealed class SetupViewModelTests
 
         Assert.NotNull(captured);
         Assert.Equal(@"C:\work\parts", captured.PartsDirectory);
-        Assert.Equal(@"C:\work\parts.csv", captured.CuttingListPath);
         Assert.Equal(@"C:\work\out", captured.OutputDirectory);
         Assert.Equal(4200, captured.StockLengthMm);
         Assert.Equal(7, captured.StartGapMm);
@@ -126,14 +122,12 @@ public sealed class SetupViewModelTests
     public void Picker_delegates_fill_the_fields()
     {
         var folders = new Queue<string?>(new[] { @"C:\picked\parts", @"C:\picked\out" });
-        var vm = new SetupViewModel(() => folders.Dequeue(), () => @"C:\picked\parts.csv", new AppSettings());
+        var vm = new SetupViewModel(() => folders.Dequeue(), new AppSettings());
 
         vm.BrowsePartsCommand.Execute(null);
-        vm.BrowseCuttingListCommand.Execute(null);
         vm.BrowseOutputCommand.Execute(null);
 
         Assert.Equal(@"C:\picked\parts", vm.PartsDirectory);
-        Assert.Equal(@"C:\picked\parts.csv", vm.CuttingListPath);
         Assert.Equal(@"C:\picked\out", vm.OutputDirectory);
     }
 
@@ -164,7 +158,7 @@ public sealed class SetupViewModelTests
         SetupViewModel vm = Create();
         vm.PartsDirectory = "";
 
-        Assert.Equal("Select the parts folder, cutting list and output folder.", vm.ValidationMessage);
+        Assert.Equal("Select the parts folder and output folder.", vm.ValidationMessage);
 
         vm.PartsDirectory = @"C:\parts";
         vm.StockLengthMm = 0;
@@ -177,8 +171,7 @@ public sealed class SetupViewModelTests
     }
 
     private static SetupViewModel Create(AppSettings? settings = null) =>
-        new(() => null, () => null, settings ?? new AppSettings(
+        new(() => null, settings ?? new AppSettings(
             PartsDirectory: @"C:\parts",
-            CuttingListPath: @"C:\parts.csv",
             OutputDirectory: @"C:\out"));
 }
