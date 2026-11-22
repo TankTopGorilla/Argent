@@ -304,10 +304,24 @@ the reference; if a full rack exceeds ~500 k triangles, decimate per-body or loa
       end-to-end with `stocks=4 written=4 failed=0`; exported stocks re-read as 4 solids each with
       **worst pairwise common volume 0 mm³**.
 - [ ] Tag `v0.6-workshop-prototype`, merge to `master` (currently `a6f8511`)
-- [ ] Re-run the acceptance matrix after any further Geometry change — the published worker carries
-      its **own** `Geometry.dll`
-- [ ] **Accept open sections through the published copy** once UNP/ANGLE land (Phase 6 of the
-      open-section program)
+- [x] ~~Re-run the acceptance matrix after any further Geometry change~~ — **DONE 2026-11-21** at
+      `fcc2750`: `publish/` removed and rebuilt from scratch (`137M`, 62 OCCT DLLs, 9 licence files,
+      **zero** `Occt.NET.dll`). `--selftest` PASS (4 bars, 19 part rects, 4 track rects, 1 shared-cut
+      mark, 3 preview bodies / 76 triangles, exit 0).
+- [x] ~~Accept open sections through the published copy~~ — **DONE 2026-11-21**, through the real
+      isolated worker from `publish/`, not from a project build:
+      - `publish/TPNA_V2.Domain.dll` now contains `OpenProfileFacingRule`, `OpenProfileDimensions` and
+        `OverlayMm` (all were **absent** before this republish), and the worker's `Geometry.dll` carries
+        `OpenSectionMeasurement` — the code really shipped, verified by symbol scan rather than assumed.
+      - **U channel** — `--smoke` exit 0, **1.7 s**, `stocks=1 unplaced=0 blocked=0 review=0`,
+        `export: written=1 failed=0`, one STEP (298 011 B), **one job** (`Channel 80x45x7.789w5.5`).
+      - **L angle** — exit 0, `stocks=2 review=0`, `export: written=2 failed=0`.
+      - **SQ closed tube** — exit 0, `stocks=4 written=4 failed=0`, `plan.json` **byte-identical** to the
+        baseline (`f342c1a058d10e70`).
+      - GUI launches with a real main window.
+      Note the headless path is `--smoke <parts> <csv> <out> <stock> <gap> <kerf> <commonCuts>` (exactly
+      7 args); the Desktop exe is a WinExe, so a bare `nest` invocation just opens the window and
+      timeouts. `--smoke` results go to `smoke/smoke.txt`.
 
 ---
 
