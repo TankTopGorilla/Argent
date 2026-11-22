@@ -139,20 +139,22 @@ real channel convex; `ConvexityDepthToleranceMm = 1e-4` sits 21× under that.
       measured, carried across the wire, past the validator and through the mapper, and refused **with its
       numbers**: `CHANNEL 80.000 x 45.000 mm, thickness 7.789, taper 6.070°, clear span 76.355` (1.6 s) and
       `ANGLE 110.000 x 110.000, thickness 9.000, clear span 101.000` (1.4 s). Closed tubes byte-identical.
-- [ ] **Each fixture splits into TWO grouping clusters carrying the SAME label, and the cause is
-      measured.** (Open profiles now PLACE and EXPORT — Phase 3c `5313d1f`, Phase 4 `104a8b1` — so this
-      is now purely a grouping-quality defect, not a blocker.) The two clusters have **identical
-      perimeter and area to 1e-6 mm**, and a **180° rotation**
-      of the normalised basis fits to **0.239 mm (U) / 0.377 mm (L)**, while the comparator's best
-      non-rotated fit is **41.6 mm / 49.4 mm**. So they are
-      the same shape rotated 180°, and `OpenContourEquivalence` misses it because it searches only
-      `±PhaseWindowSamples` (**2 samples**) while the rotation needs a **216-sample (U) / 176-sample (L)**
-      shift. Two things to decide, and they are separate: (a) widen the phase search to the full circle —
-      cheap, but **0.239/0.377 mm is above the 0.1 mm rule even once found**, so widening alone will not
-      merge them; (b) whether a 180° rotation of an open profile is the *same part* (a proper rotation a
-      machine can perform) or a *different* one. Do not silently widen the tolerance to force a merge.
-      Evidence: `out/idprobe-U6.log`, `out/idprobe-L6.log` (probe source: `scratch/idprobe/`).
-- [ ] **The published copy is stale.** `publish/` was built 2026-11-18 22:50, before Phase 3a/3b/3c. Republish
+- [x] ~~180° rotated channel/angle grouping~~ — **DONE (`e860faf`)**. The user ruled rot180 is the same part;
+      the comparator now finds it (point-to-**segment** Hausdorff over the raw loop vertices,
+      `min(direct, rot180)`), and both fixtures group into **ONE job each** (were 2), `review=0`, with
+      `CoincidenceToleranceMm` unchanged at 0.1. The negative control still refuses: channel vs its own
+      bounding rectangle measures 8.000 mm (synthetic) / 14.110 mm (real), >80× the rule.
+      **A locked-rule contradiction was resolved explicitly:** a C-section's in-plane rot180 IS its
+      mirror, so "rot180 = same part" and D2's "mirror = different part" cannot both hold for a channel.
+      The user's newer decision wins; the chiral control moved to the ANGLE (mirror ≠ rot180, measured
+      52.654028 mm) rather than being deleted.
+- [x] ~~Cut-schedule cells repeat the angle convention~~ — **DONE (`e860faf`)**. `(normal-vs-axis)` went
+      md 13→3 and html 25→3, all four measured angles retained; warning bullets keep the unit because
+      they have no header above them (that split is what keeps the SQ `plan.json` byte-identical).
+- [ ] **The published copy is stale.** `publish/` was built 2026-11-18 22:50, BEFORE Phase 3a. Confirmed
+      by inspection: `publish/TPNA_V2.Domain.dll` contains **zero** occurrences of `OpenProfileFacingRule`
+      and `OpenProfileDimensions`, so the shipped app cannot nest or export a channel or angle at all.
+      Republish
       before any acceptance run — the worker carries its own `Geometry.dll`, so a stale publish reproduces
       the old behaviour.
 - [ ] IPE stays out of scope (D3). Its fixtures are present and useful only as a later option.
