@@ -13,6 +13,9 @@ using TPNA_V2.Domain;
 
 namespace TPNA_V2.Desktop.ViewModels;
 
+/// <summary>One optimization objective choice shown in Setup.</summary>
+public sealed record ObjectiveOption(NestObjective Value, string DisplayName);
+
 /// <summary>
 /// Job setup screen. Every numeric field is validated exactly like the job settings contract
 /// so the UI cannot submit a configuration the domain would reject. File pickers are delegates, which
@@ -24,13 +27,21 @@ namespace TPNA_V2.Desktop.ViewModels;
 /// </summary>
 public sealed class SetupViewModel : ObservableObject
 {
-    private static readonly string[] StrategyNames = { "ffd", "best-fit", "random" };
+    private const string DefaultProfileOverrideLabel = "RectangularTube 40x40x4";
+
+    private static readonly string[] StrategyNames =
+        StrategyCatalog.All.Select(option => option.Key).ToArray();
+
+    private static readonly ImmutableArray<ObjectiveOption> AllObjectiveOptions = ImmutableArray.Create(
+        new ObjectiveOption(NestObjective.MinimizeStocks, "Minimize bars used"),
+        new ObjectiveOption(NestObjective.MaximizeLongestRemnant, "Maximize single longest remnant"));
 
     private readonly Func<string?> _pickFolder;
     private readonly Action<AppSettings>? _persist;
     private readonly Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? _importParts;
     private readonly Action? _saveJob;
     private readonly Action? _openJob;
+    private readonly string _remnantsPath;
 
     private string _partsDirectory;
     private ImportPartsResult? _importedParts;
@@ -41,13 +52,17 @@ public sealed class SetupViewModel : ObservableObject
     private double _kerfMm;
     private double _remnantThresholdMm;
     private string _strategy;
+    private NestObjective _objective;
     private bool _allowCommonCuts;
     private bool _previewMesh;
     private bool _isRunning;
     private RecentJob[] _recentJobs;
     private RecentJob[] _recentJobItems;
+    private ImmutableArray<RemnantStockItem> _savedRemnants = ImmutableArray<RemnantStockItem>.Empty;
     private readonly ObservableCollection<StockRowViewModel> _stockRows;
     private readonly HashSet<StockRowViewModel> _subscribedRows = new(ReferenceEqualityComparer.Instance);
+    private readonly ObservableCollection<ProfileRackRowViewModel> _profileRackRows;
+    private readonly HashSet<ProfileRackRowViewModel> _subscribedProfileRows = new(ReferenceEqualityComparer.Instance);
 
     public SetupViewModel(Func<string?> pickFolder)
         : this(pickFolder, AppSettingsStore.Load(), AppSettingsStore.Save, importParts: null)
@@ -60,13 +75,17 @@ public sealed class SetupViewModel : ObservableObject
         Action<AppSettings>? persist = null,
         Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
         Action? saveJob = null,
-        Action? openJob = null)
+        Action? openJob = null,
+        string? remnantsStorePath = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _persist = persist;
         _importParts = importParts;
         _saveJob = saveJob;
         _openJob = openJob;
+        _remnantsPath = string.IsNullOrWhiteSpace(remnantsStorePath)
+            ? RemnantInventoryStore.DefaultPath
+            : remnantsStorePath;
 
         _partsDirectory = defaults.PartsDirectory;
         _outputDirectory = defaults.OutputDirectory;
@@ -76,11 +95,13 @@ public sealed class SetupViewModel : ObservableObject
         _kerfMm = defaults.KerfMm;
         _remnantThresholdMm = defaults.RemnantThresholdMm;
         _strategy = defaults.Strategy;
+        _objective = defaults.Objective;
         _allowCommonCuts = defaults.CommonCuts;
         _previewMesh = defaults.PreviewMesh;
         _recentJobs = defaults.RecentJobs ?? Array.Empty<RecentJob>();
         _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
         _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
+        _profileRackRows = new ObservableCollection<ProfileRackRowViewModel>(ProfileRowsFrom(defaults.ProfileStockRacks));
         _importedParts = RestoreImportedParts(defaults.SavedParts, defaults.AssemblyMultiplier);
 
         // Every row, however it arrives (a settings file, the Add button, a caller editing the
@@ -94,15 +115,30 @@ public sealed class SetupViewModel : ObservableObject
             }
         }
 
+        _profileRackRows.CollectionChanged += OnProfileRackRowsCollectionChanged;
+        foreach (ProfileRackRowViewModel row in _profileRackRows)
+        {
+            if (_subscribedProfileRows.Add(row))
+            {
+                row.Changed += OnProfileRackRowChanged;
+            }
+        }
+
         ImportPartsCommand = new RelayCommand(ImportParts);
         BrowsePartsCommand = new RelayCommand(BrowseParts);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         AddStockRowCommand = new RelayCommand(AddStockRow);
         RemoveStockRowCommand = new RelayCommand(RemoveStockRow, parameter => parameter is StockRowViewModel);
+        AddProfileRackRowCommand = new RelayCommand(AddProfileRackRow);
+        RemoveProfileRackRowCommand = new RelayCommand(RemoveProfileRackRow, parameter => parameter is ProfileRackRowViewModel);
+        LoadRemnantsIntoRackCommand = new RelayCommand(LoadRemnantsIntoRack, () => HasSavedRemnants);
+        ClearSavedRemnantsCommand = new RelayCommand(ClearSavedRemnants, () => HasSavedRemnants);
         LoadRecentJobCommand = new RelayCommand(LoadRecentJob, parameter => parameter is RecentJob);
         SaveJobCommand = new RelayCommand(ExecuteSaveJob, () => !IsRunning && (_saveJob is not null || SaveJobRequested is not null));
         OpenJobCommand = new RelayCommand(ExecuteOpenJob, () => !IsRunning && (_openJob is not null || OpenJobRequested is not null));
         RunCommand = new RelayCommand(ExecuteRun, () => CanRun);
+
+        RefreshRemnants();
     }
 
     /// <summary>Raised with a fully built <see cref="PrototypeOptions"/> when Run is pressed.</summary>
@@ -205,6 +241,35 @@ public sealed class SetupViewModel : ObservableObject
     /// <summary>The rack as editable rows. The screen's editor; the run reads it through <see cref="BuildOptions"/>.</summary>
     public ObservableCollection<StockRowViewModel> StockRows => _stockRows;
 
+    /// <summary>Optional per-profile stock rack overrides.</summary>
+    public ObservableCollection<ProfileRackRowViewModel> ProfileRackRows => _profileRackRows;
+
+    /// <summary>True when at least one per-profile stock override row exists.</summary>
+    public bool HasProfileRackRows => _profileRackRows.Count > 0;
+
+    /// <summary>Number of reusable remnants currently stored in the persistent rack inventory.</summary>
+    public int SavedRemnantCount => _savedRemnants.Length;
+
+    /// <summary>True when at least one saved remnant is available to pull into the rack.</summary>
+    public bool HasSavedRemnants => _savedRemnants.Length > 0;
+
+    /// <summary>Operator-facing summary of saved remnants on the rack.</summary>
+    public string SavedRemnantsSummary
+    {
+        get
+        {
+            if (_savedRemnants.Length == 0)
+            {
+                return "No saved remnants";
+            }
+
+            double totalMm = _savedRemnants.Sum(item => item.LengthMm);
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{_savedRemnants.Length} saved {(_savedRemnants.Length == 1 ? "remnant" : "remnants")} on rack (total {totalMm:0.#} mm)");
+        }
+    }
+
     /// <summary>
     /// Leftover at a bar's end at or above which it goes back on the rack instead of the scrap bin.
     /// Passed straight through to the nester's job settings.
@@ -282,6 +347,12 @@ public sealed class SetupViewModel : ObservableObject
         }
     }
 
+    public NestObjective Objective
+    {
+        get => _objective;
+        set => SetProperty(ref _objective, value);
+    }
+
     public bool AllowCommonCuts
     {
         get => _allowCommonCuts;
@@ -317,6 +388,8 @@ public sealed class SetupViewModel : ObservableObject
 
     public IReadOnlyList<StrategyOption> StrategyOptions => StrategyCatalog.All;
 
+    public IReadOnlyList<ObjectiveOption> ObjectiveOptions => AllObjectiveOptions;
+
     public string StrategyDescription => StrategyCatalog.DescriptionForKey(Strategy);
 
     /// <summary>Null when every numeric/strategy field satisfies the job settings contract.</summary>
@@ -351,6 +424,17 @@ public sealed class SetupViewModel : ObservableObject
 
     /// <summary>Removes the row passed as the command parameter; disabled for a non-row argument.</summary>
     public RelayCommand RemoveStockRowCommand { get; }
+
+    public RelayCommand AddProfileRackRowCommand { get; }
+
+    /// <summary>Removes the per-profile override row passed as the command parameter.</summary>
+    public RelayCommand RemoveProfileRackRowCommand { get; }
+
+    /// <summary>Merges saved remnants from the persistent store into <see cref="StockRows"/>.</summary>
+    public RelayCommand LoadRemnantsIntoRackCommand { get; }
+
+    /// <summary>Clears all saved remnants from the persistent store.</summary>
+    public RelayCommand ClearSavedRemnantsCommand { get; }
 
     /// <summary>Loads a recent job's parts folder and clears any prior per-file import selection.</summary>
     public RelayCommand LoadRecentJobCommand { get; }
@@ -434,6 +518,30 @@ public sealed class SetupViewModel : ObservableObject
         return settings.StockBatches.Select(batch => new StockRowViewModel(batch.LengthMm, batch.Count));
     }
 
+    private static IEnumerable<ProfileRackRowViewModel> ProfileRowsFrom(ImmutableArray<ProfileStockRack> racks)
+    {
+        if (racks.IsDefaultOrEmpty)
+        {
+            return Array.Empty<ProfileRackRowViewModel>();
+        }
+
+        var rows = new List<ProfileRackRowViewModel>();
+        foreach (ProfileStockRack rack in racks)
+        {
+            if (string.IsNullOrWhiteSpace(rack.ProfileLabel) || rack.StockBatches.IsDefaultOrEmpty)
+            {
+                continue;
+            }
+
+            foreach (StockBatch batch in rack.StockBatches)
+            {
+                rows.Add(new ProfileRackRowViewModel(rack.ProfileLabel, batch.LengthMm, batch.Count));
+            }
+        }
+
+        return rows;
+    }
+
     /// <summary>True while the rows say nothing the rack can add to: one length, unlimited.</summary>
     private bool IsLegacySingleLength =>
         _stockRows.Count == 1 && _stockRows[0].IsUnlimited;
@@ -505,6 +613,127 @@ public sealed class SetupViewModel : ObservableObject
     {
         RaiseRunStateChanged();
         OnPropertyChanged(nameof(StockLengthMm));
+    }
+
+    private void AddProfileRackRow()
+    {
+        double length = LongestLengthMm > 0 ? LongestLengthMm : 6000;
+        var row = new ProfileRackRowViewModel(SuggestProfileLabel(), length, int.MaxValue);
+        _profileRackRows.Add(row);
+    }
+
+    private void RemoveProfileRackRow(object? parameter)
+    {
+        if (parameter is not ProfileRackRowViewModel row || !_profileRackRows.Contains(row))
+        {
+            return;
+        }
+
+        _profileRackRows.Remove(row);
+    }
+
+    private string SuggestProfileLabel()
+    {
+        var overridden = new HashSet<string>(
+            _profileRackRows
+                .Select(r => r.ProfileLabel.Trim())
+                .Where(label => label.Length > 0),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (_importedParts is not null && !_importedParts.Rows.IsDefaultOrEmpty)
+        {
+            foreach (PartImportRowSnapshot row in _importedParts.Rows)
+            {
+                if (row.Status != PartRowStatus.Ready || string.IsNullOrWhiteSpace(row.ProfileLabel))
+                {
+                    continue;
+                }
+
+                string candidate = row.ProfileLabel.Trim();
+                if (!overridden.Contains(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return DefaultProfileOverrideLabel;
+    }
+
+    private void OnProfileRackRowsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        var current = new HashSet<ProfileRackRowViewModel>(_profileRackRows, ReferenceEqualityComparer.Instance);
+        var removed = _subscribedProfileRows.Where(row => !current.Contains(row)).ToArray();
+        foreach (ProfileRackRowViewModel row in removed)
+        {
+            row.Changed -= OnProfileRackRowChanged;
+            _subscribedProfileRows.Remove(row);
+        }
+
+        foreach (ProfileRackRowViewModel row in _profileRackRows)
+        {
+            if (_subscribedProfileRows.Add(row))
+            {
+                row.Changed += OnProfileRackRowChanged;
+            }
+        }
+
+        OnPropertyChanged(nameof(HasProfileRackRows));
+        RaiseRunStateChanged();
+    }
+
+    private void OnProfileRackRowChanged(object? sender, EventArgs e)
+    {
+        RaiseRunStateChanged();
+    }
+
+    /// <summary>Reloads saved remnants from disk and updates the setup rack strip.</summary>
+    public void RefreshRemnants()
+    {
+        _savedRemnants = RemnantInventoryStore.LoadFrom(_remnantsPath);
+        OnPropertyChanged(nameof(SavedRemnantCount));
+        OnPropertyChanged(nameof(SavedRemnantsSummary));
+        OnPropertyChanged(nameof(HasSavedRemnants));
+        LoadRemnantsIntoRackCommand.RaiseCanExecuteChanged();
+        ClearSavedRemnantsCommand.RaiseCanExecuteChanged();
+    }
+
+    private void LoadRemnantsIntoRack()
+    {
+        RefreshRemnants();
+        if (_savedRemnants.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        ImmutableArray<StockBatch> batches = RemnantInventoryStore.ToStockBatches(_savedRemnants);
+        foreach (StockBatch batch in batches)
+        {
+            StockRowViewModel? existing = _stockRows.FirstOrDefault(row => row.LengthMm.Equals(batch.LengthMm));
+            if (existing is not null)
+            {
+                if (!existing.IsUnlimited)
+                {
+                    long combined = (long)existing.FiniteCount + batch.Count;
+                    existing.FiniteCount = (int)Math.Min(int.MaxValue - 1, combined);
+                }
+            }
+            else
+            {
+                _stockRows.Add(new StockRowViewModel(batch.LengthMm, batch.Count));
+            }
+        }
+    }
+
+    private void ClearSavedRemnants()
+    {
+        if (!HasSavedRemnants)
+        {
+            return;
+        }
+
+        RemnantInventoryStore.Clear(_remnantsPath);
+        RefreshRemnants();
     }
 
     private void ExecuteRun()
@@ -583,7 +812,9 @@ public sealed class SetupViewModel : ObservableObject
         RemnantThresholdMm: RemnantThresholdMm,
         PreviewMesh: PreviewMesh,
         SavedParts: SavedPartsSnapshot(),
-        AssemblyMultiplier: _importedParts?.AssemblyMultiplier ?? 1)
+        AssemblyMultiplier: _importedParts?.AssemblyMultiplier ?? 1,
+        Objective: Objective,
+        ProfileStockRacks: BuildProfileStockRacks())
     {
         RecentJobs = _recentJobs,
     };
@@ -604,7 +835,9 @@ public sealed class SetupViewModel : ObservableObject
         KerfMm: KerfMm,
         Strategy: Strategy,
         CommonCuts: AllowCommonCuts,
-        PreviewMesh: PreviewMesh);
+        PreviewMesh: PreviewMesh,
+        Objective: Objective,
+        ProfileStockRacks: BuildProfileStockRacks());
 
     /// <summary>Loads a saved <see cref="JobDocument"/> into Setup, replacing current fields and parts.</summary>
     public void ApplyJobDocument(JobDocument document)
@@ -619,6 +852,7 @@ public sealed class SetupViewModel : ObservableObject
         _kerfMm = document.KerfMm;
         _remnantThresholdMm = document.RemnantThresholdMm;
         _strategy = document.Strategy;
+        _objective = document.Objective;
         _allowCommonCuts = document.CommonCuts;
         _previewMesh = document.PreviewMesh;
         _importedParts = RestoreImportedParts(document.Parts, document.AssemblyMultiplier);
@@ -636,6 +870,12 @@ public sealed class SetupViewModel : ObservableObject
             }
         }
 
+        _profileRackRows.Clear();
+        foreach (ProfileRackRowViewModel row in ProfileRowsFrom(document.ProfileStockRacks))
+        {
+            _profileRackRows.Add(row);
+        }
+
         OnPropertyChanged(nameof(PartsDirectory));
         OnPropertyChanged(nameof(OutputDirectory));
         OnPropertyChanged(nameof(HasImportedParts));
@@ -648,8 +888,10 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(RemnantThresholdMm));
         OnPropertyChanged(nameof(Strategy));
         OnPropertyChanged(nameof(StrategyDescription));
+        OnPropertyChanged(nameof(Objective));
         OnPropertyChanged(nameof(AllowCommonCuts));
         OnPropertyChanged(nameof(PreviewMesh));
+        OnPropertyChanged(nameof(HasProfileRackRows));
         RaiseRunStateChanged();
     }
 
@@ -732,7 +974,9 @@ public sealed class SetupViewModel : ObservableObject
         StockBatches: RackBatches(),
         RemnantThresholdMm: RemnantThresholdMm,
         Quantities: _importedParts is not null ? _importedParts.Quantities : default,
-        PartFiles: _importedParts is not null ? _importedParts.PartFiles : default);
+        PartFiles: _importedParts is not null ? _importedParts.PartFiles : default,
+        Objective: Objective,
+        ProfileStockRacks: BuildProfileStockRacks());
 
     /// <summary>
     /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length. That
@@ -744,6 +988,22 @@ public sealed class SetupViewModel : ObservableObject
         IsLegacySingleLength
             ? default
             : _stockRows.Select(row => row.ToBatch()).ToImmutableArray();
+
+    private ImmutableArray<ProfileStockRack> BuildProfileStockRacks()
+    {
+        if (_profileRackRows.Count == 0)
+        {
+            return default;
+        }
+
+        return _profileRackRows
+            .Where(row => !string.IsNullOrWhiteSpace(row.ProfileLabel))
+            .GroupBy(row => row.ProfileLabel.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ProfileStockRack(
+                group.Key,
+                group.Select(row => row.ToBatch()).ToImmutableArray()))
+            .ToImmutableArray();
+    }
 
     private string? Validate()
     {
@@ -782,9 +1042,10 @@ public sealed class SetupViewModel : ObservableObject
             return "Start gap + right clamp must leave a positive usable span.";
         }
 
-        if (Array.IndexOf(StrategyNames, Strategy) < 0)
+        if (!StrategyCatalog.All.Any(option => string.Equals(option.Key, Strategy, StringComparison.OrdinalIgnoreCase)))
         {
-            return "Strategy must be ffd, best-fit or random.";
+            string allowed = string.Join(", ", StrategyCatalog.All.Select(option => option.Key));
+            return $"Strategy must be one of: {allowed}.";
         }
 
         return ValidateRack();
@@ -828,6 +1089,54 @@ public sealed class SetupViewModel : ObservableObject
             {
                 return $"The rack lists {duplicate.Key.ToString("0.###", CultureInfo.InvariantCulture)} mm " +
                     "twice; combine them into one row.";
+            }
+        }
+
+        for (int i = 0; i < _profileRackRows.Count; i++)
+        {
+            ProfileRackRowViewModel row = _profileRackRows[i];
+            int number = i + 1;
+
+            if (string.IsNullOrWhiteSpace(row.ProfileLabel))
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Profile override (row {number}) must specify a profile label.");
+            }
+
+            if (!double.IsFinite(row.LengthMm) || row.LengthMm <= 0)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Profile override length (row {number}) must be a finite number greater than 0.");
+            }
+
+            if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Start gap + right clamp leaves no usable span on profile override row {number} ({row.LengthMm:0.###} mm bar).");
+            }
+
+            if (!row.IsUnlimited && row.Count < 1)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Profile override count (row {number}) must be at least 1 bar, or mark the row unlimited.");
+            }
+        }
+
+        foreach (IGrouping<string, ProfileRackRowViewModel> profileGroup in _profileRackRows
+                     .GroupBy(row => row.ProfileLabel.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (IGrouping<double, ProfileRackRowViewModel> duplicate in profileGroup.GroupBy(row => row.LengthMm))
+            {
+                if (duplicate.Count() > 1)
+                {
+                    return string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Profile override '{profileGroup.Key}' lists {duplicate.Key:0.###} mm twice; combine them into one row.");
+                }
             }
         }
 

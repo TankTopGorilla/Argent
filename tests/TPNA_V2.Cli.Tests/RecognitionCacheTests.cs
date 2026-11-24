@@ -6,6 +6,7 @@ using TPNA_V2.Geometry.Recognition;
 
 namespace TPNA_V2.Cli.Tests;
 
+[Collection("RecognitionCache")]
 public class RecognitionCacheTests : IDisposable
 {
     private readonly string _dir =

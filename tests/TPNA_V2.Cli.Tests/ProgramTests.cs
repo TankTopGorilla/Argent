@@ -1,5 +1,6 @@
 using TPNA_V2.Application;
 using TPNA_V2.Cli;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Cli.Tests;
 
@@ -281,5 +282,65 @@ public class ProgramTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Parsing_strategy_auto_and_objective_max_remnant_wires_into_options()
+    {
+        string directory = Directory.CreateTempSubdirectory("tpna-obj-wire-").FullName;
+        try
+        {
+            PrototypeOptions options = Program.ParseNest(new[]
+            {
+                "--parts", directory,
+                "--strategy", "auto",
+                "--objective", "max-remnant",
+            });
+
+            Assert.Equal("auto", options.Strategy);
+            Assert.Equal(NestObjective.MaximizeLongestRemnant, options.Objective);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Parsing_without_objective_defaults_to_minimize_stocks()
+    {
+        string directory = Directory.CreateTempSubdirectory("tpna-obj-def-").FullName;
+        try
+        {
+            PrototypeOptions options = Program.ParseNest(new[] { "--parts", directory });
+
+            Assert.Equal(NestObjective.MinimizeStocks, options.Objective);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_invalid_objective_is_a_usage_error_naming_the_option()
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--objective", "fastest");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--objective", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("unknown option", stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nest_help_documents_auto_strategy_and_objective()
+    {
+        (int exitCode, string stdout, _) = await InvokeAsync("nest", "--help");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("--objective", stdout, StringComparison.Ordinal);
+        Assert.Contains("max-remnant", stdout, StringComparison.Ordinal);
+        Assert.Contains("auto", stdout, StringComparison.Ordinal);
     }
 }

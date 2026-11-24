@@ -27,4 +27,6 @@ public sealed record PrototypeOptions(
     ImmutableArray<StockBatch> StockBatches = default,
     double RemnantThresholdMm = 300,
     ImmutableArray<PartQuantity> Quantities = default,
-    ImmutableArray<string> PartFiles = default);
+    ImmutableArray<string> PartFiles = default,
+    NestObjective Objective = NestObjective.MinimizeStocks,
+    ImmutableArray<ProfileStockRack> ProfileStockRacks = default);

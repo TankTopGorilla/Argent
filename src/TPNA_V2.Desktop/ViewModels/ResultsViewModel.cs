@@ -127,6 +127,12 @@ public sealed class StockResultView : ObservableObject
 /// <summary>One item on the attention list, with the reason it needs attention.</summary>
 public sealed record AttentionItem(string Kind, string Title, string Reason);
 
+/// <summary>Side-by-side strategy comparison outcomes for a single job.</summary>
+public sealed record StrategyComparisonGroup(
+    string JobId,
+    string CrossSection,
+    ImmutableArray<StrategySummary> Rows);
+
 /// <summary>
 /// The results screen: summary counts, one native stock bar per stock with its placements, and
 /// everything that did not make it into a stock with the reason. All formatting happens here so
@@ -139,25 +145,36 @@ public sealed class ResultsViewModel : ObservableObject
 
     private readonly string _outputDirectory;
     private readonly Action<string> _openFile;
+    private readonly string _remnantsPath;
+    private string _remnantsSavedMessage = string.Empty;
 
     public ResultsViewModel(
         PrototypeResult? result,
         string? outputDirectory = null,
-        Action<string>? openFile = null)
+        Action<string>? openFile = null,
+        string? remnantsStorePath = null)
     {
         _outputDirectory = outputDirectory ?? string.Empty;
         _openFile = openFile ?? OpenWithShell;
+        _remnantsPath = string.IsNullOrWhiteSpace(remnantsStorePath)
+            ? RemnantInventoryStore.DefaultPath
+            : remnantsStorePath;
 
         Result = result;
         Summary = BuildSummary(result);
         Stocks = BuildStocks(result, RaiseInspectStockIn3D);
         Attention = BuildAttention(result);
+        StrategyComparisons = BuildStrategyComparisons(result);
         OpenHtmlReportCommand = new RelayCommand(OpenHtmlReport, CanOpenHtmlReport);
+        SaveRemnantsCommand = new RelayCommand(SaveRemnants, CanSaveRemnants);
         InspectStockIn3DCommand = new RelayCommand(InspectStockIn3D);
     }
 
     /// <summary>Raised when the operator asks to inspect a specific stock in the 3D preview.</summary>
     public event EventHandler<(string JobId, int StockIndex)>? InspectStockIn3DRequested;
+
+    /// <summary>Raised after reusable remnants from this result are saved to the rack inventory.</summary>
+    public event EventHandler? RemnantsSaved;
 
     public PrototypeResult? Result { get; }
 
@@ -168,8 +185,26 @@ public sealed class ResultsViewModel : ObservableObject
     /// <summary>Opens the generated <c>report.html</c> in the default browser when present.</summary>
     public RelayCommand OpenHtmlReportCommand { get; }
 
+    /// <summary>Saves reusable remnants from this run to the persistent rack inventory.</summary>
+    public RelayCommand SaveRemnantsCommand { get; }
+
     /// <summary>Opens the given <see cref="StockResultView"/> (or tuple) in the 3D preview.</summary>
     public RelayCommand InspectStockIn3DCommand { get; }
+
+    /// <summary>Confirmation banner text after saving remnants to the rack inventory.</summary>
+    public string RemnantsSavedMessage
+    {
+        get => _remnantsSavedMessage;
+        private set
+        {
+            if (SetProperty(ref _remnantsSavedMessage, value))
+            {
+                OnPropertyChanged(nameof(HasRemnantsSavedMessage));
+            }
+        }
+    }
+
+    public bool HasRemnantsSavedMessage => !string.IsNullOrEmpty(_remnantsSavedMessage);
 
     /// <summary>Summary tiles in reading order; empty before the first completed run.</summary>
     public ImmutableArray<SummaryCard> Summary { get; }
@@ -177,6 +212,11 @@ public sealed class ResultsViewModel : ObservableObject
     public ImmutableArray<StockResultView> Stocks { get; }
 
     public ImmutableArray<AttentionItem> Attention { get; }
+
+    /// <summary>Side-by-side strategy comparisons populated when multi-strategy (auto) nesting ran.</summary>
+    public ImmutableArray<StrategyComparisonGroup> StrategyComparisons { get; }
+
+    public bool HasStrategyComparisons => !StrategyComparisons.IsDefaultOrEmpty;
 
     public string Headline => Result is null
         ? "No completed run yet."
@@ -207,6 +247,53 @@ public sealed class ResultsViewModel : ObservableObject
         }
 
         _openFile(HtmlReportPath);
+    }
+
+    private bool CanSaveRemnants() => Result?.TotalRemnants > 0;
+
+    private void SaveRemnants()
+    {
+        if (Result is null || Result.TotalRemnants <= 0)
+        {
+            return;
+        }
+
+        ImmutableArray<RemnantStockItem> added = RemnantInventoryStore.AddFromResult(_remnantsPath, Result);
+        if (added.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        string ids = added.Length <= 3
+            ? string.Join(", ", added.Select(item => item.Id))
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{string.Join(", ", added.Take(3).Select(item => item.Id))} +{added.Length - 3} more");
+
+        RemnantsSavedMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Saved {added.Length} reusable {Plural(added.Length, "remnant", "remnants")} to rack inventory ({ids})");
+
+        RemnantsSaved?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static ImmutableArray<StrategyComparisonGroup> BuildStrategyComparisons(PrototypeResult? result)
+    {
+        if (result is null)
+        {
+            return ImmutableArray<StrategyComparisonGroup>.Empty;
+        }
+
+        var groups = ImmutableArray.CreateBuilder<StrategyComparisonGroup>();
+        foreach (JobReport job in result.Jobs)
+        {
+            if (!job.StrategyComparisons.IsDefaultOrEmpty)
+            {
+                groups.Add(new StrategyComparisonGroup(job.JobId, job.CrossSection, job.StrategyComparisons));
+            }
+        }
+
+        return groups.ToImmutable();
     }
 
     private static void OpenWithShell(string path)

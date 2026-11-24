@@ -34,7 +34,12 @@ public static class StrategyCatalog
             NestStrategy.RandomizedBestFit,
             "random",
             "Randomised best fit",
-            "Many seeded part orderings, best plan kept. Slowest, best yield; the same seed reproduces the plan."));
+            "Many seeded part orderings, best plan kept. Slowest, best yield; the same seed reproduces the plan."),
+        new StrategyOption(
+            NestStrategy.AutoBest,
+            "auto",
+            "Auto (best yield)",
+            "Runs FFD, Best Fit, and Randomised Best Fit and keeps the best plan for your objective."));
 
     public static StrategyOption For(NestStrategy strategy) =>
         All.Single(option => option.Strategy == strategy);

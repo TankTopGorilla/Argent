@@ -327,4 +327,50 @@ public class AppSettingsStoreTests
         Assert.Equal(a, sameAsA);
         Assert.Equal(a.GetHashCode(), sameAsA.GetHashCode());
     }
+
+    [Fact]
+    public void Objective_and_profile_stock_racks_round_trip_through_settings_file()
+    {
+        string directory = NewTempDirectory();
+        string path = Path.Combine(directory, "settings.json");
+        var settings = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            Strategy: "auto",
+            Objective: NestObjective.MaximizeLongestRemnant,
+            ProfileStockRacks: ImmutableArray.Create(
+                new ProfileStockRack(
+                    "Square 50x50x3",
+                    ImmutableArray.Create(new StockBatch(3000, 4), new StockBatch(6000, int.MaxValue))),
+                new ProfileStockRack(
+                    "Pipe 60x3",
+                    ImmutableArray.Create(new StockBatch(12000, 2)))));
+
+        try
+        {
+            AppSettingsStore.SaveTo(path, settings);
+            AppSettings loaded = AppSettingsStore.LoadFrom(path);
+
+            Assert.Equal(NestObjective.MaximizeLongestRemnant, loaded.Objective);
+            Assert.Equal(2, loaded.ProfileStockRacks.Length);
+            Assert.Equal(settings, loaded);
+            Assert.Equal(settings.GetHashCode(), loaded.GetHashCode());
+
+            // Default ProfileStockRacks is omitted on write; null on read maps safely to default.
+            var minimal = new AppSettings(PartsDirectory: @"C:\parts");
+            AppSettingsStore.SaveTo(path, minimal);
+            string json = File.ReadAllText(path);
+            Assert.DoesNotContain("ProfileStockRacks", json, StringComparison.OrdinalIgnoreCase);
+
+            File.WriteAllText(path, """{ "stockLengthMm": 6500, "objective": "max-remnant", "profileStockRacks": null }""");
+            AppSettings fromHandEdited = AppSettingsStore.LoadFrom(path);
+            Assert.Equal(6500, fromHandEdited.StockLengthMm);
+            Assert.Equal(NestObjective.MaximizeLongestRemnant, fromHandEdited.Objective);
+            Assert.True(fromHandEdited.ProfileStockRacks.IsDefaultOrEmpty);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
 }

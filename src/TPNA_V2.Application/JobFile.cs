@@ -33,7 +33,10 @@ public sealed record JobDocument(
     double KerfMm = 0,
     string Strategy = "best-fit",
     bool CommonCuts = false,
-    bool PreviewMesh = false)
+    bool PreviewMesh = false,
+    NestObjective Objective = NestObjective.MinimizeStocks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ProfileStockRack> ProfileStockRacks = default)
 {
     /// <summary>The only schema version this build reads and writes.</summary>
     public const int CurrentVersion = 1;
@@ -58,13 +61,16 @@ public sealed record JobDocument(
         && KerfMm.Equals(other.KerfMm)
         && Strategy == other.Strategy
         && CommonCuts == other.CommonCuts
-        && PreviewMesh == other.PreviewMesh;
+        && PreviewMesh == other.PreviewMesh
+        && Objective == other.Objective
+        && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan());
 
     public override int GetHashCode()
     {
         int hash = HashCode.Combine(
             Version, PartsDirectory, OutputDirectory, AssemblyMultiplier,
             StockLengthMm, Strategy, CommonCuts, PreviewMesh);
+        hash = unchecked((hash * 31) + Objective.GetHashCode());
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         hash = unchecked((hash * 31) + StartGapMm.GetHashCode());
         hash = unchecked((hash * 31) + InterPartGapMm.GetHashCode());
@@ -79,6 +85,13 @@ public sealed record JobDocument(
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {
             hash = unchecked((hash * 31) + batch.GetHashCode());
+        }
+
+        foreach (ProfileStockRack rack in ProfileStockRacks.IsDefaultOrEmpty
+                     ? ImmutableArray<ProfileStockRack>.Empty
+                     : ProfileStockRacks)
+        {
+            hash = unchecked((hash * 31) + rack.GetHashCode());
         }
 
         return hash;
@@ -101,6 +114,8 @@ public static class JobFileStore
         {
             new StockBatchArrayConverter(),
             new SavedPartEntryArrayConverter(),
+            new ProfileStockRackArrayConverter(),
+            new NestObjectiveJsonConverter(),
         },
     };
 
@@ -219,6 +234,8 @@ public static class JobFileStore
 
             bool commonCuts = ReadOptionalBool(root, "commonCuts", defaultValue: false);
             bool previewMesh = ReadOptionalBool(root, "previewMesh", defaultValue: false);
+            NestObjective objective = ReadOptionalObjective(root, "objective", NestObjective.MinimizeStocks);
+            ImmutableArray<ProfileStockRack> profileStockRacks = ReadProfileStockRacks(root);
 
             return new JobDocument(
                 Version: version,
@@ -235,7 +252,9 @@ public static class JobFileStore
                 KerfMm: kerfMm,
                 Strategy: strategy,
                 CommonCuts: commonCuts,
-                PreviewMesh: previewMesh);
+                PreviewMesh: previewMesh,
+                Objective: objective,
+                ProfileStockRacks: profileStockRacks);
         }
     }
 
@@ -391,8 +410,104 @@ public static class JobFileStore
             return default;
         }
 
+        return ParseStockBatchArray(batchesElement, "stockBatches");
+    }
+
+    private static NestObjective ReadOptionalObjective(
+        JsonElement obj, string name, NestObjective defaultValue)
+    {
+        if (!TryGetPropertyIgnoreCase(obj, name, out JsonElement value)
+            || value.ValueKind == JsonValueKind.Null)
+        {
+            return defaultValue;
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            string? text = value.GetString();
+            if (NestObjectiveJsonConverter.TryParse(text, out NestObjective parsed))
+                return parsed;
+
+            throw new InvalidDataException($"'{name}' has unsupported objective value '{text}'.");
+        }
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int num))
+        {
+            if (num == (int)NestObjective.MinimizeStocks)
+                return NestObjective.MinimizeStocks;
+            if (num == (int)NestObjective.MaximizeLongestRemnant)
+                return NestObjective.MaximizeLongestRemnant;
+
+            throw new InvalidDataException(FormattableString.Invariant(
+                $"'{name}' has unsupported objective value {num}."));
+        }
+
+        throw new InvalidDataException($"'{name}' must be a valid objective string or integer.");
+    }
+
+    private static ImmutableArray<ProfileStockRack> ReadProfileStockRacks(JsonElement root)
+    {
+        if (!TryGetPropertyIgnoreCase(root, "profileStockRacks", out JsonElement racksElement)
+            || racksElement.ValueKind == JsonValueKind.Null)
+        {
+            return default;
+        }
+
+        if (racksElement.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("'profileStockRacks' must be an array of { profileLabel, stockBatches } objects.");
+
+        var builder = ImmutableArray.CreateBuilder<ProfileStockRack>();
+        var seenProfiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int index = 0;
+        foreach (JsonElement item in racksElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException(FormattableString.Invariant(
+                    $"'profileStockRacks[{index}]' must be a JSON object."));
+            }
+
+            if (!TryGetPropertyIgnoreCase(item, "profileLabel", out JsonElement labelElem)
+                || labelElem.ValueKind != JsonValueKind.String)
+            {
+                throw new InvalidDataException(FormattableString.Invariant(
+                    $"'profileStockRacks[{index}].profileLabel' must be a non-empty string."));
+            }
+
+            string profileLabel = labelElem.GetString() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(profileLabel))
+            {
+                throw new InvalidDataException(FormattableString.Invariant(
+                    $"'profileStockRacks[{index}].profileLabel' must not be empty."));
+            }
+
+            if (!seenProfiles.Add(profileLabel))
+            {
+                throw new InvalidDataException(
+                    $"'profileStockRacks' declares duplicate profile label '{profileLabel}'.");
+            }
+
+            ImmutableArray<StockBatch> batches = default;
+            if (TryGetPropertyIgnoreCase(item, "stockBatches", out JsonElement batchesElem)
+                && batchesElem.ValueKind != JsonValueKind.Null)
+            {
+                batches = ParseStockBatchArray(
+                    batchesElem,
+                    FormattableString.Invariant($"profileStockRacks[{index}].stockBatches"));
+            }
+
+            builder.Add(new ProfileStockRack(profileLabel, batches));
+            index++;
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static ImmutableArray<StockBatch> ParseStockBatchArray(
+        JsonElement batchesElement, string fieldName)
+    {
         if (batchesElement.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("'stockBatches' must be an array of { lengthMm, count } objects.");
+            throw new InvalidDataException($"'{fieldName}' must be an array of {{ lengthMm, count }} objects.");
 
         var builder = ImmutableArray.CreateBuilder<StockBatch>();
         var seenLengths = new HashSet<double>();
@@ -402,7 +517,7 @@ public static class JobFileStore
             if (item.ValueKind != JsonValueKind.Object)
             {
                 throw new InvalidDataException(FormattableString.Invariant(
-                    $"'stockBatches[{index}]' must be a JSON object."));
+                    $"'{fieldName}[{index}]' must be a JSON object."));
             }
 
             if (!TryGetPropertyIgnoreCase(item, "lengthMm", out JsonElement lengthElem)
@@ -412,7 +527,7 @@ public static class JobFileStore
                 || lengthMm <= 0)
             {
                 throw new InvalidDataException(FormattableString.Invariant(
-                    $"'stockBatches[{index}].lengthMm' must be finite and positive."));
+                    $"'{fieldName}[{index}].lengthMm' must be finite and positive."));
             }
 
             int count = int.MaxValue;
@@ -423,14 +538,14 @@ public static class JobFileStore
                     || count < 1)
                 {
                     throw new InvalidDataException(FormattableString.Invariant(
-                        $"'stockBatches[{index}].count' must be an integer >= 1."));
+                        $"'{fieldName}[{index}].count' must be an integer >= 1."));
                 }
             }
 
             if (!seenLengths.Add(lengthMm))
             {
                 throw new InvalidDataException(FormattableString.Invariant(
-                    $"'stockBatches' declares duplicate stock length {lengthMm:0.###} mm."));
+                    $"'{fieldName}' declares duplicate stock length {lengthMm:0.###} mm."));
             }
 
             builder.Add(new StockBatch(lengthMm, count));

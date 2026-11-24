@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Immutable;
 using System.IO;
 using System.Threading.Tasks;
 using TPNA_V2.Application;
+using TPNA_V2.Domain;
 using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Desktop.Tests;
@@ -180,6 +182,62 @@ public sealed class ShellViewModelTests : IDisposable
         shell.ShowSetupCommand.Execute(null);
         Assert.True(shell.IsSetupActive);
         Assert.False(shell.IsExportActive);
+    }
+
+    [Fact]
+    public async Task Saving_remnants_from_results_immediately_refreshes_setup_remnant_count()
+    {
+        string partsDir = Path.Combine(_directory, "parts");
+        string outDir = Path.Combine(_directory, "out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        string remnantsPath = Path.Combine(_directory, "remnants.json");
+        Directory.CreateDirectory(partsDir);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsDir,
+            OutputDirectory: outDir));
+
+        var resultWithRemnants = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 0, 0, "STEP", 0, RemnantThresholdMm: 300),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-1",
+                "40x40x4",
+                ImmutableArray.Create(
+                    new StockRow(1, ImmutableArray.Create(new PlacedRow("p1", "d1", 4500, 0)), WasteMm: 1500, CommonCutCount: 0, RemnantMm: 1500, StockLengthMm: 6000)),
+                ImmutableArray<UnplacedPart>.Empty,
+                0.75)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => Task.FromResult(resultWithRemnants),
+            settingsPath: settingsPath,
+            remnantsStorePath: remnantsPath);
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Results)
+            {
+                completion.TrySetResult(true);
+            }
+        };
+
+        Assert.Equal(0, shell.Setup.SavedRemnantCount);
+        Assert.False(shell.Setup.HasSavedRemnants);
+
+        shell.Setup.RunCommand.Execute(null);
+        Task finished = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(completion.Task, finished);
+
+        Assert.True(shell.Results.SaveRemnantsCommand.CanExecute(null));
+        shell.Results.SaveRemnantsCommand.Execute(null);
+
+        Assert.Equal(1, shell.Setup.SavedRemnantCount);
+        Assert.True(shell.Setup.HasSavedRemnants);
+        Assert.Contains("1 saved remnant", shell.Setup.SavedRemnantsSummary);
     }
 
     public void Dispose()

@@ -41,6 +41,16 @@ public sealed record StockRow(
     public double PureWasteMm => Math.Max(0, WasteMm - ReusableMm);
 }
 
+/// <summary>One strategy's outcome for side-by-side comparison inside a job report.</summary>
+public sealed record StrategySummary(
+    string StrategyKey,
+    string DisplayName,
+    int Stocks,
+    int Unplaced,
+    double Utilization,
+    double LongestRemnantMm,
+    bool IsSelected);
+
 /// <summary>One nested job.</summary>
 public sealed record JobReport(
     string JobId,
@@ -48,7 +58,8 @@ public sealed record JobReport(
     ImmutableArray<StockRow> Stocks,
     ImmutableArray<UnplacedPart> Unplaced,
     double Utilization,
-    ImmutableArray<StockConsumption> Consumed = default);
+    ImmutableArray<StockConsumption> Consumed = default,
+    ImmutableArray<StrategySummary> StrategyComparisons = default);
 
 /// <summary>One definition through the binding gate.</summary>
 /// <remarks>
@@ -79,7 +90,8 @@ public sealed record PrototypeRunSettings(
     string Format,
     double KerfMm,
     StockInventory? Inventory = null,
-    double RemnantThresholdMm = 300)
+    double RemnantThresholdMm = 300,
+    NestObjective Objective = NestObjective.MinimizeStocks)
 {
     /// <summary>The rack this run planned against; a null inventory is the unlimited single length.</summary>
     public StockInventory EffectiveInventory => Inventory ?? StockInventory.Unlimited(StockLengthMm);

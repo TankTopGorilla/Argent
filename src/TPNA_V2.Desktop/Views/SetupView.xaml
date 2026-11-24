@@ -134,10 +134,14 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <!-- Optimization objective, right under Strategy. -->
                         <RowDefinition Height="Auto" />
-                        <!-- The rack block got its own row: the plain fields had taken the rest. -->
                         <RowDefinition Height="Auto" />
-                        <!-- The 3D preview switch, after the rack. -->
+                        <!-- Global stock rack + saved remnants strip. -->
+                        <RowDefinition Height="Auto" />
+                        <!-- Optional per-profile stock overrides. -->
+                        <RowDefinition Height="Auto" />
+                        <!-- The 3D preview switch, after the rack overrides. -->
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -233,8 +237,22 @@
                                    Margin="0,5,0,0" />
                     </StackPanel>
 
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Common cuts" Style="{StaticResource FieldLabel}" />
-                    <CheckBox Grid.Row="8" Grid.Column="1"
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="Objective" Style="{StaticResource FieldLabel}" />
+                    <ComboBox Grid.Row="8" Grid.Column="1"
+                              ItemsSource="{Binding ObjectiveOptions}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Value"
+                              SelectedValue="{Binding Objective}"
+                              HorizontalAlignment="Left"
+                              Width="260"
+                              Height="32"
+                              Margin="0,0,0,14"
+                              Foreground="{StaticResource TextPrimaryBrush}"
+                              Background="{StaticResource PanelBrush}"
+                              BorderBrush="{StaticResource HairlineStrongBrush}" />
+
+                    <TextBlock Grid.Row="9" Grid.Column="0" Text="Common cuts" Style="{StaticResource FieldLabel}" />
+                    <CheckBox Grid.Row="9" Grid.Column="1"
                               Content="Allow valid mating cuts to share one cut"
                               IsChecked="{Binding AllowCommonCuts}"
                               Foreground="{StaticResource TextPrimaryBrush}"
@@ -243,12 +261,12 @@
 
                     <!-- The rack: one row per bar length on the shelf, each with its own count.
                          Bounded height plus a scrollbar so a long rack never grows the window. -->
-                    <TextBlock Grid.Row="9" Grid.Column="0"
+                    <TextBlock Grid.Row="10" Grid.Column="0"
                                Text="Stock rack"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,6,16,0" />
-                    <StackPanel Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                    <StackPanel Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
                         <TextBlock Text="Each row is a bar length you have and how many of it. Nothing here means one length, unlimited."
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
@@ -329,17 +347,155 @@
                                 Padding="14,6"
                                 FontSize="12"
                                 Style="{StaticResource SmallButton}" />
+
+                        <!-- Saved remnants strip: pulls reusable offcuts from the persistent rack inventory. -->
+                        <Border Background="{StaticResource PanelSunkenBrush}"
+                                BorderBrush="{StaticResource HairlineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,7"
+                                Margin="0,10,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding SavedRemnantsSummary}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,10,0" />
+                                <Button Grid.Column="1"
+                                        Content="Pull into rack"
+                                        Command="{Binding LoadRemnantsIntoRackCommand}"
+                                        Height="26"
+                                        Padding="10,0"
+                                        FontSize="12"
+                                        Margin="0,0,6,0"
+                                        Style="{StaticResource SmallButton}" />
+                                <Button Grid.Column="2"
+                                        Content="Clear"
+                                        Command="{Binding ClearSavedRemnantsCommand}"
+                                        Height="26"
+                                        Padding="10,0"
+                                        FontSize="12"
+                                        Style="{StaticResource SmallButton}" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Per-profile stock overrides: optional racks keyed by cross-section label. -->
+                    <TextBlock Grid.Row="11" Grid.Column="0"
+                               Text="Per-profile stock overrides"
+                               Style="{StaticResource FieldLabel}"
+                               VerticalAlignment="Top"
+                               Margin="0,6,16,0" />
+                    <StackPanel Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                        <TextBlock Text="Optional stock overrides for specific cross-section profiles. Profiles not listed here use the stock rack above."
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <Border BorderBrush="{StaticResource HairlineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Background="{StaticResource PanelSunkenBrush}"
+                                Visibility="{Binding HasProfileRackRows, Converter={StaticResource BoolToVisibility}}">
+                            <ScrollViewer MaxHeight="150"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding ProfileRackRows}" Margin="10,10,10,4">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Tag="profile-rack-row" Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" MinWidth="150" />
+                                                    <ColumnDefinition Width="95" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="68" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBox Grid.Column="0"
+                                                         Text="{Binding ProfileLabel, UpdateSourceTrigger=PropertyChanged}"
+                                                         Height="28"
+                                                         Padding="6,2"
+                                                         VerticalContentAlignment="Center"
+                                                         BorderBrush="{StaticResource HairlineStrongBrush}"
+                                                         Background="{StaticResource PanelBrush}"
+                                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                                         CaretBrush="{StaticResource TextPrimaryBrush}"
+                                                         Margin="0,0,8,0" />
+                                                <TextBox Grid.Column="1"
+                                                         Text="{Binding LengthMm, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.###}}"
+                                                         Height="28"
+                                                         Padding="6,2"
+                                                         VerticalContentAlignment="Center"
+                                                         BorderBrush="{StaticResource HairlineStrongBrush}"
+                                                         Background="{StaticResource PanelBrush}"
+                                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                                         CaretBrush="{StaticResource TextPrimaryBrush}"
+                                                         Margin="0,0,6,0" />
+                                                <TextBlock Grid.Column="2"
+                                                           Text="mm"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0" />
+                                                <TextBox Grid.Column="3"
+                                                         Text="{Binding FiniteCount, UpdateSourceTrigger=PropertyChanged}"
+                                                         IsEnabled="{Binding IsFiniteCount}"
+                                                         Height="28"
+                                                         Padding="6,2"
+                                                         VerticalContentAlignment="Center"
+                                                         BorderBrush="{StaticResource HairlineStrongBrush}"
+                                                         Background="{StaticResource PanelBrush}"
+                                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                                         CaretBrush="{StaticResource TextPrimaryBrush}"
+                                                         Margin="0,0,10,0" />
+                                                <CheckBox Grid.Column="4"
+                                                          Content="Unlimited"
+                                                          IsChecked="{Binding IsUnlimited}"
+                                                          FontSize="12"
+                                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                                          VerticalAlignment="Center"
+                                                          Margin="0,0,10,0" />
+                                                <Button Grid.Column="5"
+                                                        Content="Remove"
+                                                        Command="{Binding DataContext.RemoveProfileRackRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        Height="26"
+                                                        Padding="10,0"
+                                                        FontSize="12"
+                                                        Style="{StaticResource SmallButton}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                        <Button Content="Add profile override"
+                                Command="{Binding AddProfileRackRowCommand}"
+                                HorizontalAlignment="Left"
+                                Margin="0,10,0,0"
+                                Padding="14,6"
+                                FontSize="12"
+                                Style="{StaticResource SmallButton}" />
                     </StackPanel>
 
                     <!-- 3D preview: the export worker also writes a display mesh beside the STEP
                          files, so the preview screen can draw the real geometry. Off by default so a
                          bench or batch run pays nothing for a mesh nobody looks at. -->
-                    <TextBlock Grid.Row="10" Grid.Column="0"
+                    <TextBlock Grid.Row="12" Grid.Column="0"
                                Text="3D preview"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,8,16,0" />
-                    <CheckBox Grid.Row="10" Grid.Column="1"
+                    <CheckBox Grid.Row="12" Grid.Column="1"
                               Content="Write the display mesh this export's 3D preview draws"
                               IsChecked="{Binding PreviewMesh}"
                               Foreground="{StaticResource TextPrimaryBrush}"

@@ -49,6 +49,15 @@ public static class PrototypeRunner
             inventory: inventory,
             remnantThresholdMm: options.RemnantThresholdMm);
 
+        if (!options.ProfileStockRacks.IsDefaultOrEmpty)
+        {
+            foreach (ProfileStockRack rack in options.ProfileStockRacks)
+            {
+                if (!rack.StockBatches.IsDefaultOrEmpty)
+                    _ = new StockInventory(rack.StockBatches);
+            }
+        }
+
         // When PartFiles is default (CLI --parts, --smoke, legacy folder setup), the directory IS
         // the part list. When PartFiles is supplied (the desktop Import Parts dialog), those exact
         // files are validated and handed to the same PartDirectory.Select quantity/skip gate.
@@ -121,7 +130,8 @@ public static class PrototypeRunner
             options.Format,
             options.KerfMm,
             Inventory: settings.Inventory,
-            RemnantThresholdMm: settings.RemnantThresholdMm);
+            RemnantThresholdMm: settings.RemnantThresholdMm,
+            Objective: options.Objective);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, SelectedPart Part)>();
@@ -241,9 +251,11 @@ public static class PrototypeRunner
                 })
                 .ToList();
 
-            Job job = Job.Create(jobId, group.Identity, settings, requests);
+            JobSettings jobSettings = ResolveJobSettings(settings, label, options.ProfileStockRacks);
+            Job job = Job.Create(jobId, group.Identity, jobSettings, requests);
             progress?.Report(new RunProgress("nesting", job.Id.Value));
-            NestOutcome outcome = Nester.Nest(job, new NestingOptions { Strategy = strategy });
+            var nestingOptions = new NestingOptions { Strategy = strategy, Objective = options.Objective };
+            NestOutcome outcome = Nester.Nest(job, nestingOptions);
             if (!outcome.IsSuccess)
             {
                 string reason = outcome.UnsupportedReason ?? "unspecified";
@@ -263,7 +275,8 @@ public static class PrototypeRunner
             foreach (string warning in outcome.Warnings)
                 warnings.Add(warning);
 
-            jobs.Add(ToReport(job, label, outcome));
+            ImmutableArray<StrategySummary> comparisons = BuildStrategyComparisons(job, nestingOptions);
+            jobs.Add(ToReport(job, label, outcome, comparisons));
         }
 
         progress?.Report(new RunProgress("writing", options.OutputDirectory));
@@ -339,7 +352,110 @@ public static class PrototypeRunner
             definition.RightEnd is not ReviewRequiredEndCut);
     }
 
-    private static JobReport ToReport(Job job, string label, NestOutcome outcome)
+    internal static JobSettings ResolveJobSettings(
+        JobSettings baseSettings,
+        string profileLabel,
+        ImmutableArray<ProfileStockRack> profileStockRacks)
+    {
+        ArgumentNullException.ThrowIfNull(baseSettings);
+
+        if (profileStockRacks.IsDefaultOrEmpty || string.IsNullOrWhiteSpace(profileLabel))
+            return baseSettings;
+
+        foreach (ProfileStockRack rack in profileStockRacks)
+        {
+            if (rack is not null
+                && string.Equals(rack.ProfileLabel, profileLabel, StringComparison.OrdinalIgnoreCase)
+                && !rack.StockBatches.IsDefaultOrEmpty)
+            {
+                var profileInventory = new StockInventory(rack.StockBatches);
+                return new JobSettings(
+                    stockLengthMm: profileInventory.LongestMm,
+                    startGapMm: baseSettings.StartGapMm,
+                    interPartGapMm: baseSettings.InterPartGapMm,
+                    rightClampDeadzoneMm: baseSettings.RightClampDeadzoneMm,
+                    allowCommonCuts: baseSettings.AllowCommonCuts,
+                    kerfMm: baseSettings.KerfMm,
+                    inventory: profileInventory,
+                    remnantThresholdMm: baseSettings.RemnantThresholdMm);
+            }
+        }
+
+        return baseSettings;
+    }
+
+    internal static ImmutableArray<StrategySummary> BuildStrategyComparisons(
+        Job job,
+        NestingOptions nestingOptions)
+    {
+        ImmutableArray<StrategyBenchmark> benchmarks = Nester.CompareAll(job, nestingOptions);
+        NestStrategy selectedStrategy = nestingOptions.Strategy == NestStrategy.AutoBest
+            ? PickWinningStrategy(benchmarks, nestingOptions.Objective)
+            : nestingOptions.Strategy;
+
+        var summaries = ImmutableArray.CreateBuilder<StrategySummary>(benchmarks.Length);
+        foreach (StrategyBenchmark benchmark in benchmarks)
+        {
+            StrategyOption option = StrategyCatalog.For(benchmark.Strategy);
+            summaries.Add(new StrategySummary(
+                StrategyKey: option.Key,
+                DisplayName: option.DisplayName,
+                Stocks: benchmark.Stocks,
+                Unplaced: benchmark.Unplaced,
+                Utilization: benchmark.Utilization,
+                LongestRemnantMm: benchmark.LongestRemnantMm,
+                IsSelected: benchmark.Strategy == selectedStrategy));
+        }
+
+        return summaries.ToImmutable();
+    }
+
+    private static NestStrategy PickWinningStrategy(
+        ImmutableArray<StrategyBenchmark> benchmarks,
+        NestObjective objective)
+    {
+        if (benchmarks.IsDefaultOrEmpty)
+            return NestStrategy.BestFitDecreasing;
+
+        StrategyBenchmark best = benchmarks[0];
+        (int Unplaced, int Stocks, double Primary, double Secondary) bestScore = ScoreBenchmark(best, objective);
+
+        for (int i = 1; i < benchmarks.Length; i++)
+        {
+            StrategyBenchmark candidate = benchmarks[i];
+            (int Unplaced, int Stocks, double Primary, double Secondary) score = ScoreBenchmark(candidate, objective);
+            if (score.CompareTo(bestScore) < 0)
+            {
+                best = candidate;
+                bestScore = score;
+            }
+        }
+
+        return best.Strategy;
+    }
+
+    private static (int Unplaced, int Stocks, double Primary, double Secondary) ScoreBenchmark(
+        StrategyBenchmark benchmark,
+        NestObjective objective)
+    {
+        double roundedWaste = Math.Round(benchmark.TotalWasteMm, 6);
+        double roundedMaxRemnant = Math.Round(benchmark.LongestRemnantMm, 6);
+
+        return objective switch
+        {
+            NestObjective.MinimizeStocks =>
+                (benchmark.Unplaced, benchmark.Stocks, roundedWaste, 0.0),
+            NestObjective.MaximizeLongestRemnant =>
+                (benchmark.Unplaced, benchmark.Stocks, -roundedMaxRemnant, roundedWaste),
+            _ => throw new ArgumentOutOfRangeException(nameof(objective), objective, "Unknown objective."),
+        };
+    }
+
+    private static JobReport ToReport(
+        Job job,
+        string label,
+        NestOutcome outcome,
+        ImmutableArray<StrategySummary> strategyComparisons = default)
     {
         // One lookup for every fact a placement row needs: the definition the instance belongs
         // to (provenance for export), the planned length the nester used, and the two ends that
@@ -406,7 +522,8 @@ public static class PrototypeRunner
             rows.ToImmutableArray(),
             outcome.Unplaced,
             utilization,
-            outcome.Result.ConsumedByLength);
+            outcome.Result.ConsumedByLength,
+            strategyComparisons);
     }
 
     /// <summary>
@@ -450,13 +567,14 @@ public static class PrototypeRunner
         return $"{shape} {formatted}";
     }
 
-    private static NestStrategy ParseStrategy(string value) =>
+    internal static NestStrategy ParseStrategy(string value) =>
         value.ToLowerInvariant() switch
         {
             "ffd" or "first-fit" or "firstfitdecreasing" => NestStrategy.FirstFitDecreasing,
             "best-fit" or "bestfitdecreasing" => NestStrategy.BestFitDecreasing,
             "random" or "randomizedbestfit" or "grasp" => NestStrategy.RandomizedBestFit,
+            "auto" or "autobest" or "auto-best" => NestStrategy.AutoBest,
             _ => throw new ArgumentException(
-                $"unknown strategy '{value}'; expected ffd | best-fit | random"),
+                $"unknown strategy '{value}'; expected ffd | best-fit | random | auto"),
         };
 }

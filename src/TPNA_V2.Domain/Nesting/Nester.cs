@@ -23,6 +23,7 @@ public static class Nester
         options ??= new NestingOptions();
         if (options.RandomAttempts < 1)
             throw new ArgumentOutOfRangeException(nameof(options), "RandomAttempts must be at least 1.");
+        ValidateObjective(options.Objective);
 
         var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
         var ends = job.Instances.ToDictionary(
@@ -55,8 +56,38 @@ public static class Nester
             NestStrategy.FirstFitDecreasing => RunJob(job, descending, FitMode.FirstFit, ends),
             NestStrategy.BestFitDecreasing => RunJob(job, descending, FitMode.BestFit, ends),
             NestStrategy.RandomizedBestFit => RunRandomized(job, descending, options, lengths, ends),
+            NestStrategy.AutoBest => RunAutoBest(job, descending, options, lengths, ends),
             _ => throw new ArgumentOutOfRangeException(nameof(options), options.Strategy, "Unknown strategy."),
         };
+    }
+
+    /// <summary>
+    /// Evaluates First Fit Decreasing, Best Fit Decreasing, and Randomised Best Fit on the same job
+    /// and options, returning one <see cref="StrategyBenchmark"/> per constructive strategy.
+    /// </summary>
+    public static ImmutableArray<StrategyBenchmark> CompareAll(Job job, NestingOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        options ??= new NestingOptions();
+        if (options.RandomAttempts < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), "RandomAttempts must be at least 1.");
+        ValidateObjective(options.Objective);
+
+        var strategies = new[]
+        {
+            NestStrategy.FirstFitDecreasing,
+            NestStrategy.BestFitDecreasing,
+            NestStrategy.RandomizedBestFit,
+        };
+
+        var builder = ImmutableArray.CreateBuilder<StrategyBenchmark>(strategies.Length);
+        foreach (NestStrategy strategy in strategies)
+        {
+            NestOutcome outcome = Nest(job, options with { Strategy = strategy });
+            builder.Add(ToBenchmark(strategy, job, outcome));
+        }
+
+        return builder.ToImmutable();
     }
 
     private readonly record struct PlanSlot(
@@ -239,6 +270,37 @@ public static class Nester
             $"(usable span {settings.UsableLengthFor(longest).ToString("F3", CultureInfo.InvariantCulture)} mm)";
     }
 
+    private static NestOutcome RunAutoBest(
+        Job job,
+        List<(PartInstance Instance, double Length)> descending,
+        NestingOptions options,
+        IReadOnlyDictionary<PartInstanceId, double> lengths,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
+    {
+        NestOutcome best = RunJob(job, descending, FitMode.FirstFit, ends);
+        (int Unplaced, int Stocks, double Primary, double Secondary) bestScore =
+            Score(best, job, lengths, options.Objective);
+
+        NestOutcome bestFit = RunJob(job, descending, FitMode.BestFit, ends);
+        (int Unplaced, int Stocks, double Primary, double Secondary) bestFitScore =
+            Score(bestFit, job, lengths, options.Objective);
+        if (bestFitScore.CompareTo(bestScore) < 0)
+        {
+            best = bestFit;
+            bestScore = bestFitScore;
+        }
+
+        NestOutcome randomized = RunRandomized(job, descending, options, lengths, ends);
+        (int Unplaced, int Stocks, double Primary, double Secondary) randomizedScore =
+            Score(randomized, job, lengths, options.Objective);
+        if (randomizedScore.CompareTo(bestScore) < 0)
+        {
+            best = randomized;
+        }
+
+        return best;
+    }
+
     private static NestOutcome RunRandomized(
         Job job,
         List<(PartInstance Instance, double Length)> descending,
@@ -249,7 +311,8 @@ public static class Nester
         // Attempt 0 is the deterministic best-fit plan, so the randomized variant can
         // never be worse than the strategy it extends.
         NestOutcome best = RunJob(job, descending, FitMode.BestFit, ends);
-        (int Unplaced, int Stocks, double Waste) bestScore = Score(best, job, lengths);
+        (int Unplaced, int Stocks, double Primary, double Secondary) bestScore =
+            Score(best, job, lengths, options.Objective);
 
         var attemptOrder = descending.ToList();
         for (int attempt = 1; attempt < options.RandomAttempts; attempt++)
@@ -262,7 +325,8 @@ public static class Nester
             }
 
             NestOutcome candidate = RunJob(job, attemptOrder, FitMode.BestFit, ends);
-            (int Unplaced, int Stocks, double Waste) score = Score(candidate, job, lengths);
+            (int Unplaced, int Stocks, double Primary, double Secondary) score =
+                Score(candidate, job, lengths, options.Objective);
             if (score.CompareTo(bestScore) < 0)
             {
                 best = candidate;
@@ -273,15 +337,17 @@ public static class Nester
         return best;
     }
 
-    private static (int Unplaced, int Stocks, double Waste) Score(
+    private static (int Unplaced, int Stocks, double Primary, double Secondary) Score(
         NestOutcome outcome,
         Job job,
-        IReadOnlyDictionary<PartInstanceId, double> lengths)
+        IReadOnlyDictionary<PartInstanceId, double> lengths,
+        NestObjective objective)
     {
         if (outcome.Result is null)
-            return (int.MaxValue, int.MaxValue, double.PositiveInfinity);
+            return (int.MaxValue, int.MaxValue, double.PositiveInfinity, double.PositiveInfinity);
 
         double waste = 0;
+        double maxLeftover = 0;
         foreach (StockResult stock in outcome.Result.Stocks)
         {
             double used = stock.Placements.Max(p => p.StartXMm + lengths[p.InstanceId])
@@ -291,10 +357,71 @@ public static class Nester
             double usable = stock.StockLengthMm > 0
                 ? job.Settings.UsableLengthFor(stock.StockLengthMm)
                 : job.Settings.UsableLengthMm;
-            waste += Math.Max(0, usable - used);
+            double leftover = Math.Max(0, usable - used);
+            waste += leftover;
+            if (leftover > maxLeftover)
+                maxLeftover = leftover;
         }
 
-        return (outcome.Result.UnplacedInstanceIds.Length, outcome.Result.Stocks.Length, Math.Round(waste, 6));
+        double roundedWaste = Math.Round(waste, 6);
+        double roundedMaxLeftover = Math.Round(maxLeftover, 6);
+
+        return objective switch
+        {
+            NestObjective.MinimizeStocks =>
+                (outcome.Result.UnplacedInstanceIds.Length, outcome.Result.Stocks.Length, roundedWaste, 0.0),
+            NestObjective.MaximizeLongestRemnant =>
+                (outcome.Result.UnplacedInstanceIds.Length, outcome.Result.Stocks.Length, -roundedMaxLeftover, roundedWaste),
+            _ => throw new ArgumentOutOfRangeException(nameof(objective), objective, "Unknown objective."),
+        };
+    }
+
+    private static StrategyBenchmark ToBenchmark(NestStrategy strategy, Job job, NestOutcome outcome)
+    {
+        if (outcome.Result is null)
+        {
+            return new StrategyBenchmark(
+                strategy,
+                Stocks: 0,
+                Unplaced: job.Instances.Length,
+                Utilization: 0,
+                LongestRemnantMm: 0,
+                TotalWasteMm: 0);
+        }
+
+        ImmutableArray<StockResult> stocks = outcome.Result.Stocks;
+        double totalWaste = 0;
+        double longestRemnant = 0;
+        double used = 0;
+        double capacity = 0;
+
+        foreach (StockResult stock in stocks)
+        {
+            double usable = stock.StockLengthMm > 0
+                ? job.Settings.UsableLengthFor(stock.StockLengthMm)
+                : job.Settings.UsableLengthMm;
+            capacity += usable;
+            totalWaste += stock.LeftoverMm;
+            used += Math.Max(0, usable - stock.LeftoverMm);
+            if (stock.LeftoverMm > longestRemnant)
+                longestRemnant = stock.LeftoverMm;
+        }
+
+        double utilization = capacity <= 0 ? 0 : used / capacity;
+
+        return new StrategyBenchmark(
+            strategy,
+            Stocks: stocks.Length,
+            Unplaced: outcome.Result.UnplacedInstanceIds.Length,
+            Utilization: utilization,
+            LongestRemnantMm: longestRemnant,
+            TotalWasteMm: totalWaste);
+    }
+
+    private static void ValidateObjective(NestObjective objective)
+    {
+        if (objective is not (NestObjective.MinimizeStocks or NestObjective.MaximizeLongestRemnant))
+            throw new ArgumentOutOfRangeException(nameof(objective), objective, "Unknown objective.");
     }
 
     private static NestOutcome Build(

@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Models;
 using TPNA_V2.Desktop.ViewModels;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Desktop.Tests;
 
@@ -291,6 +294,208 @@ public sealed class SetupViewModelTests
         Assert.Equal(2, other.StockRows.Count);
         Assert.True(other.HasImportedParts);
         Assert.Contains("12 pieces", other.PartsSummary);
+    }
+
+    [Fact]
+    public void Auto_strategy_is_accepted_and_strategies_match_catalog()
+    {
+        SetupViewModel vm = Create();
+
+        Assert.Equal(
+            StrategyCatalog.All.Select(option => option.Key).ToArray(),
+            vm.Strategies);
+
+        vm.Strategy = "auto";
+        Assert.True(vm.IsValid);
+        Assert.True(vm.RunCommand.CanExecute(null));
+        Assert.Equal("auto", vm.BuildOptions().Strategy);
+        Assert.False(string.IsNullOrWhiteSpace(vm.StrategyDescription));
+
+        vm.Strategy = "not-a-strategy";
+        Assert.False(vm.IsValid);
+        Assert.False(vm.RunCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void Objective_round_trips_through_settings_job_document_and_build_options()
+    {
+        var saved = new List<AppSettings>();
+        var defaults = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            OutputDirectory: @"C:\out",
+            Strategy: "auto",
+            Objective: NestObjective.MaximizeLongestRemnant);
+
+        var vm = new SetupViewModel(() => null, defaults, saved.Add);
+
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, vm.Objective);
+        Assert.Equal(2, vm.ObjectiveOptions.Count);
+        Assert.Contains(vm.ObjectiveOptions, o => o.Value == NestObjective.MinimizeStocks && o.DisplayName == "Minimize bars used");
+        Assert.Contains(vm.ObjectiveOptions, o => o.Value == NestObjective.MaximizeLongestRemnant && o.DisplayName == "Maximize single longest remnant");
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, vm.BuildOptions().Objective);
+
+        vm.RunCommand.Execute(null);
+        AppSettings snapshot = Assert.Single(saved);
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, snapshot.Objective);
+
+        JobDocument doc = vm.ToJobDocument();
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, doc.Objective);
+
+        SetupViewModel restored = Create();
+        restored.ApplyJobDocument(doc);
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, restored.Objective);
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, restored.BuildOptions().Objective);
+    }
+
+    [Fact]
+    public void Profile_rack_rows_prefill_validate_group_and_round_trip()
+    {
+        IReadOnlyList<SelectedPart> selected = PartDirectory.Select(
+            new[] { @"C:\cad\A.step", @"C:\cad\B.step" },
+            ImmutableArray.Create(new PartQuantity("A", 1), new PartQuantity("B", 1)));
+        var imported = new ImportPartsResult(
+            selected,
+            ImmutableArray.Create(
+                new PartImportRowSnapshot(@"C:\cad\A.step", "A", PartRowStatus.Ready, "Square 50x50x3", 500, null, 1),
+                new PartImportRowSnapshot(@"C:\cad\B.step", "B", PartRowStatus.Ready, "Round 60x3", 800, null, 1)));
+
+        var saved = new List<AppSettings>();
+        var vm = new SetupViewModel(
+            () => null,
+            new AppSettings(PartsDirectory: @"C:\parts", OutputDirectory: @"C:\out"),
+            persist: saved.Add,
+            importParts: _ => imported);
+
+        Assert.False(vm.HasProfileRackRows);
+        vm.ImportPartsCommand.Execute(null);
+
+        // First add picks first recognized profile; second picks next; third falls back.
+        vm.AddProfileRackRowCommand.Execute(null);
+        Assert.True(vm.HasProfileRackRows);
+        Assert.Equal("Square 50x50x3", vm.ProfileRackRows[0].ProfileLabel);
+
+        vm.AddProfileRackRowCommand.Execute(null);
+        Assert.Equal("Round 60x3", vm.ProfileRackRows[1].ProfileLabel);
+
+        vm.AddProfileRackRowCommand.Execute(null);
+        Assert.Equal("RectangularTube 40x40x4", vm.ProfileRackRows[2].ProfileLabel);
+
+        vm.RemoveProfileRackRowCommand.Execute(vm.ProfileRackRows[2]);
+        Assert.Equal(2, vm.ProfileRackRows.Count);
+
+        // Validation: blank label, non-positive length, unusable span, zero finite count, duplicate length per profile.
+        vm.ProfileRackRows[0].ProfileLabel = "   ";
+        Assert.False(vm.IsValid);
+        vm.ProfileRackRows[0].ProfileLabel = "Square 50x50x3";
+        Assert.True(vm.IsValid);
+
+        vm.ProfileRackRows[0].LengthMm = 0;
+        Assert.False(vm.IsValid);
+        vm.ProfileRackRows[0].LengthMm = 6000;
+        Assert.True(vm.IsValid);
+
+        vm.StartGapMm = 500;
+        vm.RightClampDeadzoneMm = 500;
+        vm.ProfileRackRows[0].LengthMm = 1000;
+        Assert.False(vm.IsValid);
+        vm.ProfileRackRows[0].LengthMm = 6000;
+        Assert.True(vm.IsValid);
+
+        vm.ProfileRackRows[0].IsUnlimited = false;
+        vm.ProfileRackRows[0].FiniteCount = 0;
+        Assert.False(vm.IsValid);
+        vm.ProfileRackRows[0].FiniteCount = 4;
+        Assert.True(vm.IsValid);
+
+        // Add second length for the same profile (different casing) to test case-insensitive grouping.
+        vm.ProfileRackRows.Add(new ProfileRackRowViewModel("square 50x50x3", 3000, 2));
+        Assert.True(vm.IsValid);
+
+        // Duplicate length for the same profile (case-insensitive) must be rejected.
+        vm.ProfileRackRows[2].LengthMm = 6000;
+        Assert.False(vm.IsValid);
+        vm.ProfileRackRows[2].LengthMm = 3000;
+        Assert.True(vm.IsValid);
+
+        PrototypeOptions options = vm.BuildOptions();
+        Assert.Equal(2, options.ProfileStockRacks.Length);
+        ProfileStockRack squareRack = options.ProfileStockRacks.Single(r =>
+            r.ProfileLabel.Equals("Square 50x50x3", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(2, squareRack.StockBatches.Length);
+        Assert.Contains(new StockBatch(6000, 4), squareRack.StockBatches);
+        Assert.Contains(new StockBatch(3000, 2), squareRack.StockBatches);
+
+        vm.RunCommand.Execute(null);
+        AppSettings snapshot = Assert.Single(saved);
+        Assert.Equal(2, snapshot.ProfileStockRacks.Length);
+
+        JobDocument doc = vm.ToJobDocument();
+        SetupViewModel restored = Create();
+        restored.ApplyJobDocument(doc);
+        Assert.True(restored.HasProfileRackRows);
+        Assert.Equal(3, restored.ProfileRackRows.Count);
+        Assert.Equal(2, restored.BuildOptions().ProfileStockRacks.Length);
+
+        var fromSettings = new SetupViewModel(() => null, snapshot);
+        Assert.Equal(3, fromSettings.ProfileRackRows.Count);
+    }
+
+    [Fact]
+    public void LoadRemnantsIntoRackCommand_merges_saved_remnants_and_clear_empties_store()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-setup-rem-" + Guid.NewGuid().ToString("N"));
+        string remnantsPath = Path.Combine(tempDir, "remnants.json");
+        try
+        {
+            RemnantInventoryStore.SaveTo(remnantsPath, new[]
+            {
+                new RemnantStockItem("REM-SQ-001", "40x40x4", 1500, DateTimeOffset.UtcNow, "job-1"),
+                new RemnantStockItem("REM-SQ-002", "40x40x4", 1500, DateTimeOffset.UtcNow, "job-1"),
+                new RemnantStockItem("REM-SQ-003", "40x40x4", 1250, DateTimeOffset.UtcNow, "job-1"),
+            });
+
+            var settings = new AppSettings(
+                PartsDirectory: @"C:\parts",
+                OutputDirectory: @"C:\out",
+                StockBatches: ImmutableArray.Create(
+                    new StockBatch(1500, 1),
+                    new StockBatch(6000, int.MaxValue)));
+
+            var vm = new SetupViewModel(() => null, settings, remnantsStorePath: remnantsPath);
+
+            Assert.True(vm.HasSavedRemnants);
+            Assert.Equal(3, vm.SavedRemnantCount);
+            Assert.Equal("3 saved remnants on rack (total 4250 mm)", vm.SavedRemnantsSummary);
+            Assert.True(vm.LoadRemnantsIntoRackCommand.CanExecute(null));
+            Assert.True(vm.ClearSavedRemnantsCommand.CanExecute(null));
+
+            vm.LoadRemnantsIntoRackCommand.Execute(null);
+
+            Assert.Equal(3, vm.StockRows.Count);
+            StockRowViewModel merged1500 = vm.StockRows.Single(r => r.LengthMm == 1500);
+            Assert.False(merged1500.IsUnlimited);
+            Assert.Equal(3, merged1500.Count); // 1 existing + 2 saved remnants
+            StockRowViewModel added1250 = vm.StockRows.Single(r => r.LengthMm == 1250);
+            Assert.False(added1250.IsUnlimited);
+            Assert.Equal(1, added1250.Count);
+            StockRowViewModel kept6000 = vm.StockRows.Single(r => r.LengthMm == 6000);
+            Assert.True(kept6000.IsUnlimited);
+
+            vm.ClearSavedRemnantsCommand.Execute(null);
+
+            Assert.False(vm.HasSavedRemnants);
+            Assert.Equal(0, vm.SavedRemnantCount);
+            Assert.Equal("No saved remnants", vm.SavedRemnantsSummary);
+            Assert.False(vm.LoadRemnantsIntoRackCommand.CanExecute(null));
+            Assert.Empty(RemnantInventoryStore.LoadFrom(remnantsPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 
     private static SetupViewModel Create(AppSettings? settings = null) =>

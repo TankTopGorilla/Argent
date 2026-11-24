@@ -352,6 +352,100 @@ public sealed class ResultsViewModelTests
         Assert.Equal(new[] { ("job-1", 2), ("job-1", 3) }, requests);
     }
 
+    [Fact]
+    public void SaveRemnantsCommand_persists_remnants_sets_message_and_raises_event()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-results-rem-" + Guid.NewGuid().ToString("N"));
+        string remnantsPath = Path.Combine(tempDir, "remnants.json");
+        try
+        {
+            var noRemnantsVm = new ResultsViewModel(ResultsFixture.Create(), remnantsStorePath: remnantsPath);
+            Assert.False(noRemnantsVm.SaveRemnantsCommand.CanExecute(null));
+            Assert.False(noRemnantsVm.HasRemnantsSavedMessage);
+
+            var stock1 = new StockRow(
+                1, ImmutableArray.Create(new PlacedRow("p1", "d1", 4500, 0)),
+                WasteMm: 1500, CommonCutCount: 0, RemnantMm: 1500, StockLengthMm: 6000);
+            var stock2 = new StockRow(
+                2, ImmutableArray.Create(new PlacedRow("p2", "d1", 4800, 0)),
+                WasteMm: 1200, CommonCutCount: 0, RemnantMm: 1200, StockLengthMm: 6000);
+            var stock3 = new StockRow(
+                3, ImmutableArray.Create(new PlacedRow("p3", "d1", 5900, 0)),
+                WasteMm: 100, CommonCutCount: 0, RemnantMm: 0, StockLengthMm: 6000);
+
+            var result = new PrototypeResult(
+                new PrototypeRunSettings("best-fit", 6000, 0, 0, 0, "STEP", 0, RemnantThresholdMm: 300),
+                ImmutableArray<DefinitionReport>.Empty,
+                ImmutableArray.Create(new JobReport(
+                    "job-rem", "Square 40x40x4",
+                    ImmutableArray.Create(stock1, stock2, stock3),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    0.85)),
+                ImmutableArray<BlockedDefinition>.Empty,
+                ImmutableArray<string>.Empty);
+
+            int savedEvents = 0;
+            var vm = new ResultsViewModel(result, remnantsStorePath: remnantsPath);
+            vm.RemnantsSaved += (_, _) => savedEvents++;
+
+            Assert.True(vm.SaveRemnantsCommand.CanExecute(null));
+            vm.SaveRemnantsCommand.Execute(null);
+
+            Assert.Equal(1, savedEvents);
+            Assert.True(vm.HasRemnantsSavedMessage);
+            Assert.Contains("Saved 2 reusable remnants to rack inventory", vm.RemnantsSavedMessage);
+            Assert.Contains("REM-SQUARE-40X40X4-001", vm.RemnantsSavedMessage);
+            Assert.Contains("REM-SQUARE-40X40X4-002", vm.RemnantsSavedMessage);
+
+            ImmutableArray<RemnantStockItem> persisted = RemnantInventoryStore.LoadFrom(remnantsPath);
+            Assert.Equal(2, persisted.Length);
+            Assert.Equal(1500, persisted[0].LengthMm);
+            Assert.Equal(1200, persisted[1].LengthMm);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void StrategyComparisons_maps_job_strategy_summaries()
+    {
+        var plainVm = new ResultsViewModel(ResultsFixture.Create());
+        Assert.False(plainVm.HasStrategyComparisons);
+        Assert.Empty(plainVm.StrategyComparisons);
+
+        var summaries = ImmutableArray.Create(
+            new StrategySummary("ffd", "First fit decreasing", Stocks: 3, Unplaced: 0, Utilization: 0.78, LongestRemnantMm: 900, IsSelected: false),
+            new StrategySummary("best-fit", "Best fit decreasing", Stocks: 2, Unplaced: 0, Utilization: 0.91, LongestRemnantMm: 1100, IsSelected: true),
+            new StrategySummary("random", "Randomised best fit", Stocks: 2, Unplaced: 0, Utilization: 0.90, LongestRemnantMm: 1050, IsSelected: false));
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("auto", 6000, 0, 0, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-auto",
+                "RectangularTube 40x40x4",
+                ImmutableArray<StockRow>.Empty,
+                ImmutableArray<UnplacedPart>.Empty,
+                0.91,
+                StrategyComparisons: summaries)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var vm = new ResultsViewModel(result);
+
+        Assert.True(vm.HasStrategyComparisons);
+        StrategyComparisonGroup group = Assert.Single(vm.StrategyComparisons);
+        Assert.Equal("job-auto", group.JobId);
+        Assert.Equal("RectangularTube 40x40x4", group.CrossSection);
+        Assert.Equal(3, group.Rows.Length);
+        Assert.Single(group.Rows, r => r.IsSelected && r.StrategyKey == "best-fit");
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

@@ -47,7 +47,10 @@ public sealed record AppSettings(
     bool PreviewMesh = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<SavedPartEntry> SavedParts = default,
-    int AssemblyMultiplier = 1)
+    int AssemblyMultiplier = 1,
+    NestObjective Objective = NestObjective.MinimizeStocks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ProfileStockRack> ProfileStockRacks = default)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -94,14 +97,16 @@ public sealed record AppSettings(
         && RemnantThresholdMm.Equals(other.RemnantThresholdMm)
         && PreviewMesh == other.PreviewMesh
         && AssemblyMultiplier == other.AssemblyMultiplier
+        && Objective == other.Objective
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
+        && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
         && RecentJobs.AsSpan().SequenceEqual(other.RecentJobs);
 
     public override int GetHashCode()
     {
         int hash = HashCode.Combine(
-            PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier);
+            PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier, Objective);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {
@@ -111,6 +116,13 @@ public sealed record AppSettings(
         foreach (SavedPartEntry part in SavedParts.IsDefaultOrEmpty ? ImmutableArray<SavedPartEntry>.Empty : SavedParts)
         {
             hash = unchecked((hash * 31) + part.GetHashCode());
+        }
+
+        foreach (ProfileStockRack rack in ProfileStockRacks.IsDefaultOrEmpty
+                     ? ImmutableArray<ProfileStockRack>.Empty
+                     : ProfileStockRacks)
+        {
+            hash = unchecked((hash * 31) + rack.GetHashCode());
         }
 
         return hash;
@@ -131,6 +143,8 @@ public static class AppSettingsStore
         {
             new StockBatchArrayConverter(),
             new SavedPartEntryArrayConverter(),
+            new ProfileStockRackArrayConverter(),
+            new NestObjectiveJsonConverter(),
         },
     };
 
@@ -141,6 +155,8 @@ public static class AppSettingsStore
         {
             new StockBatchArrayConverter(),
             new SavedPartEntryArrayConverter(),
+            new ProfileStockRackArrayConverter(),
+            new NestObjectiveJsonConverter(),
         },
     };
 
@@ -266,5 +282,75 @@ internal sealed class StockBatchArrayConverter : JsonConverter<ImmutableArray<St
         }
 
         writer.WriteEndArray();
+    }
+}
+
+/// <summary>
+/// Safe string/integer JSON converter for <see cref="NestObjective"/>. Writes the enum name and
+/// reads either enum names, CLI kebab-case names (<c>minimize-stocks</c>, <c>max-remnant</c>),
+/// integers (<c>0</c>, <c>1</c>), or <c>null</c> (defaulting to <see cref="NestObjective.MinimizeStocks"/>).
+/// </summary>
+internal sealed class NestObjectiveJsonConverter : JsonConverter<NestObjective>
+{
+    public static bool TryParse(string? raw, out NestObjective objective)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            objective = NestObjective.MinimizeStocks;
+            return false;
+        }
+
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "minimizestocks":
+            case "minimize-stocks":
+            case "min-stocks":
+                objective = NestObjective.MinimizeStocks;
+                return true;
+
+            case "maximizelongestremnant":
+            case "maximize-longest-remnant":
+            case "max-remnant":
+                objective = NestObjective.MaximizeLongestRemnant;
+                return true;
+
+            default:
+                objective = NestObjective.MinimizeStocks;
+                return false;
+        }
+    }
+
+    public override NestObjective Read(
+        ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+            return NestObjective.MinimizeStocks;
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string? text = reader.GetString();
+            if (TryParse(text, out NestObjective parsed))
+                return parsed;
+
+            throw new JsonException($"Unknown NestObjective value '{text}'.");
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
+        {
+            if (num == (int)NestObjective.MinimizeStocks)
+                return NestObjective.MinimizeStocks;
+            if (num == (int)NestObjective.MaximizeLongestRemnant)
+                return NestObjective.MaximizeLongestRemnant;
+
+            throw new JsonException($"Unknown NestObjective numeric value {num}.");
+        }
+
+        throw new JsonException("NestObjective must be a string or integer.");
+    }
+
+    public override void Write(
+        Utf8JsonWriter writer, NestObjective value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.ToString());
     }
 }

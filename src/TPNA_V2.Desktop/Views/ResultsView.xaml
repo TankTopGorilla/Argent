@@ -42,14 +42,22 @@
                            FontSize="26"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}" />
-                <Button Grid.Column="1"
-                        Content="Open HTML report"
-                        Command="{Binding OpenHtmlReportCommand}"
-                        Style="{StaticResource SecondaryButton}"
-                        Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}"
-                        Height="32"
-                        Padding="14,0"
-                        VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}">
+                    <Button Content="Return remnants to rack"
+                            Command="{Binding SaveRemnantsCommand}"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="32"
+                            Padding="14,0"
+                            Margin="0,0,8,0" />
+                    <Button Content="Open HTML report"
+                            Command="{Binding OpenHtmlReportCommand}"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="32"
+                            Padding="14,0" />
+                </StackPanel>
             </Grid>
             <TextBlock Text="{Binding Headline}"
                        FontSize="18"
@@ -58,6 +66,19 @@
             <TextBlock Text="{Binding Detail}"
                        FontSize="13"
                        Foreground="{StaticResource TextMutedBrush}" />
+
+            <Border Background="{StaticResource OkSurfaceBrush}"
+                    BorderBrush="{StaticResource OkBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="14,9"
+                    Margin="0,12,0,0"
+                    Visibility="{Binding HasRemnantsSavedMessage, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="{Binding RemnantsSavedMessage}"
+                           FontSize="13"
+                           Foreground="{StaticResource OkTextBrush}"
+                           TextWrapping="Wrap" />
+            </Border>
 
             <StackPanel Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}">
                 <ItemsControl ItemsSource="{Binding Summary}" Margin="0,16,0,4">
@@ -176,6 +197,114 @@
                            Foreground="{StaticResource TextMutedBrush}"
                            TextWrapping="Wrap"
                            Margin="0,0,0,10" />
+
+                <!-- Side-by-side strategy comparison card: shown when multi-strategy (auto) nesting ran. -->
+                <Border Background="{StaticResource PanelBrush}"
+                        BorderBrush="{StaticResource HairlineBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="20,14"
+                        Margin="0,0,0,16"
+                        Visibility="{Binding HasStrategyComparisons, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <TextBlock Text="Strategy comparison"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Margin="0,0,0,10" />
+                        <ItemsControl ItemsSource="{Binding StrategyComparisons}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   Margin="0,0,0,6">
+                                            <Run Text="{Binding JobId}" />
+                                            <Run Text=" · " />
+                                            <Run Text="{Binding CrossSection}" />
+                                        </TextBlock>
+                                        <Border Background="{StaticResource PanelSunkenBrush}"
+                                                BorderBrush="{StaticResource HairlineBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="12,8">
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="70" />
+                                                        <ColumnDefinition Width="95" />
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="85" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="Strategy" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="1" Text="Stocks" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="2" Text="Utilization" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="3" Text="Longest remnant" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="4" Text="Status" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                </Grid>
+                                                <ItemsControl ItemsSource="{Binding Rows}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border BorderBrush="{StaticResource GridLineBrush}"
+                                                                    BorderThickness="0,1,0,0"
+                                                                    Padding="0,6,0,4">
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="70" />
+                                                                        <ColumnDefinition Width="95" />
+                                                                        <ColumnDefinition Width="130" />
+                                                                        <ColumnDefinition Width="85" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Grid.Column="0"
+                                                                               Text="{Binding DisplayName}"
+                                                                               FontSize="12"
+                                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding Stocks}"
+                                                                               FontSize="12"
+                                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="2"
+                                                                               Text="{Binding Utilization, StringFormat={}{0:P1}}"
+                                                                               FontSize="12"
+                                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="3"
+                                                                               Text="{Binding LongestRemnantMm, StringFormat={}{0:0.#} mm}"
+                                                                               FontSize="12"
+                                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                    <Border Grid.Column="4"
+                                                                            Background="{StaticResource OkSurfaceBrush}"
+                                                                            BorderBrush="{StaticResource OkBorderBrush}"
+                                                                            BorderThickness="1"
+                                                                            CornerRadius="4"
+                                                                            Padding="6,2"
+                                                                            HorizontalAlignment="Left"
+                                                                            VerticalAlignment="Center"
+                                                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}">
+                                                                        <TextBlock Text="Selected"
+                                                                                   FontSize="11"
+                                                                                   FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource OkTextBrush}" />
+                                                                    </Border>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
 
                 <ItemsControl ItemsSource="{Binding Stocks}" Margin="0,4,0,0">
                     <ItemsControl.ItemTemplate>

@@ -226,4 +226,60 @@ public class JobFileStoreTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void Objective_and_profile_stock_racks_round_trip_through_job_file()
+    {
+        string directory = NewTempDirectory();
+        string path = Path.Combine(directory, "racks.tpna-job.json");
+        var doc = new JobDocument(
+            Version: 1,
+            Strategy: "auto",
+            Objective: NestObjective.MaximizeLongestRemnant,
+            ProfileStockRacks: ImmutableArray.Create(
+                new ProfileStockRack(
+                    "Square 50x50x3",
+                    ImmutableArray.Create(new StockBatch(3000, 2), new StockBatch(6000, 5))),
+                new ProfileStockRack(
+                    "Channel 80x45x7.789w5.5",
+                    ImmutableArray.Create(new StockBatch(12000, int.MaxValue)))));
+
+        try
+        {
+            JobFileStore.Save(path, doc);
+            JobDocument loaded = JobFileStore.Load(path);
+
+            Assert.Equal(doc, loaded);
+            Assert.Equal(doc.GetHashCode(), loaded.GetHashCode());
+            Assert.Equal(NestObjective.MaximizeLongestRemnant, loaded.Objective);
+            Assert.Equal(2, loaded.ProfileStockRacks.Length);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{ "version": 1, "objective": "bogus" }""")]
+    [InlineData("""{ "version": 1, "objective": 99 }""")]
+    [InlineData("""{ "version": 1, "profileStockRacks": [ { "profileLabel": "  ", "stockBatches": [] } ] }""")]
+    [InlineData("""{ "version": 1, "profileStockRacks": [ { "profileLabel": "Square 40x40x4", "stockBatches": [] }, { "profileLabel": "square 40x40x4", "stockBatches": [] } ] }""")]
+    [InlineData("""{ "version": 1, "profileStockRacks": [ { "profileLabel": "Square 40x40x4", "stockBatches": [ { "lengthMm": -10, "count": 1 } ] } ] }""")]
+    public void Invalid_objective_or_profile_stock_racks_throw_InvalidDataException(string json)
+    {
+        string directory = NewTempDirectory();
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "bad-racks.tpna-job.json");
+        try
+        {
+            File.WriteAllText(path, json);
+            Assert.Throws<InvalidDataException>(() => JobFileStore.Load(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

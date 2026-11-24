@@ -15,7 +15,7 @@ internal static class Program
     {
         "--parts", "--qty", "--stock", "--stock-batch", "--remnant-min",
         "--gap", "--start-gap", "--clamp",
-        "--strategy", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
+        "--strategy", "--objective", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
         "--kerf",
     };
 
@@ -166,6 +166,10 @@ internal static class Program
 
         ImmutableArray<PartQuantity> quantityOverrides = ParseQuantities(quantities);
 
+        NestObjective objective = values.TryGetValue("--objective", out string? objRaw)
+            ? ParseObjective(objRaw)
+            : NestObjective.MinimizeStocks;
+
         return new PrototypeOptions(
             PartsDirectory: Path.GetFullPath(Required("--parts")),
             StockLengthMm: batches.IsDefaultOrEmpty ? Number("--stock", 6000) : batches.Max(b => b.LengthMm),
@@ -181,8 +185,18 @@ internal static class Program
             KerfMm: kerf,
             StockBatches: batches,
             RemnantThresholdMm: remnantMin,
-            Quantities: quantityOverrides);
+            Quantities: quantityOverrides,
+            Objective: objective);
     }
+
+    private static NestObjective ParseObjective(string raw) =>
+        raw.Trim().ToLowerInvariant() switch
+        {
+            "minimize-stocks" or "min-stocks" or "minimizestocks" => NestObjective.MinimizeStocks,
+            "max-remnant" or "maximize-longest-remnant" or "maximizelongestremnant" => NestObjective.MaximizeLongestRemnant,
+            _ => throw new ArgumentException(
+                $"--objective must be minimize-stocks or max-remnant (got '{raw}')"),
+        };
 
     /// <summary>
     /// <c>--qty &lt;stem&gt;=&lt;n&gt;</c>, once per part. The stem is a file name without its
@@ -332,7 +346,8 @@ internal static class Program
               --start-gap <mm>         start clearance (default 0)
               --clamp <mm>             right clamp deadzone (default 0)
               --common-cuts <bool>     share one cut between square-ended neighbours (default false)
-              --strategy <name>        ffd | best-fit | random (default best-fit)
+              --strategy <name>        ffd | best-fit | random | auto (default best-fit)
+              --objective <name>       minimize-stocks | max-remnant (default minimize-stocks)
               --format <STEP|IGES>     input format (default STEP)
               --worker <exe>           recognition worker (default: repo Release build)
               --timeout <seconds>      per-batch worker budget (default 900)

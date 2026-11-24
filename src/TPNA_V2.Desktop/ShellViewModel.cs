@@ -22,6 +22,7 @@ public sealed class ShellViewModel : ObservableObject
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
     private readonly Func<CancellationToken, Task> _generatePreview;
     private readonly string? _settingsPath;
+    private readonly string? _remnantsStorePath;
     private object _current;
     private ResultsViewModel _results;
     private ExportViewModel _export;
@@ -32,18 +33,26 @@ public sealed class ShellViewModel : ObservableObject
         Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null,
         string? settingsPath = null,
         Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
-        Func<CancellationToken, Task>? generatePreview = null)
+        Func<CancellationToken, Task>? generatePreview = null,
+        string? remnantsStorePath = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _runner = runner ?? RunWithResolvedWorker;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
         _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
         _settingsPath = settingsPath;
+        _remnantsStorePath = remnantsStorePath;
 
         AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
-        Setup = new SetupViewModel(pickFolder, settings, SaveSettings, importParts);
-        _results = new ResultsViewModel(null);
+        Setup = new SetupViewModel(
+            pickFolder,
+            settings,
+            SaveSettings,
+            importParts,
+            remnantsStorePath: _remnantsStorePath);
+        _results = new ResultsViewModel(null, remnantsStorePath: _remnantsStorePath);
         _results.InspectStockIn3DRequested += OnInspectStockIn3DRequested;
+        _results.RemnantsSaved += OnRemnantsSaved;
         Preview = CreatePreview();
         _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
@@ -68,8 +77,10 @@ public sealed class ShellViewModel : ObservableObject
             }
 
             _results.InspectStockIn3DRequested -= OnInspectStockIn3DRequested;
+            _results.RemnantsSaved -= OnRemnantsSaved;
             _results = value;
             _results.InspectStockIn3DRequested += OnInspectStockIn3DRequested;
+            _results.RemnantsSaved += OnRemnantsSaved;
             OnPropertyChanged();
         }
     }
@@ -138,10 +149,15 @@ public sealed class ShellViewModel : ObservableObject
     {
         Setup.IsRunning = false;
         Setup.RecordCompletedRun(result.TotalStocks);
-        Results = new ResultsViewModel(result, Setup.OutputDirectory);
+        Results = new ResultsViewModel(result, Setup.OutputDirectory, remnantsStorePath: _remnantsStorePath);
         Export = CreateExport(result);
         Preview.Refresh();
         Current = Results;
+    }
+
+    private void OnRemnantsSaved(object? sender, EventArgs e)
+    {
+        Setup.RefreshRemnants();
     }
 
     private void OnBackRequested(object? sender, EventArgs e)
