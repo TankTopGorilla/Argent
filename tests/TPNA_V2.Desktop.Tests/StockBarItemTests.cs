@@ -23,12 +23,12 @@ public sealed class StockBarItemTests
 
         Assert.Equal(2, items.Length);
         Assert.Same(items[0].Fill, items[1].Fill);
-        Assert.Equal(Color.FromRgb(0x4F, 0x7C, 0xAC), Assert.IsType<SolidColorBrush>(items[0].Fill).Color);
+        Assert.Equal(Color.FromRgb(0x1D, 0x63, 0xD8), Assert.IsType<SolidColorBrush>(items[0].Fill).Color);
         Assert.False(items[0].ShowLeftSeparator);
         Assert.True(items[1].ShowLeftSeparator);
         Assert.Null(items[0].Stroke);
         Assert.NotNull(items[1].Stroke);
-        Assert.Equal(Color.FromRgb(0x92, 0x40, 0x0E), Assert.IsType<SolidColorBrush>(items[1].Stroke).Color);
+        Assert.Equal(Color.FromRgb(0x04, 0x10, 0x2A), Assert.IsType<SolidColorBrush>(items[1].Stroke).Color);
         Assert.Equal("A · 1000 mm · 0–1000 mm", items[0].Label);
         Assert.Equal("B · 500 mm · 1000–1500 mm", items[1].Label);
     }

@@ -1,26 +1,35 @@
 <UserControl x:Class="TPNA_V2.Desktop.Views.ExportView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Background="#F3F4F6">
+             Background="{DynamicResource SurfaceBrush}">
+    <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
+         <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
+         resolves once the tree is built. A missed key would leave the background null rather
+         than throwing, so ThemePaletteTests asserts the resolved colour is SurfaceBrush. -->
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-        <!-- Same rule as Setup: the label colour lives in the style, not as a local value, so
-             the disabled trigger can make it readable instead of white on near-white. -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#2563EB" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="BorderBrush" Value="#2563EB" />
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Style.Triggers>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#E5E7EB" />
-                    <Setter Property="BorderBrush" Value="#D1D5DB" />
-                    <Setter Property="Foreground" Value="#4B5563" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+            <!-- Same rule as Setup: the label colour lives in the style, not as a local value, so
+                 the disabled trigger can make it readable instead of white on near-white. -->
+            <Style x:Key="PrimaryButton" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -29,21 +38,21 @@
             <TextBlock Text="Export"
                        FontSize="26"
                        FontWeight="SemiBold"
-                       Foreground="#111827" />
+                       Foreground="{StaticResource TextPrimaryBrush}" />
             <TextBlock Text="Write one STEP file per stock from the plan.json in the folder below."
                        FontSize="13"
-                       Foreground="#6B7280"
+                       Foreground="{StaticResource TextMutedBrush}"
                        Margin="0,4,0,22" />
 
-            <Border Background="White"
-                    BorderBrush="#E5E7EB"
+            <Border Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="24,22">
                 <StackPanel>
                     <TextBlock Text="Output folder"
                                FontSize="13"
-                               Foreground="#374151" />
+                               Foreground="{StaticResource TextSecondaryBrush}" />
                     <Grid Margin="0,6,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -53,16 +62,19 @@
                                  Height="32"
                                  Padding="8,4"
                                  VerticalContentAlignment="Center"
-                                 BorderBrush="#D1D5DB"
-                                 Background="White" />
+                                 BorderBrush="{StaticResource HairlineStrongBrush}"
+                                 Background="{StaticResource PanelBrush}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 CaretBrush="{StaticResource TextPrimaryBrush}" />
                         <Button Grid.Column="1"
                                 Content="Open folder"
                                 Command="{Binding OpenFolderCommand}"
                                 Height="32"
                                 Padding="14,0"
                                 Margin="12,0,0,0"
-                                Background="#E5E7EB"
-                                BorderBrush="#D1D5DB"
+                                Background="{StaticResource ControlBrush}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                BorderBrush="{StaticResource HairlineStrongBrush}"
                                 Cursor="Hand" />
                     </Grid>
 
@@ -73,7 +85,7 @@
                                 Padding="22,8" />
                         <TextBlock Text="Exporting…"
                                    FontSize="13"
-                                   Foreground="#6B7280"
+                                   Foreground="{StaticResource TextMutedBrush}"
                                    VerticalAlignment="Center"
                                    Margin="14,0,0,0"
                                    Visibility="{Binding IsExporting, Converter={StaticResource BoolToVisibility}}" />
@@ -81,6 +93,8 @@
                 </StackPanel>
             </Border>
 
+            <!-- Warning (nothing was written, or a stock needs a look) versus Ok (every stock was
+                 written). Both carry a sentence, so the state never rests on colour. -->
             <Border Margin="0,16,0,0"
                     BorderThickness="1"
                     CornerRadius="6"
@@ -88,12 +102,12 @@
                     Visibility="{Binding HasBanner, Converter={StaticResource BoolToVisibility}}">
                 <Border.Style>
                     <Style TargetType="Border">
-                        <Setter Property="Background" Value="#FEF3C7" />
-                        <Setter Property="BorderBrush" Value="#F59E0B" />
+                        <Setter Property="Background" Value="{StaticResource WarningSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource WarningBorderBrush}" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsWarning}" Value="False">
-                                <Setter Property="Background" Value="#ECFDF5" />
-                                <Setter Property="BorderBrush" Value="#10B981" />
+                                <Setter Property="Background" Value="{StaticResource OkSurfaceBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource OkBorderBrush}" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -103,10 +117,10 @@
                            TextWrapping="Wrap">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
-                            <Setter Property="Foreground" Value="#92400E" />
+                            <Setter Property="Foreground" Value="{StaticResource WarningTextBrush}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsWarning}" Value="False">
-                                    <Setter Property="Foreground" Value="#047857" />
+                                    <Setter Property="Foreground" Value="{StaticResource OkTextBrush}" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -116,15 +130,15 @@
 
             <TextBlock Text="{Binding IdleText}"
                        FontSize="13"
-                       Foreground="#6B7280"
+                       Foreground="{StaticResource TextMutedBrush}"
                        TextWrapping="Wrap"
                        Margin="0,18,0,0" />
 
             <ItemsControl ItemsSource="{Binding Stocks}" Margin="0,4,0,0">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Background="White"
-                                BorderBrush="#E5E7EB"
+                        <Border Background="{StaticResource PanelBrush}"
+                                BorderBrush="{StaticResource HairlineBrush}"
                                 BorderThickness="1"
                                 CornerRadius="8"
                                 Padding="18,14"
@@ -140,24 +154,26 @@
                                         MinWidth="62">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#D1FAE5" />
+                                            <Setter Property="Background" Value="{StaticResource OkSurfaceBrush}" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Written}" Value="False">
-                                                    <Setter Property="Background" Value="#FEE2E2" />
+                                                    <Setter Property="Background" Value="{StaticResource BlockedSurfaceBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
+                                    <!-- The badge always prints its status word, so "Written" versus
+                                         its failure text is the state signal that survives greyscale. -->
                                     <TextBlock Text="{Binding Status}"
                                                FontSize="12"
                                                FontWeight="SemiBold"
                                                HorizontalAlignment="Center">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#047857" />
+                                                <Setter Property="Foreground" Value="{StaticResource OkTextBrush}" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding Written}" Value="False">
-                                                        <Setter Property="Foreground" Value="#B91C1C" />
+                                                        <Setter Property="Foreground" Value="{StaticResource BlockedTextBrush}" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -168,10 +184,10 @@
                                     <TextBlock Text="{Binding Title}"
                                                FontSize="14"
                                                FontWeight="SemiBold"
-                                               Foreground="#111827" />
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
                                     <TextBlock Text="{Binding Detail}"
                                                FontSize="12"
-                                               Foreground="#6B7280"
+                                               Foreground="{StaticResource TextMutedBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,3,0,0" />
                                 </StackPanel>
@@ -183,4 +199,3 @@
         </StackPanel>
     </ScrollViewer>
 </UserControl>
-

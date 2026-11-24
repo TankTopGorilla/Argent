@@ -26,4 +26,5 @@ public sealed record PrototypeOptions(
     double KerfMm = 0,
     ImmutableArray<StockBatch> StockBatches = default,
     double RemnantThresholdMm = 300,
-    ImmutableArray<PartQuantity> Quantities = default);
+    ImmutableArray<PartQuantity> Quantities = default,
+    ImmutableArray<string> PartFiles = default);

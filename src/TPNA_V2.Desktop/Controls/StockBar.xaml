@@ -5,14 +5,22 @@
              Width="800">
     <!-- Four layers, back to front: the full-length capacity track (so unused millimetres read
          as waste instead of the last part looking like it fills the stock), the used segments,
-         a white hairline where two parts meet, and the shared-cut boundaries on top. Every part
+         a hairline where two parts meet, and the shared-cut boundaries on top. Every part
          has the same fill, so the hairline is what makes individual parts readable. -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
     <Grid Height="46" Background="Transparent">
         <Rectangle Height="30"
                    Margin="0,8,0,0"
                    VerticalAlignment="Top"
-                   Fill="#ECEFF1"
-                   Stroke="#DDE3E8"
+                   Fill="{StaticResource WasteFillBrush}"
+                   Stroke="{StaticResource TrackStrokeBrush}"
                    StrokeThickness="1"
                    Tag="track" />
 
@@ -41,8 +49,9 @@
         </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- A shared cut is one boundary two parts meet at; a 2 px red line over the join, taller
-             than the bar itself, is the only mark that survives both the fill and the track. -->
+        <!-- A shared cut is one boundary two parts meet at; a 2 px line over the join, taller than
+             the bar itself, is the only mark that survives both the fill and the track. It reads on
+             the card above and below the bar, which is why it is measured against the card. -->
         <ItemsControl ItemsSource="{Binding Separators, RelativeSource={RelativeSource AncestorType=UserControl}}"
                       IsHitTestVisible="False">
             <ItemsControl.ItemsPanel>
@@ -60,7 +69,7 @@
                 <DataTemplate>
                     <Rectangle Width="1"
                                Height="30"
-                               Fill="White"
+                               Fill="{StaticResource SeparatorBrush}"
                                Tag="separator" />
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -83,7 +92,7 @@
                 <DataTemplate>
                     <Rectangle Width="2"
                                Height="46"
-                               Fill="#C62828"
+                               Fill="{StaticResource CutMarkBrush}"
                                Tag="cut-mark" />
                 </DataTemplate>
             </ItemsControl.ItemTemplate>

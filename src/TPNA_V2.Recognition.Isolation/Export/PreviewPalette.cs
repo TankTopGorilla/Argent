@@ -11,27 +11,35 @@ namespace TPNA_V2.Recognition.Isolation.Export;
 /// its own rainbow would make the same part two colours on two screens. So the table has exactly one
 /// entry today, and <see cref="ColourKeyFor"/> answers 0 for every part; the key is still carried in
 /// the payload so a future multi-colour table is a data change in this file and nothing else.</para>
+/// <para><b>These values must equal <c>Themes/Palette.xaml</c>.</b> The desktop palette is the single
+/// source of colour for everything on screen, but this assembly cannot reference it (it is WPF-free by
+/// design, and the worker loads it). So the integers are duplicated here and
+/// <c>ThemePaletteTests.Palette_agrees_with_the_shared_preview_colour_table</c> asserts the two tables
+/// match. Change a colour in one without the other and that test fails, which is the point: a part
+/// drawn one colour in the bar and another in the viewport is the defect this file prevents.</para>
 /// </summary>
 public static class PreviewPalette
 {
-    /// <summary>The single part fill — the same #4F7CAC the 2D bars and the bar legend use.</summary>
-    public const int PartArgb = unchecked((int)0xFF4F7CAC);
+    /// <summary>The single part fill — <c>NestedFillBrush</c> in the desktop palette.</summary>
+    public const int PartArgb = unchecked((int)0xFF1D63D8);
 
-    /// <summary>The shared-cut signal — the same #C62828 the 2D bars draw.</summary>
-    public const int CutArgb = unchecked((int)0xFFC62828);
+    /// <summary>The shared-cut signal — <c>CutMarkBrush</c> in the desktop palette.</summary>
+    public const int CutArgb = unchecked((int)0xFFD32F2F);
 
     /// <summary>
-    /// The part colour at 75 %, used as the 3D seam between two parts: the equivalent of the white
-    /// hairline the 2D bar draws where parts meet. It is the SAME hue, not a second palette entry —
-    /// a part is still one colour on both screens, it just has an edge in 3D.
+    /// The dark end of the part colour, used as the 3D seam between two parts: the equivalent of the
+    /// hairline the 2D bar draws where parts meet. It is the SAME hue, not a second palette entry — a
+    /// part is still one colour on both screens, it just has an edge in 3D. It has to sit 3:1 off the
+    /// fill or a packed bar reads as one long member, which is why it is nearly black rather than a
+    /// slightly darker blue.
     /// </summary>
-    public const int SeamArgb = unchecked((int)0xFF3B5D81);
+    public const int SeamArgb = unchecked((int)0xFF04102A);
 
-    /// <summary>The waste/remnant fill of the 2D capacity track.</summary>
-    public const int WasteArgb = unchecked((int)0xFFECEFF1);
+    /// <summary>The waste/remnant fill of the 2D capacity track — <c>WasteFillBrush</c>.</summary>
+    public const int WasteArgb = unchecked((int)0xFFE4EBF7);
 
-    /// <summary>The 2D capacity track's hairline stroke.</summary>
-    public const int TrackArgb = unchecked((int)0xFFDDE3E8);
+    /// <summary>The capacity track's hairline stroke — <c>TrackStrokeBrush</c>.</summary>
+    public const int TrackArgb = unchecked((int)0xFFB4C4DF);
 
     /// <summary>Number of part colours in the table. One, for the reason in the type summary.</summary>
     public const int PaletteSize = 1;

@@ -8,35 +8,52 @@
         Width="1120"
         MinHeight="560"
         MinWidth="900"
-        Background="#F3F4F6"
+        Background="{DynamicResource SurfaceBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="Segoe UI">
     <Window.Resources>
-        <DataTemplate DataType="{x:Type vm:SetupViewModel}">
-            <views:SetupView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:RunViewModel}">
-            <views:RunView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:ResultsViewModel}">
-            <views:ResultsView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:PreviewViewModel}">
-            <views:PreviewView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:ExportViewModel}">
-            <views:ExportView />
-        </DataTemplate>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- Merged here too, so the window chrome and the rail resolve their keys even
+                     when this window is shown without App.xaml (as the tests do). -->
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+            </ResourceDictionary.MergedDictionaries>
 
-        <Style x:Key="RailButton" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#E5E7EB" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="12,9" />
-            <Setter Property="Margin" Value="0,0,0,4" />
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="Cursor" Value="Hand" />
-        </Style>
+            <DataTemplate DataType="{x:Type vm:SetupViewModel}">
+                <views:SetupView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:RunViewModel}">
+                <views:RunView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ResultsViewModel}">
+                <views:ResultsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:PreviewViewModel}">
+                <views:PreviewView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ExportViewModel}">
+                <views:ExportView />
+            </DataTemplate>
+
+            <Style x:Key="RailButton" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource RailTextBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="Padding" Value="12,9" />
+                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <!-- The rail is a set of flat items, so hover is the only feedback it can give;
+                         without it the nav looks like static text. -->
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource RailTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid>
@@ -45,15 +62,15 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <Border Background="#111827">
+        <Border Background="{StaticResource RailBrush}">
             <StackPanel Margin="16,26,16,0">
                 <TextBlock Text="TPNA_V2"
-                           Foreground="White"
+                           Foreground="{StaticResource RailTextBrush}"
                            FontSize="20"
                            FontWeight="Bold"
                            Margin="12,0,0,2" />
                 <TextBlock Text="profile nesting"
-                           Foreground="#9CA3AF"
+                           Foreground="{StaticResource RailMutedBrush}"
                            FontSize="12"
                            Margin="12,0,0,26" />
 

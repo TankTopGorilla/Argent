@@ -158,7 +158,7 @@ public sealed class SetupViewModelTests
         SetupViewModel vm = Create();
         vm.PartsDirectory = "";
 
-        Assert.Equal("Select the parts folder and output folder.", vm.ValidationMessage);
+        Assert.Equal("Import parts and select an output folder.", vm.ValidationMessage);
 
         vm.PartsDirectory = @"C:\parts";
         vm.StockLengthMm = 0;

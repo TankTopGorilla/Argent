@@ -4,7 +4,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Windows.Media;
 using TPNA_V2.Application;
-using TPNA_V2.Recognition.Isolation.Export;
+using TPNA_V2.Desktop.Themes;
 
 namespace TPNA_V2.Desktop.Controls;
 
@@ -27,14 +27,15 @@ public sealed record StockBarItem(
     Brush? Stroke,
     string Label)
 {
-    private static readonly Brush SharedCutStroke = Freeze(Color.FromRgb(0x92, 0x40, 0x0E));
+    /// <summary>Where one part ends and the next begins, drawn on the part fill itself.</summary>
+    private static readonly Brush SharedCutStroke = Palette.Brush("NestedSeamBrush");
 
     /// <summary>
     /// The single part fill, shared with the legend's "part" swatch AND with the 3D preview's
-    /// materials: it is read from <see cref="PreviewPalette"/>, the one table both screens use, so a
-    /// part cannot end up one colour in the bar and another in the viewport.
+    /// materials. It comes from <see cref="Palette"/> — the same file <c>PreviewPalette</c> quotes as
+    /// integers — so a part cannot end up one colour in the bar and another in the viewport.
     /// </summary>
-    public static Brush PartFill { get; } = Freeze(FromArgb(PreviewPalette.PartArgb));
+    public static Brush PartFill { get; } = Palette.Brush("NestedFillBrush");
 
     public double EndMm => StartMm + LengthMm;
 
@@ -71,19 +72,4 @@ public sealed record StockBarItem(
     public static string FormatLabel(StockBarSegment segment) =>
         FormattableString.Invariant(
             $"{segment.InstanceId} · {segment.LengthMm:0.#} mm · {segment.StartMm:0.#}–{segment.StartMm + segment.LengthMm:0.#} mm");
-
-    private static Brush Freeze(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
-
-    /// <summary>0xAARRGGBB (the palette's unit) to a WPF colour.</summary>
-    private static Color FromArgb(int argb) =>
-        Color.FromArgb(
-            (byte)((argb >> 24) & 0xFF),
-            (byte)((argb >> 16) & 0xFF),
-            (byte)((argb >> 8) & 0xFF),
-            (byte)(argb & 0xFF));
 }

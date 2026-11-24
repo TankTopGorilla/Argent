@@ -39,7 +39,8 @@ public sealed record PreviewSceneView(
     float HalfYMm,
     float HalfZMm,
     ImmutableArray<PreviewBodyView> Bodies,
-    ImmutableArray<double> SharedCutsXmm)
+    ImmutableArray<double> SharedCutsXmm,
+    bool IsPartFrame = false)
 {
     public int BodyCount => Bodies.Length;
 
@@ -151,6 +152,21 @@ public static class PreviewSceneBuilder
             Math.Max(MinimumHalfExtentMm, halfZ),
             bodies.ToImmutable(),
             cuts);
+    }
+
+    /// <summary>
+    /// Builds a single un-placed part scene from a <c>--preview</c> payload (origin-centred on
+    /// <c>[-LengthMm/2, +LengthMm/2]</c>, no stock envelope or shared cuts).
+    /// </summary>
+    public static PreviewSceneView BuildPart(PreviewMeshFile file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        if (file.Stocks.Length == 0)
+        {
+            throw new ArgumentException("preview mesh file carries no part geometry.", nameof(file));
+        }
+
+        return Build(file.Stocks[0], sharedCutsXmm: null) with { IsPartFrame = true };
     }
 }
 

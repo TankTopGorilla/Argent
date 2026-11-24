@@ -2,9 +2,18 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:TPNA_V2.Desktop.Controls"
-             Background="#F3F4F6">
+             Background="{DynamicResource SurfaceBrush}">
+    <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
+         <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
+         resolves once the tree is built. A missed key would leave the background null rather
+         than throwing, so ThemePaletteTests asserts the resolved colour is SurfaceBrush. -->
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <Grid Margin="32,28,32,24">
@@ -18,14 +27,14 @@
             <TextBlock Text="3D preview"
                        FontSize="26"
                        FontWeight="SemiBold"
-                       Foreground="#111827" />
+                       Foreground="{StaticResource TextPrimaryBrush}" />
             <TextBlock Text="{Binding Headline}"
                        FontSize="18"
-                       Foreground="#111827"
+                       Foreground="{StaticResource TextPrimaryBrush}"
                        Margin="0,16,0,4" />
             <TextBlock Text="{Binding Detail}"
                        FontSize="13"
-                       Foreground="#6B7280" />
+                       Foreground="{StaticResource TextMutedBrush}" />
         </StackPanel>
 
         <Grid Grid.Row="1" Margin="0,16,0,14">
@@ -35,12 +44,12 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="{Binding Stats}"
                        FontSize="12"
-                       Foreground="#6B7280"
+                       Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center" />
             <TextBlock Grid.Column="1"
                        Text="drag to orbit · wheel to zoom"
                        FontSize="12"
-                       Foreground="#9CA3AF"
+                       Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center" />
         </Grid>
 
@@ -52,8 +61,8 @@
 
             <!-- The viewport card: the 3D bar. When there is no scene the same card shows the honest
                  sentence instead of an empty black rectangle. -->
-            <Border Background="White"
-                    BorderBrush="#E5E7EB"
+            <Border Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="0"
@@ -69,13 +78,13 @@
                                 Visibility="{Binding HasUnavailableMessage, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Text="{Binding UnavailableMessage}"
                                    FontSize="14"
-                                   Foreground="#374151"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
                                    Tag="preview-unavailable" />
                         <TextBlock Text="Run the export with &quot;3D preview&quot; on, then press Reload."
                                    FontSize="12"
-                                   Foreground="#9CA3AF"
+                                   Foreground="{StaticResource TextMutedBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
                                    Margin="0,8,0,0" />
@@ -87,19 +96,20 @@
                 <TextBlock Text="Stock"
                            FontSize="13"
                            FontWeight="SemiBold"
-                           Foreground="#374151"
+                           Foreground="{StaticResource TextSecondaryBrush}"
                            Margin="0,0,0,6" />
                 <ListBox ItemsSource="{Binding Stocks}"
                          SelectedItem="{Binding SelectedStock}"
                          DisplayMemberPath="Title"
-                         BorderBrush="#E5E7EB"
-                         Background="White"
+                         BorderBrush="{StaticResource HairlineStrongBrush}"
+                         Background="{StaticResource PanelBrush}"
+                         Foreground="{StaticResource TextPrimaryBrush}"
                          MaxHeight="150"
                          Tag="preview-stock-list" />
 
                 <TextBlock Text="{Binding SelectedStock.Meta}"
                            FontSize="12"
-                           Foreground="#6B7280"
+                           Foreground="{StaticResource TextMutedBrush}"
                            Margin="0,6,0,0" />
 
                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
@@ -108,8 +118,9 @@
                             ToolTip="Frame the whole bar, remnant included."
                             Padding="12,6"
                             FontSize="12"
-                            Background="#E5E7EB"
-                            BorderBrush="#D1D5DB"
+                            Background="{StaticResource ControlBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            BorderBrush="{StaticResource HairlineStrongBrush}"
                             Cursor="Hand" />
                     <Button Content="Zoom to parts"
                             Command="{Binding ZoomToPartsCommand}"
@@ -117,16 +128,18 @@
                             FontSize="12"
                             Margin="8,0,0,0"
                             ToolTip="Frame the first part, where a cope or a bore is actually legible."
-                            Background="#E5E7EB"
-                            BorderBrush="#D1D5DB"
+                            Background="{StaticResource ControlBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            BorderBrush="{StaticResource HairlineStrongBrush}"
                             Cursor="Hand" />
                     <Button Content="Reload"
                             Command="{Binding ReloadCommand}"
                             Padding="12,6"
                             FontSize="12"
                             Margin="8,0,0,0"
-                            Background="#E5E7EB"
-                            BorderBrush="#D1D5DB"
+                            Background="{StaticResource ControlBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            BorderBrush="{StaticResource HairlineStrongBrush}"
                             Cursor="Hand" />
                 </StackPanel>
 
@@ -134,7 +147,7 @@
                 <TextBlock Text="Parts"
                            FontSize="13"
                            FontWeight="SemiBold"
-                           Foreground="#374151"
+                           Foreground="{StaticResource TextSecondaryBrush}"
                            Margin="0,20,0,6" />
                 <ItemsControl ItemsSource="{Binding Legend}">
                     <ItemsControl.ItemTemplate>
@@ -146,12 +159,12 @@
                                            VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding PartId}"
                                            FontSize="12"
-                                           Foreground="#111827"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
                                            VerticalAlignment="Center"
                                            Margin="8,0,8,0" />
                                 <TextBlock Text="{Binding Detail}"
                                            FontSize="12"
-                                           Foreground="#6B7280"
+                                           Foreground="{StaticResource TextMutedBrush}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </DataTemplate>

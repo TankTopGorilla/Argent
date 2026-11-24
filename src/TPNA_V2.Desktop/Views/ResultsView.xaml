@@ -2,9 +2,18 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:TPNA_V2.Desktop.Controls"
-             Background="#F3F4F6">
+             Background="{DynamicResource SurfaceBrush}">
+    <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
+         <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
+         resolves once the tree is built. A missed key would leave the background null rather
+         than throwing, so ThemePaletteTests asserts the resolved colour is SurfaceBrush. -->
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -13,14 +22,14 @@
             <TextBlock Text="Results"
                        FontSize="26"
                        FontWeight="SemiBold"
-                       Foreground="#111827" />
+                       Foreground="{StaticResource TextPrimaryBrush}" />
             <TextBlock Text="{Binding Headline}"
                        FontSize="18"
-                       Foreground="#111827"
+                       Foreground="{StaticResource TextPrimaryBrush}"
                        Margin="0,18,0,4" />
             <TextBlock Text="{Binding Detail}"
                        FontSize="13"
-                       Foreground="#6B7280" />
+                       Foreground="{StaticResource TextMutedBrush}" />
 
             <StackPanel Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}">
                 <ItemsControl ItemsSource="{Binding Summary}" Margin="0,16,0,4">
@@ -33,8 +42,8 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Background="White"
-                                    BorderBrush="#E5E7EB"
+                            <Border Background="{StaticResource PanelBrush}"
+                                    BorderBrush="{StaticResource HairlineBrush}"
                                     BorderThickness="1"
                                     CornerRadius="8"
                                     Padding="16,12"
@@ -43,10 +52,10 @@
                                     <TextBlock Text="{Binding Value}"
                                                FontSize="22"
                                                FontWeight="SemiBold"
-                                               Foreground="#111827" />
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
                                     <TextBlock Text="{Binding Label}"
                                                FontSize="12"
-                                               Foreground="#6B7280"
+                                               Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
                             </Border>
@@ -56,35 +65,36 @@
 
                 <!-- Bar key: the same swatches and line the bars use, so the bar is readable
                      without hovering a segment. One part colour; the red line is the only
-                     shared-cut signal. -->
+                     shared-cut signal. Every swatch here is bound to the same palette keys the bar
+                     itself uses, so the key cannot drift from what it explains. -->
                 <StackPanel Orientation="Horizontal" Margin="0,4,0,12">
                     <Rectangle Width="12"
                                Height="12"
-                               Fill="#4F7CAC"
+                               Fill="{StaticResource NestedFillBrush}"
                                VerticalAlignment="Center" />
                     <TextBlock Text="part"
                                FontSize="12"
-                               Foreground="#374151"
+                               Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center"
                                Margin="6,0,18,0" />
                     <Rectangle Width="12"
                                Height="12"
-                               Fill="#ECEFF1"
-                               Stroke="#DDE3E8"
+                               Fill="{StaticResource WasteFillBrush}"
+                               Stroke="{StaticResource TrackStrokeBrush}"
                                StrokeThickness="1"
                                VerticalAlignment="Center" />
                     <TextBlock Text="waste"
                                FontSize="12"
-                               Foreground="#374151"
+                               Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center"
                                Margin="6,0,18,0" />
                     <Grid Width="12" Height="12" VerticalAlignment="Center">
-                        <Rectangle Fill="#ECEFF1" Stroke="#DDE3E8" StrokeThickness="1" />
-                        <Rectangle Width="2" Fill="#C62828" HorizontalAlignment="Center" />
+                        <Rectangle Fill="{StaticResource WasteFillBrush}" Stroke="{StaticResource TrackStrokeBrush}" StrokeThickness="1" />
+                        <Rectangle Width="2" Fill="{StaticResource CutMarkBrush}" HorizontalAlignment="Center" />
                     </Grid>
                     <TextBlock Text="shared cut"
                                FontSize="12"
-                               Foreground="#374151"
+                               Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center"
                                Margin="6,0,0,0" />
                 </StackPanel>
@@ -92,8 +102,8 @@
                 <ItemsControl ItemsSource="{Binding Stocks}" Margin="0,8,0,0">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Background="White"
-                                    BorderBrush="#E5E7EB"
+                            <Border Background="{StaticResource PanelBrush}"
+                                    BorderBrush="{StaticResource HairlineBrush}"
                                     BorderThickness="1"
                                     CornerRadius="8"
                                     Padding="20,16"
@@ -112,11 +122,11 @@
                                         <TextBlock Text="{Binding Title}"
                                                    FontSize="16"
                                                    FontWeight="SemiBold"
-                                                   Foreground="#111827" />
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
                                         <TextBlock Grid.Column="1"
                                                    Text="{Binding Meta}"
                                                    FontSize="12"
-                                                   Foreground="#6B7280"
+                                                   Foreground="{StaticResource TextMutedBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
 
@@ -133,16 +143,17 @@
                                               IsReadOnly="True"
                                               HeadersVisibility="Column"
                                               GridLinesVisibility="Horizontal"
-                                              HorizontalGridLinesBrush="#F3F4F6"
+                                              HorizontalGridLinesBrush="{StaticResource GridLineBrush}"
                                               RowHeaderWidth="0"
                                               CanUserAddRows="False"
                                               CanUserResizeRows="False"
                                               EnableRowVirtualization="True"
                                               EnableColumnVirtualization="True"
-                                              Background="White"
-                                              BorderThickness="0"
-                                              RowBackground="White"
-                                              AlternatingRowBackground="#F9FAFB">
+                                              Background="{StaticResource PanelBrush}"
+                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                              RowBackground="{StaticResource PanelBrush}"
+                                              AlternatingRowBackground="{StaticResource PanelSunkenBrush}"
+                                              BorderThickness="0">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn Header="Instance" Binding="{Binding InstanceId}" Width="380" />
                                             <DataGridTextColumn Header="Length" Binding="{Binding Length}" Width="110" />
@@ -160,29 +171,31 @@
                 <TextBlock Text="Needs attention"
                            FontSize="16"
                            FontWeight="SemiBold"
-                           Foreground="#111827"
+                           Foreground="{StaticResource TextPrimaryBrush}"
                            Margin="0,10,0,8" />
                 <TextBlock Text="{Binding AttentionSummary}"
                            FontSize="13"
-                           Foreground="#6B7280"
+                           Foreground="{StaticResource TextMutedBrush}"
                            Margin="0,0,0,8" />
+                <!-- Review, not warning: a part in this list was nested and wants a human's eye. The
+                     row prints its Kind as text, which is the state signal that survives greyscale. -->
                 <ItemsControl ItemsSource="{Binding Attention}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Background="#FFFBEB"
-                                    BorderBrush="#F59E0B"
+                            <Border Background="{StaticResource ReviewSurfaceBrush}"
+                                    BorderBrush="{StaticResource ReviewBorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="6"
                                     Padding="14,10"
                                     Margin="0,0,0,8">
                                 <StackPanel>
-                                    <TextBlock Foreground="#92400E" FontSize="13">
+                                    <TextBlock Foreground="{StaticResource ReviewTextBrush}" FontSize="13">
                                         <Run Text="{Binding Kind}" FontWeight="SemiBold" />
                                         <Run Text=" · " />
                                         <Run Text="{Binding Title}" />
                                     </TextBlock>
                                     <TextBlock Text="{Binding Reason}"
-                                               Foreground="#B45309"
+                                               Foreground="{StaticResource ReviewTextBrush}"
                                                FontSize="12"
                                                TextWrapping="Wrap"
                                                Margin="0,3,0,0" />
@@ -195,4 +208,3 @@
         </StackPanel>
     </ScrollViewer>
 </UserControl>
-

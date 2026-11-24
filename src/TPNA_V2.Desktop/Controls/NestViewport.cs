@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using TPNA_V2.Desktop.Themes;
 using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Recognition.Isolation.Export;
 
@@ -175,7 +176,9 @@ public sealed class NestViewport : Grid
         PreviewSceneView? scene = Scene;
         if (scene is null) return;
 
-        FitWindow(0, Math.Max(1, scene.LengthMm));
+        double length = Math.Max(1, scene.LengthMm);
+        double start = scene.IsPartFrame ? -length / 2 : 0;
+        FitWindow(start, length);
     }
 
     /// <summary>
@@ -293,41 +296,54 @@ public sealed class NestViewport : Grid
         double halfY = scene.HalfYMm + EnvelopeMarginMm;
         double halfZ = scene.HalfZMm + EnvelopeMarginMm;
 
+        // Lighting, not chrome: an ambient fill plus two directional keys. Their ALPHA is the
+        // intensity (0x66 ambient, 0xCC key, 0x55 fill), tuned against the materials rather than
+        // against the UI, so they are weights rather than palette colours and stay out of
+        // Palette.xaml. Changing them changes how the steel is lit, not what colour it is.
         _root.Children.Add(new AmbientLight(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)));
         _root.Children.Add(new DirectionalLight(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), new Vector3D(-0.3, -0.8, -1)));
         _root.Children.Add(new DirectionalLight(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF), new Vector3D(0.8, 0.4, -0.2)));
 
-        // The stock as an OUTLINE, not a glass volume. A translucent box drawn over the parts is
-        // opaque to them in WPF's painter-sorted 3D (measured: the bodies vanished the moment the
-        // 10 % surface was added), and an outline reads better anyway: the empty tail inside it IS
-        // the remnant.
-        AddEdges(0, scene.LengthMm, halfY, halfZ);
-        AddRemnant(scene, halfY, halfZ);
-
-        Material cut = Solid(PreviewPalette.CutArgb);
-        foreach (double station in scene.SharedCutsXmm)
+        // A single un-placed part preview (Frame="part") has no stock bar, no remnant, and no
+        // neighbour seams — drawing a stock envelope or remnant over it would describe a bar that
+        // does not exist (PartPreviewMesher.cs remarks).
+        if (!scene.IsPartFrame)
         {
-            _root.Children.Add(Box(
-                station - (CutThicknessMm / 2), station + (CutThicknessMm / 2),
-                -(halfY + 1), halfY + 1, -(halfZ + 1), halfZ + 1,
-                cut));
-            CutCount++;
+            // The stock as an OUTLINE, not a glass volume. A translucent box drawn over the parts is
+            // opaque to them in WPF's painter-sorted 3D (measured: the bodies vanished the moment the
+            // 10 % surface was added), and an outline reads better anyway: the empty tail inside it IS
+            // the remnant.
+            AddEdges(0, scene.LengthMm, halfY, halfZ);
+            AddRemnant(scene, halfY, halfZ);
+
+            Material cut = Solid(Palette.Color("CutMarkBrush"));
+            foreach (double station in scene.SharedCutsXmm)
+            {
+                _root.Children.Add(Box(
+                    station - (CutThicknessMm / 2), station + (CutThicknessMm / 2),
+                    -(halfY + 1), halfY + 1, -(halfZ + 1), halfZ + 1,
+                    cut));
+                CutCount++;
+            }
+
+            // Seams first, then the parts over them: where two parts meet, a 0.6 mm dark line is the 3D
+            // version of the 2D bar's white hairline. Without it a packed bar reads as one long member.
+            Material seam = Solid(Palette.Color("NestedSeamBrush"));
+            foreach (PreviewBodyView body in scene.Bodies)
+            {
+                if (body.StartMm <= 0.5) continue;
+                _root.Children.Add(Box(
+                    body.StartMm - 0.3, body.StartMm + 0.3,
+                    -scene.HalfYMm, scene.HalfYMm, -scene.HalfZMm, scene.HalfZMm, seam));
+            }
         }
 
-        // Seams first, then the parts over them: where two parts meet, a 0.6 mm dark line is the 3D
-        // version of the 2D bar's white hairline. Without it a packed bar reads as one long member.
-        Material seam = Solid(PreviewPalette.SeamArgb);
         foreach (PreviewBodyView body in scene.Bodies)
         {
-            if (body.StartMm <= 0.5) continue;
-            _root.Children.Add(Box(
-                body.StartMm - 0.3, body.StartMm + 0.3,
-                -scene.HalfYMm, scene.HalfYMm, -scene.HalfZMm, scene.HalfZMm, seam));
-        }
-
-        foreach (PreviewBodyView body in scene.Bodies)
-        {
-            Material material = Solid(PreviewPalette.ArgbAt(body.ColourKey));
+            // One colour per part, from the palette. The payload's colour key deliberately does not
+            // pick a hue: a future multi-colour table is a data change in PreviewPalette, and until
+            // then every body is the same blue the 2D bar draws it in.
+            Material material = Solid(Palette.Color("NestedFillBrush"));
             _root.Children.Add(new GeometryModel3D(BodyMesh(body), material) { BackMaterial = material });
             BodyCount++;
             TriangleCount += body.TriangleCount;
@@ -349,7 +365,7 @@ public sealed class NestViewport : Grid
         double remnantMm = scene.LengthMm - usedEnd;
         if (remnantMm <= 0.5) return;
 
-        Material leaf = Solid(PreviewPalette.WasteArgb);
+        Material leaf = Solid(Palette.Color("WasteFillBrush"));
         double t = EdgeThicknessMm / 2;
 
         // A thin leaf at the very end of the bar, so the leftover length is visibly bounded.
@@ -367,7 +383,10 @@ public sealed class NestViewport : Grid
 
     private void AddEdges(double x0, double x1, double halfY, double halfZ)
     {
-        Material edge = Solid(PreviewPalette.TrackArgb);
+        // The stock envelope, not the 2D capacity-track hairline: it is the boundary that makes the
+        // remnant visible, so it gets its own key rather than borrowing the decorative track stroke
+        // (1.5:1). The old shared value was #DDE3E8, effectively invisible on a white card.
+        Material edge = Solid(Palette.Color("EnvelopeBrush"));
         double t = EdgeThicknessMm / 2;
 
         foreach (double y in new[] { -halfY, halfY })
@@ -444,21 +463,14 @@ public sealed class NestViewport : Grid
         return new GeometryModel3D(mesh, material) { BackMaterial = material };
     }
 
-    private static Material Solid(int argb)
+    private static Material Solid(Color colour)
     {
-        var brush = new SolidColorBrush(Colour(argb));
+        var brush = new SolidColorBrush(colour);
         brush.Freeze();
         var material = new DiffuseMaterial(brush);
         material.Freeze();
         return material;
     }
-
-    private static Color Colour(int argb) =>
-        Color.FromArgb(
-            (byte)((argb >> 24) & 0xFF),
-            (byte)((argb >> 16) & 0xFF),
-            (byte)((argb >> 8) & 0xFF),
-            (byte)(argb & 0xFF));
 
     /// <summary>
     /// Distance that fits the current station window into the viewport, whatever its aspect. The
@@ -490,7 +502,10 @@ public sealed class NestViewport : Grid
         PreviewSceneView? scene = Scene;
         if (scene is null) return;
 
-        double centreX = Math.Clamp(_targetX, 0, Math.Max(1, scene.LengthMm));
+        double length = Math.Max(1, scene.LengthMm);
+        double minX = scene.IsPartFrame ? -length / 2 : 0;
+        double maxX = scene.IsPartFrame ? length / 2 : length;
+        double centreX = Math.Clamp(_targetX, minX, maxX);
         double yaw = _yawDegrees * Math.PI / 180.0;
         double pitch = _pitchDegrees * Math.PI / 180.0;
 

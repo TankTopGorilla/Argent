@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.Models;
 using TPNA_V2.Desktop.Mvvm;
 using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Recognition.Isolation.Export;
@@ -25,14 +27,15 @@ public sealed class ShellViewModel : ObservableObject
         Func<string?> pickFolder,
         PrototypeRun? runner = null,
         Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null,
-        string? settingsPath = null)
+        string? settingsPath = null,
+        Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null)
     {
         _runner = runner ?? RunWithResolvedWorker;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
         _settingsPath = settingsPath;
 
         AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
-        Setup = new SetupViewModel(pickFolder, settings, SaveSettings);
+        Setup = new SetupViewModel(pickFolder, settings, SaveSettings, importParts);
         Results = new ResultsViewModel(null);
         Preview = CreatePreview();
         _export = CreateExport(null);

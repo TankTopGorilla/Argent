@@ -26,7 +26,12 @@ public static class PrototypeRunner
 
         // Each phase is reported as its work starts, not after it: a host UI that only hears
         // "recognizing" once recognition has already finished cannot show anything meaningful.
-        progress?.Report(new RunProgress("resolving", options.PartsDirectory));
+        string resolvingTarget = !string.IsNullOrWhiteSpace(options.PartsDirectory)
+            ? options.PartsDirectory
+            : options.PartFiles.IsDefaultOrEmpty
+                ? string.Empty
+                : $"{options.PartFiles.Length} selected files";
+        progress?.Report(new RunProgress("resolving", resolvingTarget));
 
         // Validate the run settings first: a bad --stock must fail in milliseconds, not after the
         // whole recognition batch has already run.
@@ -44,12 +49,14 @@ public static class PrototypeRunner
             inventory: inventory,
             remnantThresholdMm: options.RemnantThresholdMm);
 
-        // The parts directory IS the part list: every STEP/IGES file found is requested once, and
-        // --qty is the only override. Discovery runs first so an empty or ambiguous folder fails
-        // immediately, with a message naming it, instead of after a recognition batch.
-        IReadOnlyList<SelectedPart> selected = PartDirectory.Select(
-            PartDirectory.Discover(options.PartsDirectory, options.Format),
-            options.Quantities);
+        // When PartFiles is default (CLI --parts, --smoke, legacy folder setup), the directory IS
+        // the part list. When PartFiles is supplied (the desktop Import Parts dialog), those exact
+        // files are validated and handed to the same PartDirectory.Select quantity/skip gate.
+        IReadOnlyList<string> discovered = options.PartFiles.IsDefault
+            ? PartDirectory.Discover(options.PartsDirectory, options.Format)
+            : PartDirectory.FromFiles(options.PartFiles);
+
+        IReadOnlyList<SelectedPart> selected = PartDirectory.Select(discovered, options.Quantities);
 
         var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(selected.Count);
         var selectedById = new Dictionary<PartDefinitionId, SelectedPart>();
@@ -385,9 +392,12 @@ public static class PrototypeRunner
     /// <para><b>Internal, not private:</b> a test seam, like <see cref="FactsOf"/>, so the open arm can be
     /// asserted without a recognition worker.</para>
     /// </summary>
-    internal static string CrossSectionLabel(CrossSectionIdentity identity)
+    internal static string CrossSectionLabel(CrossSectionIdentity identity) =>
+        CrossSectionLabel(identity.Shape, identity.Dimensions);
+
+    internal static string CrossSectionLabel(SectionShape shape, ProfileDimensions dimensions)
     {
-        string dimensions = identity.Dimensions switch
+        string formatted = dimensions switch
         {
             TubeProfileDimensions tube =>
                 $"{Math.Max(tube.WidthMm, tube.HeightMm).ToString("0.####", CultureInfo.InvariantCulture)}x" +
@@ -409,7 +419,7 @@ public static class PrototypeRunner
                     : string.Empty),
         };
 
-        return $"{identity.Shape} {dimensions}";
+        return $"{shape} {formatted}";
     }
 
     private static NestStrategy ParseStrategy(string value) =>

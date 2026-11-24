@@ -17,9 +17,9 @@ internal static class Program
         }
 
         var app = new App();
-        // App.xaml is empty, so the markup compiler emits no App.InitializeComponent();
-        // WPF's own generated Main runs the app the same way. Revisit when App.xaml
-        // starts carrying resources.
+        // App.xaml now carries the merged palette, so the generated InitializeComponent() has to run
+        // or Application.Resources would be empty and every window-level StaticResource would throw.
+        app.InitializeComponent();
         return app.Run(new MainWindow());
     }
 }

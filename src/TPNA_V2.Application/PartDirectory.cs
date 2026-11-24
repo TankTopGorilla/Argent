@@ -93,6 +93,53 @@ public static class PartDirectory
     }
 
     /// <summary>
+    /// Validates an explicit selection of part files (e.g. from the Import Parts dialog, which may
+    /// pick a subset of one folder or span several folders). Preserves the caller's order, resolves
+    /// full paths, refuses an empty list or any missing file by name, and applies the same
+    /// duplicate-stem refusal as <see cref="Discover"/> so <see cref="Select"/> stays unambiguous.
+    /// </summary>
+    public static IReadOnlyList<string> FromFiles(ImmutableArray<string> partFiles)
+    {
+        if (partFiles.IsDefaultOrEmpty)
+        {
+            throw new InvalidOperationException(
+                "no part files were selected; an empty part list is not a job");
+        }
+
+        var resolved = new List<string>(partFiles.Length);
+        foreach (string raw in partFiles)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                throw new ArgumentException("part file path must not be blank.", nameof(partFiles));
+            }
+
+            string full = Path.GetFullPath(raw);
+            if (!File.Exists(full))
+            {
+                throw new FileNotFoundException($"part file not found: {full}", full);
+            }
+
+            resolved.Add(full);
+        }
+
+        List<string> duplicates = resolved
+            .GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1)
+            .Select(group => $"{group.Key} ({string.Join(", ", group.Select(Path.GetFileName))})")
+            .ToList();
+
+        if (duplicates.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"two selected part files share a stem: {string.Join("; ", duplicates)} — " +
+                "each part is addressed by its file name without extension, so selected files must have unique names");
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
     /// The discovered files with their quantities: one piece each unless
     /// <paramref name="quantities"/> overrides it, and no part at all when the override is
     /// <c>0</c> (locked decision D-F: a zero quantity SKIPS the part, it does not delete it).

@@ -4,8 +4,10 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.Models;
 using TPNA_V2.Desktop.Mvvm;
 using TPNA_V2.Domain;
 
@@ -26,8 +28,10 @@ public sealed class SetupViewModel : ObservableObject
 
     private readonly Func<string?> _pickFolder;
     private readonly Action<AppSettings>? _persist;
+    private readonly Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? _importParts;
 
     private string _partsDirectory;
+    private ImportPartsResult? _importedParts;
     private string _outputDirectory;
     private double _startGapMm;
     private double _interPartGapMm;
@@ -43,17 +47,19 @@ public sealed class SetupViewModel : ObservableObject
     private readonly HashSet<StockRowViewModel> _subscribedRows = new(ReferenceEqualityComparer.Instance);
 
     public SetupViewModel(Func<string?> pickFolder)
-        : this(pickFolder, AppSettingsStore.Load(), AppSettingsStore.Save)
+        : this(pickFolder, AppSettingsStore.Load(), AppSettingsStore.Save, importParts: null)
     {
     }
 
     public SetupViewModel(
         Func<string?> pickFolder,
         AppSettings defaults,
-        Action<AppSettings>? persist = null)
+        Action<AppSettings>? persist = null,
+        Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _persist = persist;
+        _importParts = importParts;
 
         _partsDirectory = defaults.PartsDirectory;
         _outputDirectory = defaults.OutputDirectory;
@@ -79,6 +85,7 @@ public sealed class SetupViewModel : ObservableObject
             }
         }
 
+        ImportPartsCommand = new RelayCommand(ImportParts);
         BrowsePartsCommand = new RelayCommand(BrowseParts);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         AddStockRowCommand = new RelayCommand(AddStockRow);
@@ -96,8 +103,39 @@ public sealed class SetupViewModel : ObservableObject
         {
             if (SetProperty(ref _partsDirectory, value))
             {
+                OnPropertyChanged(nameof(PartsSummary));
                 RaiseRunStateChanged();
             }
+        }
+    }
+
+    /// <summary>True once the operator has confirmed a part selection through the Import dialog.</summary>
+    public bool HasImportedParts => _importedParts is { SelectedParts.Count: > 0 };
+
+    /// <summary>Read-only summary displayed beside the Import button on Setup.</summary>
+    public string PartsSummary
+    {
+        get
+        {
+            if (_importedParts is { SelectedParts.Count: > 0 } imported)
+            {
+                int active = imported.SelectedParts.Count;
+                int pieces = imported.TotalPieces;
+                int skipped = imported.Rows.Count(r => r.Status == PartRowStatus.Ready && r.Quantity == 0);
+                string text = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{active} {(active == 1 ? "part" : "parts")} · {pieces} {(pieces == 1 ? "piece" : "pieces")}");
+                return skipped > 0
+                    ? string.Create(CultureInfo.InvariantCulture, $"{text} ({skipped} skipped)")
+                    : text;
+            }
+
+            if (!string.IsNullOrWhiteSpace(PartsDirectory))
+            {
+                return $"Folder: {PartsDirectory}";
+            }
+
+            return "No parts imported yet — click Import parts… to choose CAD files.";
         }
     }
 
@@ -215,6 +253,7 @@ public sealed class SetupViewModel : ObservableObject
         {
             if (SetProperty(ref _strategy, value))
             {
+                OnPropertyChanged(nameof(StrategyDescription));
                 RaiseRunStateChanged();
             }
         }
@@ -253,6 +292,10 @@ public sealed class SetupViewModel : ObservableObject
 
     public IReadOnlyList<string> Strategies => StrategyNames;
 
+    public IReadOnlyList<StrategyOption> StrategyOptions => StrategyCatalog.All;
+
+    public string StrategyDescription => StrategyCatalog.DescriptionForKey(Strategy);
+
     /// <summary>Null when every numeric/strategy field satisfies the job settings contract.</summary>
     public string? ValidationError => Validate();
 
@@ -261,12 +304,16 @@ public sealed class SetupViewModel : ObservableObject
     /// invalid field. Empty only when nothing blocks a run.
     /// </summary>
     public string ValidationMessage => !HasPaths()
-        ? "Select the parts folder and output folder."
+        ? (!HasParts()
+            ? "Import parts and select an output folder."
+            : "Select an output folder.")
         : ValidationError ?? string.Empty;
 
     public bool IsValid => ValidationError is null;
 
     public bool CanRun => !IsRunning && IsValid && HasPaths();
+
+    public RelayCommand ImportPartsCommand { get; }
 
     public RelayCommand BrowsePartsCommand { get; }
 
@@ -278,6 +325,47 @@ public sealed class SetupViewModel : ObservableObject
     public RelayCommand RemoveStockRowCommand { get; }
 
     public RelayCommand RunCommand { get; }
+
+    private void ImportParts()
+    {
+        if (_importParts is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<PartImportRowSnapshot> existing = _importedParts?.Rows.IsDefaultOrEmpty == false
+            ? _importedParts.Rows
+            : Array.Empty<PartImportRowSnapshot>();
+
+        ImportPartsResult? accepted = _importParts(existing);
+        if (accepted is null)
+        {
+            return;
+        }
+
+        _importedParts = accepted;
+        string? commonDir = CommonDirectoryOrFirst(accepted.PartFiles);
+        if (!string.IsNullOrWhiteSpace(commonDir))
+        {
+            _partsDirectory = commonDir;
+            OnPropertyChanged(nameof(PartsDirectory));
+        }
+
+        OnPropertyChanged(nameof(HasImportedParts));
+        OnPropertyChanged(nameof(PartsSummary));
+        RaiseRunStateChanged();
+    }
+
+    private static string? CommonDirectoryOrFirst(ImmutableArray<string> files)
+    {
+        if (files.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        string? firstDir = Path.GetDirectoryName(files[0]);
+        return firstDir;
+    }
 
     private void BrowseParts()
     {
@@ -448,7 +536,9 @@ public sealed class SetupViewModel : ObservableObject
         AllowCommonCuts: AllowCommonCuts,
         KerfMm: KerfMm,
         StockBatches: RackBatches(),
-        RemnantThresholdMm: RemnantThresholdMm);
+        RemnantThresholdMm: RemnantThresholdMm,
+        Quantities: _importedParts is not null ? _importedParts.Quantities : default,
+        PartFiles: _importedParts is not null ? _importedParts.PartFiles : default);
 
     /// <summary>
     /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length. That
@@ -543,9 +633,11 @@ public sealed class SetupViewModel : ObservableObject
         return null;
     }
 
+    private bool HasParts() =>
+        HasImportedParts || !string.IsNullOrWhiteSpace(PartsDirectory);
+
     private bool HasPaths() =>
-        !string.IsNullOrWhiteSpace(PartsDirectory)
-        && !string.IsNullOrWhiteSpace(OutputDirectory);
+        HasParts() && !string.IsNullOrWhiteSpace(OutputDirectory);
 
     private void RaiseRunStateChanged()
     {

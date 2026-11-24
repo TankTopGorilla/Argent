@@ -302,4 +302,51 @@ public class PartDirectoryTests : IDisposable
         Assert.Equal("P1-C channel 80 X 8 x 860", part.Id);
         Assert.Equal("P1-C channel 80 X 8 x 860", part.Name);
     }
+
+    // ---------------------------------------------------------------- explicit file list (Route 2)
+
+    [Fact]
+    public void Explicit_files_preserve_order_across_multiple_folders()
+    {
+        string first = Touch(Path.Combine("dirB", "P2.step"));
+        string second = Touch(Path.Combine("dirA", "P1.step"));
+        string third = Touch(Path.Combine("dirC", "P3.igs"));
+
+        IReadOnlyList<string> resolved = PartDirectory.FromFiles(
+            ImmutableArray.Create(first, second, third));
+
+        Assert.Equal(new[] { first, second, third }, resolved);
+    }
+
+    [Fact]
+    public void An_empty_explicit_file_list_is_refused()
+    {
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => PartDirectory.FromFiles(ImmutableArray<string>.Empty));
+
+        Assert.Contains("empty", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_missing_explicit_file_is_refused_by_name()
+    {
+        string missing = Path.Combine(_scratch, "ghost.step");
+
+        FileNotFoundException error = Assert.Throws<FileNotFoundException>(
+            () => PartDirectory.FromFiles(ImmutableArray.Create(missing)));
+
+        Assert.Contains("ghost.step", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_explicit_files_with_the_same_stem_across_folders_are_refused()
+    {
+        string a = Touch(Path.Combine("dirA", "P1.step"));
+        string b = Touch(Path.Combine("dirB", "p1.stp"));
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => PartDirectory.FromFiles(ImmutableArray.Create(a, b)));
+
+        Assert.Contains("P1", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

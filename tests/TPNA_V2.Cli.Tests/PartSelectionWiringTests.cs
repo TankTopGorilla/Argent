@@ -136,4 +136,55 @@ public class PartSelectionWiringTests : IDisposable
         Assert.Single(result.Definitions);
         Assert.Equal("P1", result.Definitions[0].DefinitionId);
     }
+
+    // ---------------------------------------------------------------- 5. explicit PartFiles (Route 2)
+
+    /// <summary>
+    /// When the Import dialog picks a subset of files across multiple folders, the runner must
+    /// request ONLY those explicit files (with their quantities, omitting qty 0) and must NEVER
+    /// sweep sibling files from the same directories.
+    /// </summary>
+    [Fact]
+    public async Task Explicit_part_files_span_folders_ignore_unpicked_siblings_and_honour_quantities()
+    {
+        string folderA = Path.Combine(_directory, "folderA");
+        string folderB = Path.Combine(_directory, "folderB");
+        Directory.CreateDirectory(folderA);
+        Directory.CreateDirectory(folderB);
+
+        string partA = Path.Combine(folderA, "A.step");
+        string unpicked = Path.Combine(folderA, "Unpicked.step");
+        string partB = Path.Combine(folderB, "B.step");
+        string skippedC = Path.Combine(folderB, "C.step");
+
+        File.WriteAllText(partA, "ISO-10303-21;");
+        File.WriteAllText(unpicked, "ISO-10303-21;");
+        File.WriteAllText(partB, "ISO-10303-21;");
+        File.WriteAllText(skippedC, "ISO-10303-21;");
+
+        PrototypeOptions options = new(
+            PartsDirectory: string.Empty,
+            StockLengthMm: 6000,
+            StartGapMm: 0,
+            InterPartGapMm: 3,
+            RightClampDeadzoneMm: 0,
+            Strategy: "best-fit",
+            Format: "STEP",
+            WorkerPath: Path.Combine(_directory, "no-worker.exe"),
+            Timeout: TimeSpan.FromSeconds(5),
+            OutputDirectory: Path.Combine(_directory, "out"),
+            Quantities: ImmutableArray.Create(
+                new PartQuantity("A", 3),
+                new PartQuantity("B", 1),
+                new PartQuantity("C", 0)),
+            PartFiles: ImmutableArray.Create(partA, partB, skippedC));
+
+        PrototypeResult result = await PrototypeRunner.RunAsync(options, CancellationToken.None);
+
+        Assert.Equal(2, result.Definitions.Length);
+        Assert.Equal(3, result.Definitions.Single(d => d.DefinitionId == "A").Quantity);
+        Assert.Equal(1, result.Definitions.Single(d => d.DefinitionId == "B").Quantity);
+        Assert.DoesNotContain(result.Definitions, d => d.DefinitionId == "C");
+        Assert.DoesNotContain(result.Definitions, d => d.DefinitionId == "Unpicked");
+    }
 }
