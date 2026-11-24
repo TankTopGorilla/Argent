@@ -446,6 +446,283 @@ public sealed class ResultsViewModelTests
         Assert.Single(group.Rows, r => r.IsSelected && r.StrategyKey == "best-fit");
     }
 
+    [Fact]
+    public void Live_AngleDisplayMode_switch_updates_cut_strings_convention_note_and_keeps_selection()
+    {
+        var square = EndCutDto.From(new SquareEndCut());
+        var miter30 = EndCutDto.From(new SimpleEndCut(30.0));
+        var complex = new EndCutDto(
+            EndCutDto.ComplexKind,
+            null,
+            ImmutableArray.Create(new CutFaceDto(30.0, 100.0), new CutFaceDto(45.0, 120.0)),
+            null);
+
+        var rows = ImmutableArray.Create(
+            new PlacedRow("p1", "d1", 1000, 0, LeftEnd: square, RightEnd: miter30),
+            new PlacedRow("p2", "d2", 1000, 1000, LeftEnd: complex, RightEnd: null));
+        var stock = new StockRow(1, rows, 4000, 0, RemnantMm: 4000, StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 0, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-angles", "RectangularTube 40x40x4",
+                ImmutableArray.Create(stock),
+                ImmutableArray<UnplacedPart>.Empty,
+                2000.0 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel vm = new(result);
+        Assert.Equal(CutAngleDisplayMode.NormalVsAxis, vm.AngleDisplayMode);
+        Assert.Equal(3, vm.AngleDisplayOptions.Count);
+        Assert.Contains("0° = square", vm.AngleConventionNote);
+
+        // Select p1 before switching mode to confirm selection survives rebuild.
+        vm.Stocks[0].SelectInstanceCommand.Execute("p1");
+        Assert.Equal("p1", vm.Stocks[0].SelectedInstanceId);
+
+        vm.AngleDisplayMode = CutAngleDisplayMode.SawSetting;
+        Assert.Contains("90° = square", vm.AngleConventionNote);
+        Assert.Equal("90° (Square)", vm.Stocks[0].Placements[0].LeftCut);
+        Assert.Equal("60.000°", vm.Stocks[0].Placements[0].RightCut);
+        Assert.Equal("2 regions: 60.000° / 45.000°", vm.Stocks[0].Placements[1].LeftCut);
+        Assert.Equal("—", vm.Stocks[0].Placements[1].RightCut);
+        Assert.Equal("p1", vm.Stocks[0].SelectedInstanceId);
+
+        vm.AngleDisplayMode = CutAngleDisplayMode.Both;
+        Assert.Contains("both", vm.AngleConventionNote, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Square (saw 90°)", vm.Stocks[0].Placements[0].LeftCut);
+        Assert.Equal("30.000° (saw 60.000°)", vm.Stocks[0].Placements[0].RightCut);
+        Assert.Equal("2 regions: 30.000° (saw 60.000°) / 45.000° (saw 45.000°)", vm.Stocks[0].Placements[1].LeftCut);
+        Assert.Equal("p1", vm.Stocks[0].SelectedInstanceId);
+    }
+
+    [Fact]
+    public void Live_material_and_price_changes_recalculate_estimate_purchasing_lines_and_cost_text()
+    {
+        // RectangularTube 40x40x4: area = 40*40 - 32*32 = 576 mm² => 0.000576 m².
+        // 1 bar of 6000 mm (6 m) with 4000 mm part, 1500 mm reusable remnant, 500 mm scrap.
+        var stock = new StockRow(
+            Index: 1,
+            Placements: ImmutableArray.Create(new PlacedRow("p1", "d1", 4000, 0)),
+            WasteMm: 2000,
+            CommonCutCount: 0,
+            RemnantMm: 1500,
+            StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 0, 0, "STEP", 0, RemnantThresholdMm: 300),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-mat",
+                "RectangularTube 40x40x4",
+                ImmutableArray.Create(stock),
+                ImmutableArray<UnplacedPart>.Empty,
+                4000.0 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel vm = new(result);
+
+        Assert.Equal("s235", vm.SelectedMaterialKey);
+        Assert.Equal(7850.0, vm.DensityKgPerM3);
+        Assert.Equal(MaterialPricingMode.PerKg, vm.PricingMode);
+        Assert.NotNull(vm.Estimate);
+
+        // S235: 0.000576 * 7850 = 4.5216 kg/m * 6 m = 27.1296 kg.
+        Assert.Equal(27.1296, vm.Estimate!.TotalPurchasedWeightKg, precision: 4);
+        Assert.Equal("27.13 kg", vm.PurchasedWeightText);
+        Assert.Equal("18.09 kg", vm.NetWeightText);
+        Assert.Equal("6.78 kg", vm.RemnantWeightText);
+        Assert.Equal("2.26 kg", vm.ScrapWeightText);
+        Assert.Equal("$0.00", vm.TotalCostText);
+
+        PurchasingLineView line = Assert.Single(vm.PurchasingLines);
+        Assert.Equal("RectangularTube 40x40x4", line.CrossSection);
+        Assert.Equal("6000 mm", line.BarLength);
+        Assert.Equal("1", line.Bars);
+        Assert.Equal("6.00", line.TotalLengthM);
+        Assert.Equal("27.13", line.TotalWeightKg);
+
+        // Switch preset to 6061 Aluminum (2700 kg/m³), price €3.00 / kg.
+        vm.SelectedMaterialKey = "al6061";
+        Assert.Equal(2700.0, vm.DensityKgPerM3);
+        vm.CurrencySymbol = "€";
+        vm.UnitPrice = 3.0;
+
+        // Al6061: 0.000576 * 2700 * 6 = 9.3312 kg * 3 = €27.9936 -> €27.99.
+        Assert.Equal(9.3312, vm.Estimate!.TotalPurchasedWeightKg, precision: 4);
+        Assert.Equal("9.33 kg", vm.PurchasedWeightText);
+        Assert.Equal("€27.99", vm.TotalCostText);
+        Assert.Equal("€27.99", Assert.Single(vm.PurchasingLines).EstimatedCost);
+
+        // Selecting "custom" preserves the existing density (2700).
+        vm.SelectedMaterialKey = "custom";
+        Assert.Equal(2700.0, vm.DensityKgPerM3);
+
+        // Switch to PerMeter pricing at €10/m for 6 m = €60.00 total, 0.5 m scrap = €5.00 scrap cost.
+        vm.PricingMode = MaterialPricingMode.PerMeter;
+        vm.UnitPrice = 10.0;
+        Assert.Equal("€60.00", vm.TotalCostText);
+        Assert.Equal("€5.00", vm.ScrapCostText);
+    }
+
+    [Fact]
+    public void OpenLabelsCommand_writes_and_opens_labels_html_with_active_angle_mode()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-results-labels-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var opened = new List<string>();
+            var stock = new StockRow(
+                1,
+                ImmutableArray.Create(new PlacedRow(
+                    "p1", "d1", 1000, 0,
+                    LeftEnd: EndCutDto.From(new SquareEndCut()),
+                    RightEnd: EndCutDto.From(new SimpleEndCut(30.0)))),
+                5000, 0, StockLengthMm: 6000);
+            var result = new PrototypeResult(
+                new PrototypeRunSettings("ffd", 6000, 0, 0, 0, "STEP", 0),
+                ImmutableArray<DefinitionReport>.Empty,
+                ImmutableArray.Create(new JobReport(
+                    "job-1", "RectangularTube 40x40x4",
+                    ImmutableArray.Create(stock),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    1000.0 / 6000.0)),
+                ImmutableArray<BlockedDefinition>.Empty,
+                ImmutableArray<string>.Empty);
+
+            var noDirVm = new ResultsViewModel(result, outputDirectory: null, openFile: opened.Add);
+            Assert.False(noDirVm.OpenLabelsCommand.CanExecute(null));
+
+            var noResultVm = new ResultsViewModel(null, outputDirectory: tempDir, openFile: opened.Add);
+            Assert.False(noResultVm.OpenLabelsCommand.CanExecute(null));
+
+            var vm = new ResultsViewModel(result, outputDirectory: tempDir, openFile: opened.Add);
+            vm.AngleDisplayMode = CutAngleDisplayMode.SawSetting;
+
+            Assert.True(vm.OpenLabelsCommand.CanExecute(null));
+            vm.OpenLabelsCommand.Execute(null);
+
+            string expectedPath = Path.Combine(tempDir, "labels.html");
+            Assert.Equal(expectedPath, Assert.Single(opened));
+            Assert.True(File.Exists(expectedPath));
+            string html = File.ReadAllText(expectedPath);
+            Assert.Contains("90° (Square)", html);
+            Assert.Contains("60.000°", html);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ExportCsvCommand_writes_cutlist_and_purchasing_csv_and_sets_banner()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-results-csv-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var stock = new StockRow(
+                1,
+                ImmutableArray.Create(new PlacedRow(
+                    "p1", "d1", 1000, 0,
+                    LeftEnd: EndCutDto.From(new SquareEndCut()),
+                    RightEnd: EndCutDto.From(new SimpleEndCut(30.0)))),
+                5000, 0, StockLengthMm: 6000);
+            var result = new PrototypeResult(
+                new PrototypeRunSettings("ffd", 6000, 0, 0, 0, "STEP", 0),
+                ImmutableArray<DefinitionReport>.Empty,
+                ImmutableArray.Create(new JobReport(
+                    "job-1", "RectangularTube 40x40x4",
+                    ImmutableArray.Create(stock),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    1000.0 / 6000.0)),
+                ImmutableArray<BlockedDefinition>.Empty,
+                ImmutableArray<string>.Empty);
+
+            var noDirVm = new ResultsViewModel(result, outputDirectory: null);
+            Assert.False(noDirVm.ExportCsvCommand.CanExecute(null));
+
+            var vm = new ResultsViewModel(result, outputDirectory: tempDir);
+            vm.AngleDisplayMode = CutAngleDisplayMode.SawSetting;
+            vm.UnitPrice = 2.5;
+
+            Assert.True(vm.ExportCsvCommand.CanExecute(null));
+            vm.ExportCsvCommand.Execute(null);
+
+            string cutListPath = Path.Combine(tempDir, "cutlist.csv");
+            string purchasingPath = Path.Combine(tempDir, "purchasing.csv");
+            Assert.True(File.Exists(cutListPath));
+            Assert.True(File.Exists(purchasingPath));
+            Assert.Contains("60.000°", File.ReadAllText(cutListPath));
+            Assert.Contains("RectangularTube 40x40x4", File.ReadAllText(purchasingPath));
+            Assert.True(vm.HasShopOutputBanner);
+            Assert.Contains("cutlist.csv", vm.ShopOutputBanner);
+            Assert.Contains("purchasing.csv", vm.ShopOutputBanner);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void OpenHtmlReportCommand_refreshes_report_html_with_live_angle_mode_and_material_estimate()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-results-html-refresh-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var opened = new List<string>();
+            var stock = new StockRow(
+                1,
+                ImmutableArray.Create(new PlacedRow(
+                    "p1", "d1", 1000, 0,
+                    LeftEnd: EndCutDto.From(new SquareEndCut()),
+                    RightEnd: EndCutDto.From(new SimpleEndCut(30.0)))),
+                5000, 0, StockLengthMm: 6000);
+            var result = new PrototypeResult(
+                new PrototypeRunSettings("ffd", 6000, 0, 0, 0, "STEP", 0),
+                ImmutableArray<DefinitionReport>.Empty,
+                ImmutableArray.Create(new JobReport(
+                    "job-1", "RectangularTube 40x40x4",
+                    ImmutableArray.Create(stock),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    1000.0 / 6000.0)),
+                ImmutableArray<BlockedDefinition>.Empty,
+                ImmutableArray<string>.Empty);
+
+            string htmlPath = Path.Combine(tempDir, "report.html");
+            File.WriteAllText(htmlPath, "<html>stale</html>");
+
+            var vm = new ResultsViewModel(result, outputDirectory: tempDir, openFile: opened.Add);
+            vm.AngleDisplayMode = CutAngleDisplayMode.SawSetting;
+            vm.SelectedMaterialKey = "al6061";
+            vm.UnitPrice = 4.0;
+
+            vm.OpenHtmlReportCommand.Execute(null);
+
+            Assert.Equal(htmlPath, Assert.Single(opened));
+            string html = File.ReadAllText(htmlPath);
+            Assert.Contains("60.000°", html);
+            Assert.Contains("6061 Aluminum", html);
+            Assert.Contains("Material &amp; Purchasing Summary", html);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

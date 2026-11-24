@@ -24,10 +24,27 @@ public sealed record PlacementLine(
     string End,
     string SharedCut);
 
+/// <summary>One cut-angle display choice shown on the results screen.</summary>
+public sealed record AngleDisplayOption(CutAngleDisplayMode Value, string DisplayName);
+
+/// <summary>One material pricing basis choice shown in the material estimator.</summary>
+public sealed record PricingModeOption(MaterialPricingMode Value, string DisplayName);
+
+/// <summary>One formatted purchasing row for the Material &amp; Purchasing Summary table.</summary>
+public sealed record PurchasingLineView(
+    string CrossSection,
+    string BarLength,
+    string Bars,
+    string TotalLengthM,
+    string SingleBarWeightKg,
+    string TotalWeightKg,
+    string EstimatedCost);
+
 /// <summary>One stock with its bar segments, zone coordinates, remnant note, and ordered placements.</summary>
 public sealed class StockResultView : ObservableObject
 {
     private readonly Action<string, int>? _inspectStockIn3D;
+    private ImmutableArray<PlacementLine> _placements;
     private PlacementLine? _selectedPlacement;
 
     public StockResultView(
@@ -51,7 +68,7 @@ public sealed class StockResultView : ObservableObject
         Meta = meta;
         RemnantSummary = remnantSummary;
         Segments = segments;
-        Placements = placements;
+        _placements = placements;
         StartGapWidth = startGapWidth;
         RightClampX = rightClampX;
         RightClampWidth = rightClampWidth;
@@ -77,7 +94,19 @@ public sealed class StockResultView : ObservableObject
 
     public ImmutableArray<StockBarItem> Segments { get; }
 
-    public ImmutableArray<PlacementLine> Placements { get; }
+    public ImmutableArray<PlacementLine> Placements => _placements;
+
+    internal void SetPlacements(ImmutableArray<PlacementLine> placements)
+    {
+        string? selectedId = _selectedPlacement?.InstanceId;
+        _placements = placements;
+        OnPropertyChanged(nameof(Placements));
+        if (selectedId is not null)
+        {
+            SelectedPlacement = _placements.FirstOrDefault(
+                p => string.Equals(p.InstanceId, selectedId, StringComparison.Ordinal));
+        }
+    }
 
     public double StartGapWidth { get; }
 
@@ -143,31 +172,88 @@ public sealed class ResultsViewModel : ObservableObject
     /// <summary>The bar's drawing width in device units; <see cref="StockBarGeometry"/> scales to it.</summary>
     public const double BarWidth = 800;
 
+    private static readonly ImmutableArray<AngleDisplayOption> AllAngleDisplayOptions = ImmutableArray.Create(
+        new AngleDisplayOption(CutAngleDisplayMode.NormalVsAxis, "Normal-vs-axis (0° = square)"),
+        new AngleDisplayOption(CutAngleDisplayMode.SawSetting, "Saw setting (90° = square)"),
+        new AngleDisplayOption(CutAngleDisplayMode.Both, "Both (normal + saw)"));
+
+    private static readonly ImmutableArray<PricingModeOption> AllPricingModeOptions = ImmutableArray.Create(
+        new PricingModeOption(MaterialPricingMode.PerKg, "Per kg"),
+        new PricingModeOption(MaterialPricingMode.PerMeter, "Per meter"));
+
     private readonly string _outputDirectory;
     private readonly Action<string> _openFile;
     private readonly string _remnantsPath;
+    private readonly Action<CutAngleDisplayMode, MaterialSpec>? _onPreferencesChanged;
     private string _remnantsSavedMessage = string.Empty;
+    private string _shopOutputBanner = string.Empty;
+    private CutAngleDisplayMode _angleDisplayMode;
+    private string _selectedMaterialKey;
+    private double _densityKgPerM3;
+    private MaterialPricingMode _pricingMode;
+    private double _unitPrice;
+    private string _currencySymbol;
+    private MaterialEstimate? _estimate;
+    private ImmutableArray<PurchasingLineView> _purchasingLines = ImmutableArray<PurchasingLineView>.Empty;
 
     public ResultsViewModel(
         PrototypeResult? result,
         string? outputDirectory = null,
         Action<string>? openFile = null,
-        string? remnantsStorePath = null)
+        string? remnantsStorePath = null,
+        CutAngleDisplayMode initialAngleDisplayMode = CutAngleDisplayMode.NormalVsAxis,
+        MaterialSpec? initialMaterialSpec = null,
+        Action<CutAngleDisplayMode, MaterialSpec>? onPreferencesChanged = null)
     {
         _outputDirectory = outputDirectory ?? string.Empty;
         _openFile = openFile ?? OpenWithShell;
         _remnantsPath = string.IsNullOrWhiteSpace(remnantsStorePath)
             ? RemnantInventoryStore.DefaultPath
             : remnantsStorePath;
+        _onPreferencesChanged = onPreferencesChanged;
+
+        _angleDisplayMode = Enum.IsDefined(initialAngleDisplayMode)
+            ? initialAngleDisplayMode
+            : CutAngleDisplayMode.NormalVsAxis;
+
+        if (initialMaterialSpec is not null)
+        {
+            MaterialPreset preset = MaterialEstimator.FindPreset(initialMaterialSpec.MaterialKey);
+            _selectedMaterialKey = preset.Key;
+            _densityKgPerM3 = double.IsFinite(initialMaterialSpec.DensityKgPerM3) && initialMaterialSpec.DensityKgPerM3 >= 0
+                ? initialMaterialSpec.DensityKgPerM3
+                : preset.DensityKgPerM3;
+            _pricingMode = initialMaterialSpec.PricingMode is MaterialPricingMode.PerKg or MaterialPricingMode.PerMeter
+                ? initialMaterialSpec.PricingMode
+                : MaterialPricingMode.PerKg;
+            _unitPrice = double.IsFinite(initialMaterialSpec.UnitPrice) && initialMaterialSpec.UnitPrice >= 0
+                ? initialMaterialSpec.UnitPrice
+                : 0;
+            _currencySymbol = string.IsNullOrEmpty(initialMaterialSpec.CurrencySymbol)
+                ? "$"
+                : initialMaterialSpec.CurrencySymbol;
+        }
+        else
+        {
+            _selectedMaterialKey = MaterialEstimator.DefaultMaterialKey;
+            _densityKgPerM3 = MaterialEstimator.DefaultDensityKgPerM3;
+            _pricingMode = MaterialPricingMode.PerKg;
+            _unitPrice = 0;
+            _currencySymbol = "$";
+        }
 
         Result = result;
         Summary = BuildSummary(result);
-        Stocks = BuildStocks(result, RaiseInspectStockIn3D);
+        Stocks = BuildStocks(result, _angleDisplayMode, RaiseInspectStockIn3D);
         Attention = BuildAttention(result);
         StrategyComparisons = BuildStrategyComparisons(result);
         OpenHtmlReportCommand = new RelayCommand(OpenHtmlReport, CanOpenHtmlReport);
+        OpenLabelsCommand = new RelayCommand(OpenLabels, CanWriteShopOutputs);
+        ExportCsvCommand = new RelayCommand(ExportCsv, CanWriteShopOutputs);
         SaveRemnantsCommand = new RelayCommand(SaveRemnants, CanSaveRemnants);
         InspectStockIn3DCommand = new RelayCommand(InspectStockIn3D);
+
+        RecalculateEstimate(notify: false);
     }
 
     /// <summary>Raised when the operator asks to inspect a specific stock in the 3D preview.</summary>
@@ -185,11 +271,172 @@ public sealed class ResultsViewModel : ObservableObject
     /// <summary>Opens the generated <c>report.html</c> in the default browser when present.</summary>
     public RelayCommand OpenHtmlReportCommand { get; }
 
+    /// <summary>Generates and opens the print-ready <c>labels.html</c> sticker sheet.</summary>
+    public RelayCommand OpenLabelsCommand { get; }
+
+    /// <summary>Exports <c>cutlist.csv</c> and <c>purchasing.csv</c> to the output folder.</summary>
+    public RelayCommand ExportCsvCommand { get; }
+
     /// <summary>Saves reusable remnants from this run to the persistent rack inventory.</summary>
     public RelayCommand SaveRemnantsCommand { get; }
 
     /// <summary>Opens the given <see cref="StockResultView"/> (or tuple) in the 3D preview.</summary>
     public RelayCommand InspectStockIn3DCommand { get; }
+
+    /// <summary>Selectable cut-angle conventions for the live cut-schedule toggle.</summary>
+    public IReadOnlyList<AngleDisplayOption> AngleDisplayOptions => AllAngleDisplayOptions;
+
+    /// <summary>Active cut-angle display convention; changing it updates all placement rows live.</summary>
+    public CutAngleDisplayMode AngleDisplayMode
+    {
+        get => _angleDisplayMode;
+        set
+        {
+            if (!Enum.IsDefined(value) || !SetProperty(ref _angleDisplayMode, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(AngleConventionNote));
+            RefreshPlacementAngles();
+            NotifyPreferencesChanged();
+        }
+    }
+
+    /// <summary>Operator explanation of the active cut-angle convention.</summary>
+    public string AngleConventionNote => _angleDisplayMode switch
+    {
+        CutAngleDisplayMode.NormalVsAxis =>
+            "Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal).",
+        CutAngleDisplayMode.SawSetting =>
+            "Cut angles are shown as saw-setting degrees (90° = square, saw = 90° - normal).",
+        CutAngleDisplayMode.Both =>
+            "Cut angles show both normal-vs-axis (0° = square) and saw setting (90° = square).",
+        _ => "Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal).",
+    };
+
+    /// <summary>Built-in material density presets.</summary>
+    public ImmutableArray<MaterialPreset> MaterialPresets => MaterialEstimator.Presets;
+
+    /// <summary>Selected material preset key (<c>"s235"</c>, <c>"ss304"</c>, <c>"al6061"</c>, or <c>"custom"</c>).</summary>
+    public string SelectedMaterialKey
+    {
+        get => _selectedMaterialKey;
+        set
+        {
+            MaterialPreset preset = MaterialEstimator.FindPreset(value);
+            if (!SetProperty(ref _selectedMaterialKey, preset.Key))
+            {
+                return;
+            }
+
+            if (!string.Equals(preset.Key, "custom", StringComparison.OrdinalIgnoreCase))
+            {
+                SetProperty(ref _densityKgPerM3, preset.DensityKgPerM3, nameof(DensityKgPerM3));
+            }
+
+            RecalculateEstimate();
+            NotifyPreferencesChanged();
+        }
+    }
+
+    /// <summary>Material density in kg/m³ used for live weight estimation.</summary>
+    public double DensityKgPerM3
+    {
+        get => _densityKgPerM3;
+        set
+        {
+            if (!SetProperty(ref _densityKgPerM3, value))
+            {
+                return;
+            }
+
+            if (!string.Equals(_selectedMaterialKey, "custom", StringComparison.OrdinalIgnoreCase))
+            {
+                MaterialPreset currentPreset = MaterialEstimator.FindPreset(_selectedMaterialKey);
+                if (!currentPreset.DensityKgPerM3.Equals(value))
+                {
+                    SetProperty(ref _selectedMaterialKey, "custom", nameof(SelectedMaterialKey));
+                }
+            }
+
+            RecalculateEstimate();
+            NotifyPreferencesChanged();
+        }
+    }
+
+    /// <summary>Selectable supplier pricing bases.</summary>
+    public IReadOnlyList<PricingModeOption> PricingModeOptions => AllPricingModeOptions;
+
+    /// <summary>Whether raw bar cost is calculated per kilogram or per meter.</summary>
+    public MaterialPricingMode PricingMode
+    {
+        get => _pricingMode;
+        set
+        {
+            if (value is not (MaterialPricingMode.PerKg or MaterialPricingMode.PerMeter)
+                || !SetProperty(ref _pricingMode, value))
+            {
+                return;
+            }
+
+            RecalculateEstimate();
+            NotifyPreferencesChanged();
+        }
+    }
+
+    /// <summary>Supplier unit price (per kg or per meter according to <see cref="PricingMode"/>).</summary>
+    public double UnitPrice
+    {
+        get => _unitPrice;
+        set
+        {
+            if (!SetProperty(ref _unitPrice, value))
+            {
+                return;
+            }
+
+            RecalculateEstimate();
+            NotifyPreferencesChanged();
+        }
+    }
+
+    /// <summary>Currency prefix rendered in cost KPIs, purchasing rows, and HTML report.</summary>
+    public string CurrencySymbol
+    {
+        get => _currencySymbol;
+        set
+        {
+            string normalized = value ?? string.Empty;
+            if (!SetProperty(ref _currencySymbol, normalized))
+            {
+                return;
+            }
+
+            RecalculateEstimate();
+            NotifyPreferencesChanged();
+        }
+    }
+
+    /// <summary>Current deterministic material weight and purchasing estimate, or null when no result is loaded.</summary>
+    public MaterialEstimate? Estimate => _estimate;
+
+    public string PurchasedWeightText => _estimate is null ? "—" : FormatKg(_estimate.TotalPurchasedWeightKg);
+
+    public string NetWeightText => _estimate is null ? "—" : FormatKg(_estimate.NetPartWeightKg);
+
+    public string RemnantWeightText => _estimate is null ? "—" : FormatKg(_estimate.RemnantWeightKg);
+
+    public string ScrapWeightText => _estimate is null ? "—" : FormatKg(_estimate.ScrapWeightKg);
+
+    public string TotalCostText => _estimate is null ? "—" : FormatCurrency(_estimate.TotalCost);
+
+    public string ScrapCostText => _estimate is null ? "—" : FormatCurrency(_estimate.ScrapCost);
+
+    /// <summary>Formatted purchasing rows grouped by (cross-section, bar length).</summary>
+    public ImmutableArray<PurchasingLineView> PurchasingLines => _purchasingLines;
+
+    public bool HasPurchasingLines => !_purchasingLines.IsDefaultOrEmpty;
 
     /// <summary>Confirmation banner text after saving remnants to the rack inventory.</summary>
     public string RemnantsSavedMessage
@@ -205,6 +452,21 @@ public sealed class ResultsViewModel : ObservableObject
     }
 
     public bool HasRemnantsSavedMessage => !string.IsNullOrEmpty(_remnantsSavedMessage);
+
+    /// <summary>Confirmation banner text after exporting shop-floor CSV files.</summary>
+    public string ShopOutputBanner
+    {
+        get => _shopOutputBanner;
+        private set
+        {
+            if (SetProperty(ref _shopOutputBanner, value))
+            {
+                OnPropertyChanged(nameof(HasShopOutputBanner));
+            }
+        }
+    }
+
+    public bool HasShopOutputBanner => !string.IsNullOrEmpty(_shopOutputBanner);
 
     /// <summary>Summary tiles in reading order; empty before the first completed run.</summary>
     public ImmutableArray<SummaryCard> Summary { get; }
@@ -236,6 +498,86 @@ public sealed class ResultsViewModel : ObservableObject
         ? string.Empty
         : Path.Combine(_outputDirectory, "report.html");
 
+    private string EffectiveCurrency =>
+        string.IsNullOrWhiteSpace(_currencySymbol) ? "$" : _currencySymbol.Trim();
+
+    private MaterialSpec CurrentMaterialSpec() => new(
+        MaterialKey: _selectedMaterialKey,
+        DensityKgPerM3: double.IsFinite(_densityKgPerM3) && _densityKgPerM3 >= 0 ? _densityKgPerM3 : 0,
+        PricingMode: _pricingMode,
+        UnitPrice: double.IsFinite(_unitPrice) && _unitPrice >= 0 ? _unitPrice : 0,
+        CurrencySymbol: EffectiveCurrency);
+
+    private void RecalculateEstimate(bool notify = true)
+    {
+        if (Result is null)
+        {
+            _estimate = null;
+            _purchasingLines = ImmutableArray<PurchasingLineView>.Empty;
+        }
+        else
+        {
+            MaterialSpec spec = CurrentMaterialSpec();
+            MaterialEstimate estimate = MaterialEstimator.Estimate(Result, spec);
+            _estimate = estimate;
+
+            var lines = ImmutableArray.CreateBuilder<PurchasingLineView>(estimate.PurchasingLines.Length);
+            foreach (PurchasingLine line in estimate.PurchasingLines)
+            {
+                lines.Add(new PurchasingLineView(
+                    CrossSection: line.CrossSection,
+                    BarLength: string.Create(CultureInfo.InvariantCulture, $"{Mm(line.StockLengthMm)} mm"),
+                    Bars: Int(line.BarCount),
+                    TotalLengthM: line.TotalLengthM.ToString("F2", CultureInfo.InvariantCulture),
+                    SingleBarWeightKg: line.SingleBarWeightKg.ToString("F2", CultureInfo.InvariantCulture),
+                    TotalWeightKg: line.TotalWeightKg.ToString("F2", CultureInfo.InvariantCulture),
+                    EstimatedCost: FormatCurrency(line.EstimatedCost)));
+            }
+
+            _purchasingLines = lines.ToImmutable();
+        }
+
+        if (notify)
+        {
+            OnPropertyChanged(nameof(Estimate));
+            OnPropertyChanged(nameof(PurchasedWeightText));
+            OnPropertyChanged(nameof(NetWeightText));
+            OnPropertyChanged(nameof(RemnantWeightText));
+            OnPropertyChanged(nameof(ScrapWeightText));
+            OnPropertyChanged(nameof(TotalCostText));
+            OnPropertyChanged(nameof(ScrapCostText));
+            OnPropertyChanged(nameof(PurchasingLines));
+            OnPropertyChanged(nameof(HasPurchasingLines));
+        }
+    }
+
+    private void NotifyPreferencesChanged() =>
+        _onPreferencesChanged?.Invoke(_angleDisplayMode, CurrentMaterialSpec());
+
+    private void RefreshPlacementAngles()
+    {
+        if (Result is null || Stocks.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        int stockIndex = 0;
+        foreach (JobReport job in Result.Jobs)
+        {
+            foreach (StockRow stock in job.Stocks)
+            {
+                if (stockIndex >= Stocks.Length)
+                {
+                    return;
+                }
+
+                PlacedRow[] rows = stock.Placements.OrderBy(p => p.StartMm).ToArray();
+                Stocks[stockIndex].SetPlacements(BuildPlacements(rows, _angleDisplayMode));
+                stockIndex++;
+            }
+        }
+    }
+
     private bool CanOpenHtmlReport() =>
         !string.IsNullOrWhiteSpace(HtmlReportPath) && File.Exists(HtmlReportPath);
 
@@ -246,7 +588,41 @@ public sealed class ResultsViewModel : ObservableObject
             return;
         }
 
+        if (Result is not null && !string.IsNullOrWhiteSpace(_outputDirectory))
+        {
+            HtmlReportWriter.Write(Result, _outputDirectory, AngleDisplayMode, Estimate);
+        }
+
         _openFile(HtmlReportPath);
+    }
+
+    private bool CanWriteShopOutputs() =>
+        HasResult && !string.IsNullOrWhiteSpace(_outputDirectory);
+
+    private void OpenLabels()
+    {
+        if (!CanWriteShopOutputs())
+        {
+            return;
+        }
+
+        string labelsPath = LabelsReportWriter.Write(Result!, _outputDirectory, AngleDisplayMode);
+        _openFile(labelsPath);
+    }
+
+    private void ExportCsv()
+    {
+        if (!CanWriteShopOutputs())
+        {
+            return;
+        }
+
+        (_, string? purchasingPath) = CsvReportWriter.WriteAll(
+            Result!, _outputDirectory, AngleDisplayMode, Estimate);
+
+        ShopOutputBanner = purchasingPath is not null
+            ? $"Exported cutlist.csv and purchasing.csv to {_outputDirectory}"
+            : $"Exported cutlist.csv to {_outputDirectory}";
     }
 
     private bool CanSaveRemnants() => Result?.TotalRemnants > 0;
@@ -343,6 +719,7 @@ public sealed class ResultsViewModel : ObservableObject
 
     private static ImmutableArray<StockResultView> BuildStocks(
         PrototypeResult? result,
+        CutAngleDisplayMode angleDisplayMode,
         Action<string, int> inspectStockIn3D)
     {
         if (result is null)
@@ -373,18 +750,7 @@ public sealed class ResultsViewModel : ObservableObject
                     stockLengthMm,
                     BarWidth);
 
-                var placements = ImmutableArray.CreateBuilder<PlacementLine>(rows.Length);
-                foreach (PlacedRow row in rows)
-                {
-                    placements.Add(new PlacementLine(
-                        row.InstanceId,
-                        Mm(row.LengthMm),
-                        FormatCut(row.LeftEnd),
-                        FormatCut(row.RightEnd),
-                        Mm(row.StartMm),
-                        Mm(row.StartMm + row.LengthMm),
-                        row.CommonCutPartnerId is null ? string.Empty : "shared"));
-                }
+                ImmutableArray<PlacementLine> placements = BuildPlacements(rows, angleDisplayMode);
 
                 double used = rows.Sum(p => p.LengthMm);
                 string meta = string.Create(CultureInfo.InvariantCulture,
@@ -416,7 +782,7 @@ public sealed class ResultsViewModel : ObservableObject
                     meta,
                     FormatRemnantSummary(stock, result.Settings),
                     StockBarItem.FromSegments(segments),
-                    placements.ToImmutable(),
+                    placements,
                     startGapWidth,
                     rightClampX,
                     rightClampWidth,
@@ -429,8 +795,34 @@ public sealed class ResultsViewModel : ObservableObject
         return stocks.ToImmutable();
     }
 
-    private static string FormatCut(EndCutDto? end) =>
-        end is null ? "—" : end.Describe();
+    private static ImmutableArray<PlacementLine> BuildPlacements(
+        PlacedRow[] rows,
+        CutAngleDisplayMode angleDisplayMode)
+    {
+        var placements = ImmutableArray.CreateBuilder<PlacementLine>(rows.Length);
+        foreach (PlacedRow row in rows)
+        {
+            placements.Add(new PlacementLine(
+                row.InstanceId,
+                Mm(row.LengthMm),
+                FormatCut(row.LeftEnd, angleDisplayMode),
+                FormatCut(row.RightEnd, angleDisplayMode),
+                Mm(row.StartMm),
+                Mm(row.StartMm + row.LengthMm),
+                row.CommonCutPartnerId is null ? string.Empty : "shared"));
+        }
+
+        return placements.ToImmutable();
+    }
+
+    private static string FormatCut(EndCutDto? end, CutAngleDisplayMode mode) =>
+        end is null ? "—" : end.Describe(mode);
+
+    private string FormatCurrency(double value) =>
+        string.Create(CultureInfo.InvariantCulture, $"{EffectiveCurrency}{value:F2}");
+
+    private static string FormatKg(double value) =>
+        string.Create(CultureInfo.InvariantCulture, $"{value:F2} kg");
 
     private static string FormatRemnantSummary(StockRow stock, PrototypeRunSettings settings)
     {

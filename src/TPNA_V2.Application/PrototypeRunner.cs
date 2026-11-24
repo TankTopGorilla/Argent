@@ -515,6 +515,7 @@ public static class PrototypeRunner
 
         double capacity = outcome.Result.Stocks.Sum(s => job.Settings.UsableLengthFor(s.StockLengthMm));
         double utilization = capacity <= 0 ? 0 : used / capacity;
+        double crossSectionAreaMm2 = MaterialEstimator.ComputeCrossSectionAreaMm2(job.CrossSection.Dimensions);
 
         return new JobReport(
             job.Id.Value,
@@ -523,7 +524,8 @@ public static class PrototypeRunner
             outcome.Unplaced,
             utilization,
             outcome.Result.ConsumedByLength,
-            strategyComparisons);
+            strategyComparisons,
+            CrossSectionAreaMm2: crossSectionAreaMm2);
     }
 
     /// <summary>

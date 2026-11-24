@@ -14,7 +14,7 @@ public sealed class ShellViewModelTests : IDisposable
         Path.Combine(Path.GetTempPath(), "tpna-desktop-shell-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public void WriteRunOutputs_writes_plan_json_report_md_and_report_html()
+    public void WriteRunOutputs_writes_plan_json_report_md_report_html_labels_html_and_cutlist_csv()
     {
         string outDir = Path.Combine(_directory, "out");
         PrototypeResult result = ResultsFixture.Create();
@@ -24,13 +24,19 @@ public sealed class ShellViewModelTests : IDisposable
         string planPath = Path.Combine(outDir, "plan.json");
         string mdPath = Path.Combine(outDir, "report.md");
         string htmlPath = Path.Combine(outDir, "report.html");
+        string labelsPath = Path.Combine(outDir, "labels.html");
+        string cutListPath = Path.Combine(outDir, "cutlist.csv");
 
         Assert.True(File.Exists(planPath), "plan.json should be written");
         Assert.True(File.Exists(mdPath), "report.md should be written");
         Assert.True(File.Exists(htmlPath), "report.html should be written");
+        Assert.True(File.Exists(labelsPath), "labels.html should be written");
+        Assert.True(File.Exists(cutListPath), "cutlist.csv should be written");
         Assert.True(new FileInfo(planPath).Length > 0);
         Assert.True(new FileInfo(mdPath).Length > 0);
         Assert.True(new FileInfo(htmlPath).Length > 0);
+        Assert.True(new FileInfo(labelsPath).Length > 0);
+        Assert.True(new FileInfo(cutListPath).Length > 0);
     }
 
     [Fact]
@@ -238,6 +244,72 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.Equal(1, shell.Setup.SavedRemnantCount);
         Assert.True(shell.Setup.HasSavedRemnants);
         Assert.Contains("1 saved remnant", shell.Setup.SavedRemnantsSummary);
+    }
+
+    [Fact]
+    public async Task Material_and_angle_preferences_survive_setup_snapshot_and_persist_from_results()
+    {
+        string partsDir = Path.Combine(_directory, "parts");
+        string outDir = Path.Combine(_directory, "out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(partsDir);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsDir,
+            OutputDirectory: outDir,
+            CutAngleDisplay: CutAngleDisplayMode.SawSetting,
+            MaterialKey: "al6061",
+            MaterialDensityKgPerM3: 2700,
+            PricingMode: MaterialPricingMode.PerMeter,
+            MaterialUnitPrice: 14.5,
+            CurrencySymbol: "€"));
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => Task.FromResult(ResultsFixture.Create()),
+            settingsPath: settingsPath);
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Results)
+            {
+                completion.TrySetResult(true);
+            }
+        };
+
+        // Initial load restores preferences.
+        Assert.Equal(CutAngleDisplayMode.SawSetting, shell.Results.AngleDisplayMode);
+        Assert.Equal("al6061", shell.Results.SelectedMaterialKey);
+        Assert.Equal(2700, shell.Results.DensityKgPerM3);
+        Assert.Equal(MaterialPricingMode.PerMeter, shell.Results.PricingMode);
+        Assert.Equal(14.5, shell.Results.UnitPrice);
+        Assert.Equal("€", shell.Results.CurrencySymbol);
+
+        // Running from Setup triggers Snapshot() and RecordCompletedRun() without wiping saved preferences.
+        shell.Setup.KerfMm = 2.0;
+        shell.Setup.RunCommand.Execute(null);
+        Task finished = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(completion.Task, finished);
+
+        AppSettings afterRun = AppSettingsStore.LoadFrom(settingsPath);
+        Assert.Equal(CutAngleDisplayMode.SawSetting, afterRun.CutAngleDisplay);
+        Assert.Equal("al6061", afterRun.MaterialKey);
+        Assert.Equal(2700, afterRun.MaterialDensityKgPerM3);
+        Assert.Equal(MaterialPricingMode.PerMeter, afterRun.PricingMode);
+        Assert.Equal(14.5, afterRun.MaterialUnitPrice);
+        Assert.Equal("€", afterRun.CurrencySymbol);
+
+        // Changing preferences on Results persists them to settings.json.
+        shell.Results.AngleDisplayMode = CutAngleDisplayMode.Both;
+        shell.Results.SelectedMaterialKey = "ss304";
+        shell.Results.UnitPrice = 6.25;
+
+        AppSettings afterResultsEdit = AppSettingsStore.LoadFrom(settingsPath);
+        Assert.Equal(CutAngleDisplayMode.Both, afterResultsEdit.CutAngleDisplay);
+        Assert.Equal("ss304", afterResultsEdit.MaterialKey);
+        Assert.Equal(7930, afterResultsEdit.MaterialDensityKgPerM3);
+        Assert.Equal(6.25, afterResultsEdit.MaterialUnitPrice);
     }
 
     public void Dispose()

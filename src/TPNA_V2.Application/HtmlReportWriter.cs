@@ -22,18 +22,25 @@ public static class HtmlReportWriter
     };
 
     /// <summary>Writes report.html next to the Markdown report. Returns the path.</summary>
-    public static string Write(PrototypeResult result, string outputDirectory)
+    public static string Write(
+        PrototypeResult result,
+        string outputDirectory,
+        CutAngleDisplayMode angleMode = CutAngleDisplayMode.NormalVsAxis,
+        MaterialEstimate? estimate = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
         Directory.CreateDirectory(outputDirectory);
 
         string path = Path.Combine(outputDirectory, "report.html");
-        File.WriteAllText(path, Html(result), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.WriteAllText(path, Html(result, angleMode, estimate), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return path;
     }
 
-    private static string Html(PrototypeResult result)
+    private static string Html(
+        PrototypeResult result,
+        CutAngleDisplayMode angleMode,
+        MaterialEstimate? estimate)
     {
         PrototypeRunSettings settings = result.Settings;
         var sb = new StringBuilder(16 * 1024);
@@ -83,12 +90,7 @@ public static class HtmlReportWriter
         }
         else
         {
-            El(sb,
-                "<p class=\"convention\">Cut angles are the measured cut-plane normal against the " +
-                "tube axis (normal-vs-axis), in degrees: 0° is a square end and 45° is a 45° miter. " +
-                "They are not deviation from square and not the saw's own setting " +
-                "(saw = 90° - normal). A cut marked <em>shared</em> is one saw cut that produces " +
-                "both faces.</p>");
+            El(sb, ConventionParagraph(angleMode));
 
             int section = 0;
             foreach (JobReport job in result.Jobs)
@@ -96,10 +98,13 @@ public static class HtmlReportWriter
                 foreach (StockRow stock in job.Stocks)
                 {
                     section++;
-                    AppendStock(sb, job, stock, settings, section);
+                    AppendStock(sb, job, stock, settings, section, angleMode);
                 }
             }
         }
+
+        if (estimate is not null)
+            AppendMaterialSummary(sb, estimate);
 
         AppendAttention(sb, result);
         El(sb, "</main>");
@@ -112,7 +117,12 @@ public static class HtmlReportWriter
     }
 
     private static void AppendStock(
-        StringBuilder sb, JobReport job, StockRow stock, PrototypeRunSettings settings, int section)
+        StringBuilder sb,
+        JobReport job,
+        StockRow stock,
+        PrototypeRunSettings settings,
+        int section,
+        CutAngleDisplayMode angleMode)
     {
         // A mixed rack draws each bar to its own length; a single-length plan is unchanged.
         double stockLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : settings.StockLengthMm;
@@ -182,7 +192,7 @@ public static class HtmlReportWriter
 
         El(sb, "</svg>");
 
-        AppendCutTable(sb, stock, rows, settings, stockLength);
+        AppendCutTable(sb, stock, rows, settings, stockLength, angleMode);
 
         El(sb, "<ol class=\"placements\">");
         foreach (PlacedRow row in rows)
@@ -202,7 +212,12 @@ public static class HtmlReportWriter
     /// renderings of one <see cref="PrototypeResult"/>.
     /// </summary>
     private static void AppendCutTable(
-        StringBuilder sb, StockRow stock, PlacedRow[] rows, PrototypeRunSettings settings, double stockLength)
+        StringBuilder sb,
+        StockRow stock,
+        PlacedRow[] rows,
+        PrototypeRunSettings settings,
+        double stockLength,
+        CutAngleDisplayMode angleMode)
     {
         El(sb, "<table class=\"cuts\">");
         El(sb, "<caption>Cut schedule, left to right</caption>");
@@ -216,8 +231,8 @@ public static class HtmlReportWriter
             PlacedRow row = rows[i];
             El(sb,
                 $"<tr><td>{Int(i + 1)}</td><td>{Escape(row.InstanceId)}</td><td>{Mm3(row.LengthMm)}</td>" +
-                $"<td>{CutCell(row.LeftEnd, row.CommonCutPartnerId)}</td>" +
-                $"<td>{CutCell(row.RightEnd, null)}</td>" +
+                $"<td>{CutCell(row.LeftEnd, row.CommonCutPartnerId, angleMode)}</td>" +
+                $"<td>{CutCell(row.RightEnd, null, angleMode)}</td>" +
                 $"<td>{Mm3(row.StartMm)}</td><td>{Mm3(row.StartMm + row.LengthMm)}</td></tr>");
         }
 
@@ -240,12 +255,94 @@ public static class HtmlReportWriter
     /// One cut cell. An end that was never recorded is a review item, never a square end; a
     /// merged boundary names its partner and says that one cut serves both faces.
     /// </summary>
-    private static string CutCell(EndCutDto? end, string? commonCutPartnerId)
+    private static string CutCell(EndCutDto? end, string? commonCutPartnerId, CutAngleDisplayMode angleMode)
     {
-        string text = Escape((end ?? EndCutDto.Unknown).Describe());
+        string text = Escape((end ?? EndCutDto.Unknown).Describe(angleMode));
         return commonCutPartnerId is null
             ? text
             : text + $" · shared with {Escape(commonCutPartnerId)} (one saw cut produces both faces)";
+    }
+
+    private static string ConventionParagraph(CutAngleDisplayMode angleMode) => angleMode switch
+    {
+        CutAngleDisplayMode.NormalVsAxis =>
+            "<p class=\"convention\">Cut angles are the measured cut-plane normal against the " +
+            "tube axis (normal-vs-axis), in degrees: 0° is a square end and 45° is a 45° miter. " +
+            "They are not deviation from square and not the saw's own setting " +
+            "(saw = 90° - normal). A cut marked <em>shared</em> is one saw cut that produces " +
+            "both faces.</p>",
+        CutAngleDisplayMode.SawSetting =>
+            "<p class=\"convention\">Cut angles are shown as saw-setting degrees " +
+            "(saw = 90° - normal): 90° is a square end and 45° is a 45° miter. " +
+            "A cut marked <em>shared</em> is one saw cut that produces both faces.</p>",
+        CutAngleDisplayMode.Both =>
+            "<p class=\"convention\">Cut angles show both the measured cut-plane normal against the " +
+            "tube axis (normal-vs-axis: 0° is square) and the saw's own setting " +
+            "(saw = 90° - normal: 90° is square). A cut marked <em>shared</em> is one saw cut that " +
+            "produces both faces.</p>",
+        _ => throw new ArgumentOutOfRangeException(nameof(angleMode), angleMode, "Unknown cut angle display mode."),
+    };
+
+    private static void AppendMaterialSummary(StringBuilder sb, MaterialEstimate estimate)
+    {
+        MaterialSpec spec = estimate.Spec;
+        MaterialPreset preset = MaterialEstimator.FindPreset(spec.MaterialKey);
+        string materialName = string.Equals(preset.Key, "custom", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(spec.MaterialKey)
+            && !string.Equals(spec.MaterialKey, "custom", StringComparison.OrdinalIgnoreCase)
+                ? spec.MaterialKey
+                : preset.DisplayName;
+        string unitSuffix = spec.PricingMode == MaterialPricingMode.PerKg ? "kg" : "m";
+        string currency = string.IsNullOrWhiteSpace(spec.CurrencySymbol) ? "$" : spec.CurrencySymbol;
+
+        El(sb, "<section class=\"material\">");
+        El(sb, "<h2>Material &amp; Purchasing Summary</h2>");
+        El(sb,
+            "<p class=\"meta\">" +
+            $"material: {Escape(materialName)} · density: {Mm(spec.DensityKgPerM3)} kg/m³ · " +
+            $"unit price: {Escape(currency)}{F2(spec.UnitPrice)}/{unitSuffix}</p>");
+
+        El(sb, "<ul class=\"totals material-totals\">");
+        El(sb, $"<li>purchased length: <b>{F2(estimate.TotalPurchasedLengthM)} m</b></li>");
+        El(sb, $"<li>purchased weight: <b>{F2(estimate.TotalPurchasedWeightKg)} kg</b></li>");
+        El(sb, $"<li>net parts: <b>{F2(estimate.NetPartWeightKg)} kg</b></li>");
+        El(sb, $"<li>remnants: <b>{F2(estimate.RemnantWeightKg)} kg</b></li>");
+        El(sb, $"<li>scrap: <b>{F2(estimate.ScrapWeightKg)} kg</b></li>");
+        El(sb, $"<li>total cost: <b>{Escape(currency)}{F2(estimate.TotalCost)}</b></li>");
+        El(sb, $"<li>scrap cost: <b>{Escape(currency)}{F2(estimate.ScrapCost)}</b></li>");
+        El(sb, "</ul>");
+
+        if (estimate.PurchasingLines.IsDefaultOrEmpty)
+        {
+            El(sb, "<p class=\"none\">No stock bars required.</p>");
+        }
+        else
+        {
+            El(sb, "<table class=\"cuts purchasing\">");
+            El(sb, "<caption>Stock bars to purchase</caption>");
+            El(sb,
+                "<thead><tr><th>Cross-section</th><th>Stock length (mm)</th><th>Bars</th>" +
+                "<th>Total length (m)</th><th>Single bar (kg)</th><th>Total weight (kg)</th>" +
+                "<th>Estimated cost</th></tr></thead>");
+            El(sb, "<tbody>");
+
+            foreach (PurchasingLine line in estimate.PurchasingLines)
+            {
+                El(sb,
+                    $"<tr><td>{Escape(line.CrossSection)}</td>" +
+                    $"<td>{Mm(line.StockLengthMm)}</td>" +
+                    $"<td>{Int(line.BarCount)}</td>" +
+                    $"<td>{F3(line.TotalLengthM)}</td>" +
+                    $"<td>{F3(line.SingleBarWeightKg)}</td>" +
+                    $"<td>{F3(line.TotalWeightKg)}</td>" +
+                    $"<td>{Escape(currency)}{F2(line.EstimatedCost)}</td></tr>");
+            }
+
+            El(sb, "</tbody>");
+            El(sb, "</table>");
+        }
+
+        El(sb, "</section>");
     }
 
     private static void AppendAttention(StringBuilder sb, PrototypeResult result)
@@ -335,6 +432,10 @@ public static class HtmlReportWriter
 
     private static string F1(double value) => value.ToString("F1", CultureInfo.InvariantCulture);
 
+    private static string F2(double value) => value.ToString("F2", CultureInfo.InvariantCulture);
+
+    private static string F3(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
+
     private static string Mm(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
     private static string Mm3(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
@@ -409,6 +510,8 @@ public static class HtmlReportWriter
                                        text-align: left; vertical-align: top; }
         table.cuts th { color: #555; font-weight: 600; }
         .remnant { margin: 0 0 .5rem; color: #333; font-variant-numeric: tabular-nums; }
+        .material { margin-top: 2rem; border-top: 1px solid #ddd; padding-top: .5rem; break-inside: avoid; }
+        .material-totals { border-bottom: none; padding-bottom: .5rem; }
         .attention { margin-top: 2rem; border-top: 1px solid #ddd; padding-top: .5rem; }
         .attention ul { margin: .25rem 0 0; padding-left: 1.25rem; }
         .none { color: #555; }

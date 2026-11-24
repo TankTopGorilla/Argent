@@ -59,7 +59,8 @@ public sealed record JobReport(
     ImmutableArray<UnplacedPart> Unplaced,
     double Utilization,
     ImmutableArray<StockConsumption> Consumed = default,
-    ImmutableArray<StrategySummary> StrategyComparisons = default);
+    ImmutableArray<StrategySummary> StrategyComparisons = default,
+    double? CrossSectionAreaMm2 = null);
 
 /// <summary>One definition through the binding gate.</summary>
 /// <remarks>

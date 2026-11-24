@@ -56,6 +56,12 @@ public sealed class SetupViewModel : ObservableObject
     private bool _allowCommonCuts;
     private bool _previewMesh;
     private bool _isRunning;
+    private CutAngleDisplayMode _cutAngleDisplay;
+    private string _materialKey;
+    private double _materialDensityKgPerM3;
+    private MaterialPricingMode _pricingMode;
+    private double _materialUnitPrice;
+    private string _currencySymbol;
     private RecentJob[] _recentJobs;
     private RecentJob[] _recentJobItems;
     private ImmutableArray<RemnantStockItem> _savedRemnants = ImmutableArray<RemnantStockItem>.Empty;
@@ -98,6 +104,24 @@ public sealed class SetupViewModel : ObservableObject
         _objective = defaults.Objective;
         _allowCommonCuts = defaults.CommonCuts;
         _previewMesh = defaults.PreviewMesh;
+        _cutAngleDisplay = Enum.IsDefined(defaults.CutAngleDisplay)
+            ? defaults.CutAngleDisplay
+            : CutAngleDisplayMode.NormalVsAxis;
+        _materialKey = string.IsNullOrWhiteSpace(defaults.MaterialKey)
+            ? MaterialEstimator.DefaultMaterialKey
+            : defaults.MaterialKey;
+        _materialDensityKgPerM3 = double.IsFinite(defaults.MaterialDensityKgPerM3) && defaults.MaterialDensityKgPerM3 >= 0
+            ? defaults.MaterialDensityKgPerM3
+            : MaterialEstimator.DefaultDensityKgPerM3;
+        _pricingMode = defaults.PricingMode is MaterialPricingMode.PerKg or MaterialPricingMode.PerMeter
+            ? defaults.PricingMode
+            : MaterialPricingMode.PerKg;
+        _materialUnitPrice = double.IsFinite(defaults.MaterialUnitPrice) && defaults.MaterialUnitPrice >= 0
+            ? defaults.MaterialUnitPrice
+            : 0;
+        _currencySymbol = string.IsNullOrEmpty(defaults.CurrencySymbol)
+            ? "$"
+            : defaults.CurrencySymbol;
         _recentJobs = defaults.RecentJobs ?? Array.Empty<RecentJob>();
         _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
         _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
@@ -797,6 +821,39 @@ public sealed class SetupViewModel : ObservableObject
         _persist?.Invoke(next);
     }
 
+    /// <summary>Saved cut-angle display preference preserved across runs and restarts.</summary>
+    public CutAngleDisplayMode CutAngleDisplay => _cutAngleDisplay;
+
+    /// <summary>Saved material &amp; pricing specification preserved across runs and restarts.</summary>
+    public MaterialSpec MaterialSpec => new(
+        _materialKey,
+        _materialDensityKgPerM3,
+        _pricingMode,
+        _materialUnitPrice,
+        _currencySymbol);
+
+    /// <summary>Updates remembered results-screen preferences and persists them to settings.</summary>
+    public void UpdateResultsPreferences(CutAngleDisplayMode angleDisplay, MaterialSpec materialSpec)
+    {
+        ArgumentNullException.ThrowIfNull(materialSpec);
+
+        _cutAngleDisplay = angleDisplay;
+        _materialKey = string.IsNullOrWhiteSpace(materialSpec.MaterialKey)
+            ? MaterialEstimator.DefaultMaterialKey
+            : materialSpec.MaterialKey;
+        _materialDensityKgPerM3 = double.IsFinite(materialSpec.DensityKgPerM3) && materialSpec.DensityKgPerM3 >= 0
+            ? materialSpec.DensityKgPerM3
+            : MaterialEstimator.DefaultDensityKgPerM3;
+        _pricingMode = materialSpec.PricingMode;
+        _materialUnitPrice = double.IsFinite(materialSpec.UnitPrice) && materialSpec.UnitPrice >= 0
+            ? materialSpec.UnitPrice
+            : 0;
+        _currencySymbol = string.IsNullOrEmpty(materialSpec.CurrencySymbol)
+            ? "$"
+            : materialSpec.CurrencySymbol;
+        _persist?.Invoke(Snapshot());
+    }
+
     /// <summary>The settings file view of the fields, carrying the history the session loaded.</summary>
     private AppSettings Snapshot() => new(
         PartsDirectory: PartsDirectory,
@@ -814,7 +871,13 @@ public sealed class SetupViewModel : ObservableObject
         SavedParts: SavedPartsSnapshot(),
         AssemblyMultiplier: _importedParts?.AssemblyMultiplier ?? 1,
         Objective: Objective,
-        ProfileStockRacks: BuildProfileStockRacks())
+        ProfileStockRacks: BuildProfileStockRacks(),
+        CutAngleDisplay: _cutAngleDisplay,
+        MaterialKey: _materialKey,
+        MaterialDensityKgPerM3: _materialDensityKgPerM3,
+        PricingMode: _pricingMode,
+        MaterialUnitPrice: _materialUnitPrice,
+        CurrencySymbol: _currencySymbol)
     {
         RecentJobs = _recentJobs,
     };

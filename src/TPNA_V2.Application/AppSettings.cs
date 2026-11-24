@@ -50,7 +50,13 @@ public sealed record AppSettings(
     int AssemblyMultiplier = 1,
     NestObjective Objective = NestObjective.MinimizeStocks,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<ProfileStockRack> ProfileStockRacks = default)
+    ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
+    CutAngleDisplayMode CutAngleDisplay = CutAngleDisplayMode.NormalVsAxis,
+    string MaterialKey = "s235",
+    double MaterialDensityKgPerM3 = 7850,
+    MaterialPricingMode PricingMode = MaterialPricingMode.PerKg,
+    double MaterialUnitPrice = 0,
+    string CurrencySymbol = "$")
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -98,6 +104,12 @@ public sealed record AppSettings(
         && PreviewMesh == other.PreviewMesh
         && AssemblyMultiplier == other.AssemblyMultiplier
         && Objective == other.Objective
+        && CutAngleDisplay == other.CutAngleDisplay
+        && MaterialKey == other.MaterialKey
+        && MaterialDensityKgPerM3.Equals(other.MaterialDensityKgPerM3)
+        && PricingMode == other.PricingMode
+        && MaterialUnitPrice.Equals(other.MaterialUnitPrice)
+        && CurrencySymbol == other.CurrencySymbol
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
@@ -108,6 +120,8 @@ public sealed record AppSettings(
         int hash = HashCode.Combine(
             PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier, Objective);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
+        hash = unchecked((hash * 31) + HashCode.Combine(
+            CutAngleDisplay, MaterialKey, MaterialDensityKgPerM3, PricingMode, MaterialUnitPrice, CurrencySymbol));
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {
             hash = unchecked((hash * 31) + batch.GetHashCode());
@@ -145,6 +159,8 @@ public static class AppSettingsStore
             new SavedPartEntryArrayConverter(),
             new ProfileStockRackArrayConverter(),
             new NestObjectiveJsonConverter(),
+            new CutAngleDisplayModeJsonConverter(),
+            new MaterialPricingModeJsonConverter(),
         },
     };
 
@@ -157,6 +173,8 @@ public static class AppSettingsStore
             new SavedPartEntryArrayConverter(),
             new ProfileStockRackArrayConverter(),
             new NestObjectiveJsonConverter(),
+            new CutAngleDisplayModeJsonConverter(),
+            new MaterialPricingModeJsonConverter(),
         },
     };
 
@@ -175,11 +193,16 @@ public static class AppSettingsStore
             AppSettings settings =
                 JsonSerializer.Deserialize<AppSettings>(json, ReadOptions) ?? new AppSettings();
 
-            // A hand-edited or half-written file can name the history as null; treat it as empty
-            // so callers can append without a null check of their own.
-            return settings.RecentJobs is null
-                ? settings with { RecentJobs = Array.Empty<RecentJob>() }
-                : settings;
+            // A hand-edited or half-written file can name optional reference keys as null; normalize
+            // them to safe defaults so callers can read without defensive null checks.
+            if (settings.RecentJobs is null)
+                settings = settings with { RecentJobs = Array.Empty<RecentJob>() };
+            if (settings.MaterialKey is null)
+                settings = settings with { MaterialKey = MaterialEstimator.DefaultMaterialKey };
+            if (settings.CurrencySymbol is null)
+                settings = settings with { CurrencySymbol = "$" };
+
+            return settings;
         }
         catch (Exception)
         {
@@ -350,6 +373,144 @@ internal sealed class NestObjectiveJsonConverter : JsonConverter<NestObjective>
 
     public override void Write(
         Utf8JsonWriter writer, NestObjective value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.ToString());
+    }
+}
+
+/// <summary>
+/// Safe string/integer/null JSON converter for <see cref="CutAngleDisplayMode"/>.
+/// </summary>
+internal sealed class CutAngleDisplayModeJsonConverter : JsonConverter<CutAngleDisplayMode>
+{
+    public static bool TryParse(string? raw, out CutAngleDisplayMode mode)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            mode = CutAngleDisplayMode.NormalVsAxis;
+            return false;
+        }
+
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "normalvsaxis":
+            case "normal-vs-axis":
+            case "normal":
+                mode = CutAngleDisplayMode.NormalVsAxis;
+                return true;
+
+            case "sawsetting":
+            case "saw-setting":
+            case "saw":
+                mode = CutAngleDisplayMode.SawSetting;
+                return true;
+
+            case "both":
+                mode = CutAngleDisplayMode.Both;
+                return true;
+
+            default:
+                mode = CutAngleDisplayMode.NormalVsAxis;
+                return false;
+        }
+    }
+
+    public override CutAngleDisplayMode Read(
+        ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+            return CutAngleDisplayMode.NormalVsAxis;
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string? text = reader.GetString();
+            if (TryParse(text, out CutAngleDisplayMode parsed))
+                return parsed;
+
+            throw new JsonException($"Unknown CutAngleDisplayMode value '{text}'.");
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
+        {
+            if (num is >= (int)CutAngleDisplayMode.NormalVsAxis and <= (int)CutAngleDisplayMode.Both)
+                return (CutAngleDisplayMode)num;
+
+            throw new JsonException($"Unknown CutAngleDisplayMode numeric value {num}.");
+        }
+
+        throw new JsonException("CutAngleDisplayMode must be a string or integer.");
+    }
+
+    public override void Write(
+        Utf8JsonWriter writer, CutAngleDisplayMode value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.ToString());
+    }
+}
+
+/// <summary>
+/// Safe string/integer/null JSON converter for <see cref="MaterialPricingMode"/>.
+/// </summary>
+internal sealed class MaterialPricingModeJsonConverter : JsonConverter<MaterialPricingMode>
+{
+    public static bool TryParse(string? raw, out MaterialPricingMode mode)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            mode = MaterialPricingMode.PerKg;
+            return false;
+        }
+
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "perkg":
+            case "per-kg":
+            case "kg":
+                mode = MaterialPricingMode.PerKg;
+                return true;
+
+            case "permeter":
+            case "per-meter":
+            case "per-m":
+            case "meter":
+            case "m":
+                mode = MaterialPricingMode.PerMeter;
+                return true;
+
+            default:
+                mode = MaterialPricingMode.PerKg;
+                return false;
+        }
+    }
+
+    public override MaterialPricingMode Read(
+        ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+            return MaterialPricingMode.PerKg;
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string? text = reader.GetString();
+            if (TryParse(text, out MaterialPricingMode parsed))
+                return parsed;
+
+            throw new JsonException($"Unknown MaterialPricingMode value '{text}'.");
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
+        {
+            if (num is >= (int)MaterialPricingMode.PerKg and <= (int)MaterialPricingMode.PerMeter)
+                return (MaterialPricingMode)num;
+
+            throw new JsonException($"Unknown MaterialPricingMode numeric value {num}.");
+        }
+
+        throw new JsonException("MaterialPricingMode must be a string or integer.");
+    }
+
+    public override void Write(
+        Utf8JsonWriter writer, MaterialPricingMode value, JsonSerializerOptions options)
     {
         writer.WriteStringValue(value.ToString());
     }

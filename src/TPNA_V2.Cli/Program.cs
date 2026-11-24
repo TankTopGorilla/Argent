@@ -15,7 +15,7 @@ internal static class Program
     {
         "--parts", "--qty", "--stock", "--stock-batch", "--remnant-min",
         "--gap", "--start-gap", "--clamp",
-        "--strategy", "--objective", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
+        "--strategy", "--objective", "--angles", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
         "--kerf",
     };
 
@@ -73,9 +73,11 @@ internal static class Program
             PrototypeOptions options = ParseNest(rest);
             PrototypeResult result = await PrototypeRunner.RunAsync(options, CancellationToken.None);
             ReportWriter.Write(result, options.OutputDirectory);
-            // Same directory as report.md: the HTML is a rendering of the same result, never a
-            // second source of truth.
-            HtmlReportWriter.Write(result, options.OutputDirectory);
+            // Same directory as report.md: HTML, labels, and CSV are renderings of the same result,
+            // never a second source of truth.
+            HtmlReportWriter.Write(result, options.OutputDirectory, options.CutAngleDisplay);
+            LabelsReportWriter.Write(result, options.OutputDirectory, options.CutAngleDisplay);
+            CsvReportWriter.WriteAll(result, options.OutputDirectory, options.CutAngleDisplay);
 
             Console.WriteLine(
                 $"stocks={result.TotalStocks} unplaced={result.TotalUnplaced} blocked={result.TotalBlocked} " +
@@ -170,6 +172,10 @@ internal static class Program
             ? ParseObjective(objRaw)
             : NestObjective.MinimizeStocks;
 
+        CutAngleDisplayMode cutAngleDisplay = values.TryGetValue("--angles", out string? anglesRaw)
+            ? ParseAngles(anglesRaw)
+            : CutAngleDisplayMode.NormalVsAxis;
+
         return new PrototypeOptions(
             PartsDirectory: Path.GetFullPath(Required("--parts")),
             StockLengthMm: batches.IsDefaultOrEmpty ? Number("--stock", 6000) : batches.Max(b => b.LengthMm),
@@ -186,7 +192,8 @@ internal static class Program
             StockBatches: batches,
             RemnantThresholdMm: remnantMin,
             Quantities: quantityOverrides,
-            Objective: objective);
+            Objective: objective,
+            CutAngleDisplay: cutAngleDisplay);
     }
 
     private static NestObjective ParseObjective(string raw) =>
@@ -196,6 +203,16 @@ internal static class Program
             "max-remnant" or "maximize-longest-remnant" or "maximizelongestremnant" => NestObjective.MaximizeLongestRemnant,
             _ => throw new ArgumentException(
                 $"--objective must be minimize-stocks or max-remnant (got '{raw}')"),
+        };
+
+    private static CutAngleDisplayMode ParseAngles(string raw) =>
+        raw.Trim().ToLowerInvariant() switch
+        {
+            "normal" or "normal-vs-axis" or "normalvsaxis" => CutAngleDisplayMode.NormalVsAxis,
+            "saw" or "saw-setting" or "sawsetting" => CutAngleDisplayMode.SawSetting,
+            "both" => CutAngleDisplayMode.Both,
+            _ => throw new ArgumentException(
+                $"--angles must be normal, saw, or both (got '{raw}')"),
         };
 
     /// <summary>
@@ -348,6 +365,7 @@ internal static class Program
               --common-cuts <bool>     share one cut between square-ended neighbours (default false)
               --strategy <name>        ffd | best-fit | random | auto (default best-fit)
               --objective <name>       minimize-stocks | max-remnant (default minimize-stocks)
+              --angles <mode>          normal | saw | both cut angle display (default normal)
               --format <STEP|IGES>     input format (default STEP)
               --worker <exe>           recognition worker (default: repo Release build)
               --timeout <seconds>      per-batch worker budget (default 900)

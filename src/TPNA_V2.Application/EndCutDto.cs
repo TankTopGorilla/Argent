@@ -4,6 +4,18 @@ using TPNA_V2.Domain;
 
 namespace TPNA_V2.Application;
 
+/// <summary>
+/// How measured cut angles are rendered in operator reports, cut schedules, CSV exports, and labels.
+/// Measured angles are cut-plane normal against the tube axis (0° = square, 45° = 45° miter);
+/// saw setting is the complement <c>90° − normal</c> (90° = square, 45° = 45° miter).
+/// </summary>
+public enum CutAngleDisplayMode
+{
+    NormalVsAxis = 0,
+    SawSetting = 1,
+    Both = 2,
+}
+
 /// <summary>One planar cut-face region of a reported end (normal-vs-axis degrees, mm²).</summary>
 public sealed record CutFaceDto(double NormalAngleDeg, double AreaMm2);
 
@@ -65,6 +77,46 @@ public sealed record EndCutDto(
     /// travels inside <c>plan.json</c>'s warnings as well as the report and must be self-contained.
     /// </summary>
     public string DescribeWithUnit() => Describe(unit: true);
+
+    /// <summary>
+    /// Formats this end cut using the requested operator angle convention (<see cref="CutAngleDisplayMode"/>).
+    /// <see cref="CutAngleDisplayMode.NormalVsAxis"/> delegates directly to <see cref="Describe()"/>.
+    /// </summary>
+    public string Describe(CutAngleDisplayMode mode) => mode switch
+    {
+        CutAngleDisplayMode.NormalVsAxis => Describe(unit: false),
+        CutAngleDisplayMode.SawSetting => DescribeSawSetting(),
+        CutAngleDisplayMode.Both => DescribeBoth(),
+        _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown cut angle display mode."),
+    };
+
+    private string DescribeSawSetting() => Kind switch
+    {
+        SquareKind => "90° (Square)",
+        SimpleKind => NormalAngleDeg is { } angle
+            ? Format(90.0 - angle)
+            : "REVIEW: a simple end without its measured angle",
+        ComplexKind => Regions.IsDefaultOrEmpty
+            ? "REVIEW: a complex end without its regions"
+            : $"{Regions.Length} regions: " + string.Join(" / ", Regions.Select(r => Format(90.0 - r.NormalAngleDeg))),
+        ReviewRequiredKind => "REVIEW: " + (Reason ?? "no reason recorded"),
+        _ => "REVIEW: " + (Reason ?? $"unrecognised end-cut kind '{Kind}'"),
+    };
+
+    private string DescribeBoth() => Kind switch
+    {
+        SquareKind => "Square (saw 90°)",
+        SimpleKind => NormalAngleDeg is { } angle
+            ? $"{Format(angle)} (saw {Format(90.0 - angle)})"
+            : "REVIEW: a simple end without its measured angle",
+        ComplexKind => Regions.IsDefaultOrEmpty
+            ? "REVIEW: a complex end without its regions"
+            : $"{Regions.Length} regions: " + string.Join(
+                " / ",
+                Regions.Select(r => $"{Format(r.NormalAngleDeg)} (saw {Format(90.0 - r.NormalAngleDeg)})")),
+        ReviewRequiredKind => "REVIEW: " + (Reason ?? "no reason recorded"),
+        _ => "REVIEW: " + (Reason ?? $"unrecognised end-cut kind '{Kind}'"),
+    };
 
     private string Describe(bool unit) => Kind switch
     {

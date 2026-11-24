@@ -50,7 +50,7 @@ public sealed class ShellViewModel : ObservableObject
             SaveSettings,
             importParts,
             remnantsStorePath: _remnantsStorePath);
-        _results = new ResultsViewModel(null, remnantsStorePath: _remnantsStorePath);
+        _results = CreateResults(null, null);
         _results.InspectStockIn3DRequested += OnInspectStockIn3DRequested;
         _results.RemnantsSaved += OnRemnantsSaved;
         Preview = CreatePreview();
@@ -149,7 +149,7 @@ public sealed class ShellViewModel : ObservableObject
     {
         Setup.IsRunning = false;
         Setup.RecordCompletedRun(result.TotalStocks);
-        Results = new ResultsViewModel(result, Setup.OutputDirectory, remnantsStorePath: _remnantsStorePath);
+        Results = CreateResults(result, Setup.OutputDirectory);
         Export = CreateExport(result);
         Preview.Refresh();
         Current = Results;
@@ -228,11 +228,13 @@ public sealed class ShellViewModel : ObservableObject
         return result;
     }
 
-    /// <summary>Writes the run's deliverables (plan.json, report.md, report.html) to disk.</summary>
+    /// <summary>Writes the run's deliverables (plan.json, report.md, report.html, labels.html, cutlist.csv) to disk.</summary>
     internal static void WriteRunOutputs(PrototypeResult result, string outputDirectory)
     {
         ReportWriter.Write(result, outputDirectory);
         HtmlReportWriter.Write(result, outputDirectory);
+        LabelsReportWriter.Write(result, outputDirectory);
+        CsvReportWriter.WriteAll(result, outputDirectory);
     }
 
     /// <summary>
@@ -286,6 +288,14 @@ public sealed class ShellViewModel : ObservableObject
         () => PreviewMeshJson.Read(Path.Combine(Setup.OutputDirectory, PreviewMeshFormat.FileName)),
         () => Results.Result,
         _generatePreview);
+
+    private ResultsViewModel CreateResults(PrototypeResult? result, string? outputDirectory) => new(
+        result,
+        outputDirectory: outputDirectory,
+        remnantsStorePath: _remnantsStorePath,
+        initialAngleDisplayMode: Setup.CutAngleDisplay,
+        initialMaterialSpec: Setup.MaterialSpec,
+        onPreferencesChanged: Setup.UpdateResultsPreferences);
 
     private ExportViewModel CreateExport(PrototypeResult? result)
     {

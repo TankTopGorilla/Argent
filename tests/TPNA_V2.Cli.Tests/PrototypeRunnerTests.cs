@@ -127,13 +127,17 @@ public class PrototypeRunnerTests
             JobReport squareJob = result.Jobs.Single(j => j.CrossSection.Equals("RectangularTube 40x40x4", StringComparison.OrdinalIgnoreCase));
             JobReport rectJob = result.Jobs.Single(j => j.CrossSection.Equals("RectangularTube 60x40x4", StringComparison.OrdinalIgnoreCase));
 
-            // Square job must have used its 3000 mm per-profile rack.
+            // Square job must have used its 3000 mm per-profile rack and populated nominal area.
             Assert.Single(squareJob.Stocks);
             Assert.Equal(3000, squareJob.Stocks[0].StockLengthMm);
+            Assert.NotNull(squareJob.CrossSectionAreaMm2);
+            Assert.Equal(576.0, squareJob.CrossSectionAreaMm2!.Value, 6);
 
             // Rectangular job had no override so it fell back to the default 6000 mm stock.
             Assert.Single(rectJob.Stocks);
             Assert.Equal(6000, rectJob.Stocks[0].StockLengthMm);
+            Assert.NotNull(rectJob.CrossSectionAreaMm2);
+            Assert.Equal(736.0, rectJob.CrossSectionAreaMm2!.Value, 6);
 
             // Both jobs must carry 3 strategy comparison rows with exactly one marked IsSelected.
             foreach (JobReport job in result.Jobs)
