@@ -84,7 +84,7 @@ public static class ExportService
             .SelectMany(job => job.Stocks.Select(stock => new ExportStockDto(
                 stock.Index,
                 job.Id,
-                plan.StockLengthMm,
+                stock.StockLengthMm > 0 ? stock.StockLengthMm : plan.StockLengthMm,
                 stock.Placements.Select(p => new ExportItemDto(
                     p.InstanceId,
                     byDefinition[p.DefinitionId].SourcePath!,

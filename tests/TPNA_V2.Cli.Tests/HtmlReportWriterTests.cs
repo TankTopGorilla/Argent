@@ -190,6 +190,48 @@ public class HtmlReportWriterTests
         });
     }
 
+    [Fact]
+    public void Overall_utilization_sums_per_stock_lengths_on_a_mixed_length_rack()
+    {
+        // One 3000 mm bar with 2700 mm placed + one 6000 mm bar with 4500 mm placed:
+        // used = 7200 mm, true capacity = 3000 + 6000 = 9000 mm -> 80.0 %.
+        // Using settings.StockLengthMm (6000) * 2 = 12000 mm would wrongly report 60.0 %.
+        var stock1 = new StockRow(
+            1,
+            ImmutableArray.Create(new PlacedRow("A#1", "A", 2700, 0)),
+            WasteMm: 300,
+            CommonCutCount: 0,
+            RemnantMm: 300,
+            StockLengthMm: 3000);
+        var stock2 = new StockRow(
+            2,
+            ImmutableArray.Create(new PlacedRow("B#1", "B", 4500, 0)),
+            WasteMm: 1500,
+            CommonCutCount: 0,
+            RemnantMm: 1500,
+            StockLengthMm: 6000);
+
+        var job = new JobReport(
+            "J1",
+            "RectangularTube 40x40x4",
+            ImmutableArray.Create(stock1, stock2),
+            ImmutableArray<UnplacedPart>.Empty,
+            Utilization: 7200.0 / 9000.0);
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        WithReport(result, (_, html) =>
+        {
+            Assert.Contains("<li>utilization: <b>80.0 %</b></li>", html);
+            Assert.DoesNotContain("<li>utilization: <b>60.0 %</b></li>", html);
+        });
+    }
+
     private static int CountOccurrences(string text, string needle)
     {
         int count = 0;

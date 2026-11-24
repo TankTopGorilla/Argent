@@ -1,4 +1,7 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.ViewModels;
@@ -117,6 +120,199 @@ public sealed class ResultsViewModelTests
         Assert.Empty(vm.Stocks);
         Assert.Equal("0.0%", Value(vm, "Utilization"));
         Assert.Equal("No parts need attention.", vm.AttentionSummary);
+    }
+
+    [Fact]
+    public void Mixed_length_stocks_scale_each_bar_and_compute_utilization_against_actual_capacity()
+    {
+        var shortStock = new StockRow(
+            Index: 1,
+            Placements: ImmutableArray.Create(new PlacedRow("p-short", "def-1", 1500, 0)),
+            WasteMm: 1500,
+            CommonCutCount: 0,
+            RemnantMm: 1500,
+            StockLengthMm: 3000);
+        var longStock = new StockRow(
+            Index: 2,
+            Placements: ImmutableArray.Create(new PlacedRow("p-long", "def-2", 3000, 0)),
+            WasteMm: 3000,
+            CommonCutCount: 0,
+            RemnantMm: 3000,
+            StockLengthMm: 6000);
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", StockLengthMm: 6000, 0, 0, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-mixed",
+                "40x40x4",
+                ImmutableArray.Create(shortStock, longStock),
+                ImmutableArray<UnplacedPart>.Empty,
+                0.5)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel vm = new(result);
+
+        // Actual capacity is 3000 + 6000 = 9000, used is 1500 + 3000 = 4500 => 50.0%
+        // (not 4500 / 12000 = 37.5%).
+        Assert.Equal("50.0%", Value(vm, "Utilization"));
+
+        Assert.Equal(2, vm.Stocks.Length);
+        Assert.Contains("1500 / 3000 mm used", vm.Stocks[0].Meta);
+        Assert.Contains("3000 / 6000 mm used", vm.Stocks[1].Meta);
+
+        // Half-full bars on both stocks must each draw at half of BarWidth (400).
+        Assert.Equal(ResultsViewModel.BarWidth * 0.5, vm.Stocks[0].Segments[0].Width, precision: 6);
+        Assert.Equal(ResultsViewModel.BarWidth * 0.5, vm.Stocks[1].Segments[0].Width, precision: 6);
+    }
+
+    [Fact]
+    public void Placement_lines_format_left_and_right_end_cuts()
+    {
+        var square = EndCutDto.From(new SquareEndCut());
+        var miter45 = EndCutDto.From(new SimpleEndCut(45.0));
+        var complex = new EndCutDto(
+            EndCutDto.ComplexKind,
+            null,
+            ImmutableArray.Create(new CutFaceDto(30.0, 100.0), new CutFaceDto(60.0, 120.0)),
+            null);
+
+        var rows = ImmutableArray.Create(
+            new PlacedRow("p1", "d1", 1000, 0, LeftEnd: square, RightEnd: miter45),
+            new PlacedRow("p2", "d2", 1000, 1000, LeftEnd: complex, RightEnd: null));
+
+        var stock = new StockRow(1, rows, 4000, 0, RemnantMm: 4000, StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 0, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-cuts", "40x40x4", ImmutableArray.Create(stock), ImmutableArray<UnplacedPart>.Empty, 2000.0 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel vm = new(result);
+        ImmutableArray<PlacementLine> placements = vm.Stocks[0].Placements;
+
+        Assert.Equal("Square", placements[0].LeftCut);
+        Assert.Equal("45.000°", placements[0].RightCut);
+        Assert.Equal("2 regions: 30.000° / 60.000°", placements[1].LeftCut);
+        Assert.Equal("—", placements[1].RightCut);
+    }
+
+    [Fact]
+    public void Remnant_summary_distinguishes_reusable_remnant_scrap_waste_and_unclassified_leftover()
+    {
+        var reusable = new StockRow(
+            1, ImmutableArray.Create(new PlacedRow("p1", "d1", 4550, 0)),
+            WasteMm: 1450, CommonCutCount: 0, RemnantMm: 1450, StockLengthMm: 6000);
+        var scrap = new StockRow(
+            2, ImmutableArray.Create(new PlacedRow("p2", "d1", 5880, 0)),
+            WasteMm: 120, CommonCutCount: 0, RemnantMm: 0, StockLengthMm: 6000);
+        var unclassified = new StockRow(
+            3, ImmutableArray.Create(new PlacedRow("p3", "d1", 5000, 0)),
+            WasteMm: 1000, CommonCutCount: 0, RemnantMm: null, StockLengthMm: 6000);
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 0, 0, "STEP", 0, RemnantThresholdMm: 300),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-rem", "40x40x4",
+                ImmutableArray.Create(reusable, scrap, unclassified),
+                ImmutableArray<UnplacedPart>.Empty,
+                0.85)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel vm = new(result);
+
+        Assert.Equal("Reusable remnant: 1450 mm (back on rack)", vm.Stocks[0].RemnantSummary);
+        Assert.Equal("Scrap waste: 120 mm (below 300 mm min)", vm.Stocks[1].RemnantSummary);
+        Assert.Equal("Leftover: 1000 mm", vm.Stocks[2].RemnantSummary);
+    }
+
+    [Fact]
+    public void OpenHtmlReportCommand_is_enabled_only_when_report_html_exists_and_opens_it()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-results-html-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var opened = new List<string>();
+            PrototypeResult result = ResultsFixture.Create();
+
+            var noDirVm = new ResultsViewModel(result, outputDirectory: null, openFile: opened.Add);
+            Assert.False(noDirVm.OpenHtmlReportCommand.CanExecute(null));
+
+            var missingFileVm = new ResultsViewModel(result, outputDirectory: tempDir, openFile: opened.Add);
+            Assert.False(missingFileVm.OpenHtmlReportCommand.CanExecute(null));
+            missingFileVm.OpenHtmlReportCommand.Execute(null);
+            Assert.Empty(opened);
+
+            string htmlPath = Path.Combine(tempDir, "report.html");
+            File.WriteAllText(htmlPath, "<html></html>");
+
+            var readyVm = new ResultsViewModel(result, outputDirectory: tempDir, openFile: opened.Add);
+            Assert.True(readyVm.OpenHtmlReportCommand.CanExecute(null));
+            readyVm.OpenHtmlReportCommand.Execute(null);
+            Assert.Equal(htmlPath, Assert.Single(opened));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void Bar_zones_scale_start_gap_right_clamp_and_reusable_remnant_per_stock_length()
+    {
+        var stockWithZones = new StockRow(
+            Index: 1,
+            Placements: ImmutableArray.Create(new PlacedRow("p1", "d1", 1000, 150)),
+            WasteMm: 1500,
+            CommonCutCount: 0,
+            RemnantMm: 1500,
+            StockLengthMm: 3000);
+        var stockNoRemnant = new StockRow(
+            Index: 2,
+            Placements: ImmutableArray.Create(new PlacedRow("p2", "d1", 5500, 150)),
+            WasteMm: 50,
+            CommonCutCount: 0,
+            RemnantMm: 0,
+            StockLengthMm: 6000);
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, StartGapMm: 150, InterPartGapMm: 0, RightClampDeadzoneMm: 300, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-zones", "40x40x4",
+                ImmutableArray.Create(stockWithZones, stockNoRemnant),
+                ImmutableArray<UnplacedPart>.Empty,
+                0.7)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel vm = new(result);
+
+        // Stock 1 (3000 mm): startGap = 150/3000*800 = 40; clamp = 300/3000*800 = 80 at X=720;
+        // remnant = 1500/3000*800 = 400 ending at X=720 => RemnantX = 320.
+        StockResultView s1 = vm.Stocks[0];
+        Assert.Equal(40.0, s1.StartGapWidth, precision: 6);
+        Assert.Equal(80.0, s1.RightClampWidth, precision: 6);
+        Assert.Equal(720.0, s1.RightClampX, precision: 6);
+        Assert.Equal(400.0, s1.RemnantWidth, precision: 6);
+        Assert.Equal(320.0, s1.RemnantX, precision: 6);
+
+        // Stock 2 (6000 mm): startGap = 20; clamp = 40 at X=760; remnant = 0.
+        StockResultView s2 = vm.Stocks[1];
+        Assert.Equal(20.0, s2.StartGapWidth, precision: 6);
+        Assert.Equal(40.0, s2.RightClampWidth, precision: 6);
+        Assert.Equal(760.0, s2.RightClampX, precision: 6);
+        Assert.Equal(0.0, s2.RemnantWidth, precision: 6);
+        Assert.Equal(0.0, s2.RemnantX, precision: 6);
     }
 
     private static string Value(ResultsViewModel vm, string label) =>

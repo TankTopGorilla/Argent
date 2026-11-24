@@ -45,26 +45,54 @@ public static class PartInspectionService
             inputs.Add((new PartDefinitionId(uniqueId), stem, path));
         }
 
-        var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
-        {
-            WorkerPath = workerPath,
-            Timeout = timeout,
-        });
+        var outcomes = new RecognitionOutcome?[filePaths.Count];
+        var misses = new List<(int Index, (PartDefinitionId Id, string Name, string Path) Input)>();
 
-        IReadOnlyList<RecognitionOutcome> outcomes =
-            await recognizer.RecognizeBatchAsync(inputs, cancellationToken).ConfigureAwait(false);
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            (PartDefinitionId id, string name, string path) = inputs[i];
+            if (RecognitionCache.TryGet(workerPath, path, out RecognitionOutcome? cached))
+            {
+                outcomes[i] = RecognitionCache.Rebind(cached, id, name);
+            }
+            else
+            {
+                misses.Add((i, inputs[i]));
+            }
+        }
+
+        if (misses.Count > 0)
+        {
+            var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
+            {
+                WorkerPath = workerPath,
+                Timeout = timeout,
+            });
+
+            var missInputs = misses.Select(m => m.Input).ToList();
+            IReadOnlyList<RecognitionOutcome> missOutcomes =
+                await recognizer.RecognizeBatchAsync(missInputs, cancellationToken).ConfigureAwait(false);
+
+            for (int m = 0; m < misses.Count && m < missOutcomes.Count; m++)
+            {
+                RecognitionOutcome outcome = missOutcomes[m];
+                outcomes[misses[m].Index] = outcome;
+                RecognitionCache.Set(workerPath, misses[m].Input.Path, outcome);
+            }
+        }
 
         var results = new PartRecognitionInfo[filePaths.Count];
         for (int i = 0; i < filePaths.Count; i++)
         {
-            if (i >= outcomes.Count)
+            RecognitionOutcome? outcome = outcomes[i];
+            if (outcome is null)
             {
                 results[i] = new PartRecognitionInfo(
                     false, string.Empty, null, "recognition returned no outcome for this part");
                 continue;
             }
 
-            results[i] = Summarize(outcomes[i]);
+            results[i] = Summarize(outcome);
         }
 
         return results;

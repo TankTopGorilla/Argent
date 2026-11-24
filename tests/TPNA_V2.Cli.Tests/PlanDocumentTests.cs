@@ -511,6 +511,146 @@ public class PlanDocumentTests
         }
     }
 
+    [Fact]
+    public void A_mixed_length_plan_loads_per_stock_lengths_and_export_request_passes_each_bars_actual_length()
+    {
+        var stock1Rows = ImmutableArray.Create(new PlacedRow("A#1", "A", 2500, 0));
+        var stock2Rows = ImmutableArray.Create(new PlacedRow("B#1", "B", 5000, 0));
+
+        var job = new JobReport(
+            "J1", "RectangularTube 40x40x4",
+            ImmutableArray.Create(
+                new StockRow(1, stock1Rows, WasteMm: 500, CommonCutCount: 0, RemnantMm: 500, StockLengthMm: 3000),
+                new StockRow(2, stock2Rows, WasteMm: 1000, CommonCutCount: 0, RemnantMm: 1000, StockLengthMm: 6000)),
+            ImmutableArray<UnplacedPart>.Empty,
+            7500.0 / 9000.0,
+            ImmutableArray.Create(new StockConsumption(3000, 1), new StockConsumption(6000, 1)));
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings(
+                "best-fit", 6000, 0, 3, 0, "STEP", 0,
+                Inventory: StockInventory.Of(new StockBatch(3000, 1), new StockBatch(6000, 2)),
+                RemnantThresholdMm: 300),
+            ImmutableArray.Create(
+                new DefinitionReport(
+                    "A", "A", SourceA, 1, 2500, true,
+                    ImmutableArray<string>.Empty, ImmutableArray<string>.Empty),
+                new DefinitionReport(
+                    "B", "B", SourceB, 1, 5000, true,
+                    ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            ExportPlan plan = PlanDocument.Load(Path.Combine(directory, "plan.json"));
+            PlanJob loadedJob = Assert.Single(plan.Jobs);
+            Assert.Equal(2, loadedJob.Stocks.Length);
+            Assert.Equal(3000, loadedJob.Stocks[0].StockLengthMm);
+            Assert.Equal(6000, loadedJob.Stocks[1].StockLengthMm);
+
+            ExportRequest request = ExportService.BuildRequest(plan, directory);
+            Assert.Equal(2, request.Stocks.Length);
+            Assert.Equal(3000, request.Stocks[0].StockLengthMm);
+            Assert.Equal(6000, request.Stocks[1].StockLengthMm);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_placement_exceeding_its_own_short_stock_length_is_rejected_even_when_settings_stock_length_is_longer()
+    {
+        string path = WritePlan($$"""
+        {
+          "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": 6000 },
+          "definitions": [
+            {
+              "id": "A", "name": "A", "quantity": 1,
+              "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}}
+            }
+          ],
+          "jobs": [
+            {
+              "id": "J1",
+              "stocks": [
+                {
+                  "index": 1,
+                  "stockLengthMm": 3000,
+                  "placements": [
+                    { "instanceId": "A#1", "definitionId": "A", "lengthMm": 3500, "startMm": 0, "endMm": 3500 }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """);
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#1", ex.Message);
+        Assert.Contains("3000", ex.Message);
+    }
+
+    [Fact]
+    public void A_non_positive_per_stock_length_is_rejected_naming_the_stock()
+    {
+        string path = WritePlan($$"""
+        {
+          "settings": { "strategy": "best-fit", "format": "STEP", "stockLengthMm": 6000 },
+          "definitions": [
+            {
+              "id": "A", "name": "A", "quantity": 1,
+              "placementReady": true, "sourcePath": {{JsonSerializer.Serialize(SourceA)}}
+            }
+          ],
+          "jobs": [
+            {
+              "id": "J1",
+              "stocks": [
+                {
+                  "index": 2,
+                  "stockLengthMm": 0,
+                  "placements": [
+                    { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """);
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("stock 2", ex.Message);
+        Assert.Contains("stockLengthMm", ex.Message);
+    }
+
+    [Fact]
+    public void A_legacy_plan_without_per_stock_length_falls_back_to_settings_stock_length()
+    {
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 }
+            """,
+            stockLengthMm: 6000));
+
+        ExportPlan plan = PlanDocument.Load(path);
+        PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+        Assert.Equal(6000, stock.StockLengthMm);
+
+        ExportRequest request = ExportService.BuildRequest(plan, Path.GetDirectoryName(path)!);
+        ExportStockDto exportStock = Assert.Single(request.Stocks);
+        Assert.Equal(6000, exportStock.StockLengthMm);
+    }
+
     /// <summary>
     /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
     /// optional extra settings (each fragment must carry its own leading comma).

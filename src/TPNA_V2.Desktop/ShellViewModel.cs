@@ -108,7 +108,7 @@ public sealed class ShellViewModel : ObservableObject
     {
         Setup.IsRunning = false;
         Setup.RecordCompletedRun(result.TotalStocks);
-        Results = new ResultsViewModel(result);
+        Results = new ResultsViewModel(result, Setup.OutputDirectory);
         Export = CreateExport(result);
         Preview.Refresh();
         Current = Results;
@@ -139,7 +139,8 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>
     /// Default runner: resolves the worker inside the run so a missing worker surfaces on the run
-    /// screen instead of crashing the shell before a job even starts.
+    /// screen instead of crashing the shell before a job even starts. Writes plan.json, report.md,
+    /// and report.html to the run's output folder so Export and the HTML report button see them.
     /// </summary>
     private static async Task<PrototypeResult> RunWithResolvedWorker(
         PrototypeOptions options,
@@ -152,7 +153,16 @@ public sealed class ShellViewModel : ObservableObject
                 ? WorkerPathResolver.Resolve(null)
                 : options.WorkerPath,
         };
-        return await PrototypeRunner.RunAsync(resolved, cancellationToken, progress).ConfigureAwait(false);
+        PrototypeResult result = await PrototypeRunner.RunAsync(resolved, cancellationToken, progress).ConfigureAwait(false);
+        WriteRunOutputs(result, options.OutputDirectory);
+        return result;
+    }
+
+    /// <summary>Writes the run's deliverables (plan.json, report.md, report.html) to disk.</summary>
+    internal static void WriteRunOutputs(PrototypeResult result, string outputDirectory)
+    {
+        ReportWriter.Write(result, outputDirectory);
+        HtmlReportWriter.Write(result, outputDirectory);
     }
 
     /// <summary>

@@ -22,7 +22,7 @@ public sealed record PlanDefinition(string Id, string Name, int Quantity, string
 public sealed record PlanJob(string Id, ImmutableArray<PlanStock> Stocks);
 
 /// <summary>One stock bar and its ordered placements.</summary>
-public sealed record PlanStock(int Index, ImmutableArray<PlanPlacement> Placements);
+public sealed record PlanStock(int Index, ImmutableArray<PlanPlacement> Placements, double StockLengthMm = 0);
 
 /// <summary>One placed instance: what it is, where it starts and how long the plan says it is.</summary>
 public sealed record PlanPlacement(string InstanceId, string DefinitionId, double LengthMm, double StartMm);
@@ -218,8 +218,18 @@ public static class PlanDocument
                 if (stock.Placements is null || stock.Placements.Length == 0)
                     throw new InvalidDataException($"{stockWhere}: no placements");
 
+                if (stock.StockLengthMm is double specified && (!double.IsFinite(specified) || specified <= 0))
+                {
+                    throw new InvalidDataException(
+                        FormattableString.Invariant(
+                            $"{stockWhere}: 'stockLengthMm' must be finite and positive (got {specified})"));
+                }
+
+                double stockLength = stock.StockLengthMm ?? window.StockLengthMm;
+                StockWindow stockWindow = window with { StockLengthMm = stockLength };
+
                 stocks.Add(new PlanStock(
-                    index, ReadStockPlacements(stock.Placements, byId, stockWhere, window)));
+                    index, ReadStockPlacements(stock.Placements, byId, stockWhere, stockWindow), stockLength));
             }
 
             jobs.Add(new PlanJob(jobId, stocks.MoveToImmutable()));
@@ -412,6 +422,7 @@ public static class PlanDocument
     private sealed class StockDto
     {
         public int? Index { get; set; }
+        public double? StockLengthMm { get; set; }
         public PlacementDto[]? Placements { get; set; }
     }
 

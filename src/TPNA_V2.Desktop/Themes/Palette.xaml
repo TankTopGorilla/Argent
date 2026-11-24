@@ -135,6 +135,13 @@
     <!-- The hairline where two parts meet. White so it reads on the fill from either side: 5.5:1. -->
     <SolidColorBrush x:Key="SeparatorBrush" Color="#FFFFFF" po:Freeze="True" />
 
+    <!-- Optional stock bar zones drawn on the capacity track beneath parts: warm amber start gap,
+         muted crimson/rose right clamp deadzone, and soft teal reusable remnant. Distinct from
+         the blue part fill, the cool grey waste track and the bright red shared-cut line. -->
+    <SolidColorBrush x:Key="StartGapZoneBrush" Color="#E8B85C" po:Freeze="True" />
+    <SolidColorBrush x:Key="ClampZoneBrush" Color="#D98C96" po:Freeze="True" />
+    <SolidColorBrush x:Key="RemnantZoneBrush" Color="#9FE6CE" po:Freeze="True" />
+
     <!-- The 3D stock envelope: the outline box that shows where the bar starts, ends and how much
          is left. It is its own key because it is neither a UI border (it is drawn in 3D, so it is
          shaded by the lights) nor the 2D capacity track. The old shared value was #DDE3E8 at 1.2:1

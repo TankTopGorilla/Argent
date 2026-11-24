@@ -13,16 +13,44 @@
                 <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+            <Style x:Key="SecondaryButton" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="32,28,32,32">
-            <TextBlock Text="Results"
-                       FontSize="26"
-                       FontWeight="SemiBold"
-                       Foreground="{StaticResource TextPrimaryBrush}" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Results"
+                           FontSize="26"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}" />
+                <Button Grid.Column="1"
+                        Content="Open HTML report"
+                        Command="{Binding OpenHtmlReportCommand}"
+                        Style="{StaticResource SecondaryButton}"
+                        Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}"
+                        Height="32"
+                        Padding="14,0"
+                        VerticalAlignment="Center" />
+            </Grid>
             <TextBlock Text="{Binding Headline}"
                        FontSize="18"
                        Foreground="{StaticResource TextPrimaryBrush}"
@@ -64,42 +92,92 @@
                 </ItemsControl>
 
                 <!-- Bar key: the same swatches and line the bars use, so the bar is readable
-                     without hovering a segment. One part colour; the red line is the only
-                     shared-cut signal. Every swatch here is bound to the same palette keys the bar
-                     itself uses, so the key cannot drift from what it explains. -->
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,12">
-                    <Rectangle Width="12"
-                               Height="12"
-                               Fill="{StaticResource NestedFillBrush}"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="part"
-                               FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="6,0,18,0" />
-                    <Rectangle Width="12"
-                               Height="12"
-                               Fill="{StaticResource WasteFillBrush}"
-                               Stroke="{StaticResource TrackStrokeBrush}"
-                               StrokeThickness="1"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="waste"
-                               FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="6,0,18,0" />
-                    <Grid Width="12" Height="12" VerticalAlignment="Center">
-                        <Rectangle Fill="{StaticResource WasteFillBrush}" Stroke="{StaticResource TrackStrokeBrush}" StrokeThickness="1" />
-                        <Rectangle Width="2" Fill="{StaticResource CutMarkBrush}" HorizontalAlignment="Center" />
-                    </Grid>
-                    <TextBlock Text="shared cut"
-                               FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="6,0,0,0" />
-                </StackPanel>
+                     without hovering a segment. Every swatch here is bound to the same palette
+                     keys the bar itself uses, so the key cannot drift from what it explains. -->
+                <WrapPanel Orientation="Horizontal" Margin="0,4,0,8">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource NestedFillBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="part"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource WasteFillBrush}"
+                                   Stroke="{StaticResource TrackStrokeBrush}"
+                                   StrokeThickness="1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="waste"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <Grid Width="12" Height="12" VerticalAlignment="Center">
+                            <Rectangle Fill="{StaticResource WasteFillBrush}" Stroke="{StaticResource TrackStrokeBrush}" StrokeThickness="1" />
+                            <Rectangle Width="2" Fill="{StaticResource CutMarkBrush}" HorizontalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="shared cut"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource StartGapZoneBrush}"
+                                   Stroke="{StaticResource TrackStrokeBrush}"
+                                   StrokeThickness="1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="start gap"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource ClampZoneBrush}"
+                                   Stroke="{StaticResource TrackStrokeBrush}"
+                                   StrokeThickness="1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="right clamp"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource RemnantZoneBrush}"
+                                   Stroke="{StaticResource TrackStrokeBrush}"
+                                   StrokeThickness="1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="reusable remnant"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                </WrapPanel>
 
-                <ItemsControl ItemsSource="{Binding Stocks}" Margin="0,8,0,0">
+                <TextBlock Text="Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal)."
+                           FontSize="12"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,10" />
+
+                <ItemsControl ItemsSource="{Binding Stocks}" Margin="0,4,0,0">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Border Background="{StaticResource PanelBrush}"
@@ -110,6 +188,7 @@
                                     Margin="0,0,0,16">
                                 <Grid>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -133,11 +212,22 @@
                                     <ScrollViewer Grid.Row="1"
                                                   HorizontalScrollBarVisibility="Auto"
                                                   VerticalScrollBarVisibility="Disabled"
-                                                  Margin="0,14,0,12">
-                                        <controls:StockBar Segments="{Binding Segments}" />
+                                                  Margin="0,14,0,6">
+                                        <controls:StockBar Segments="{Binding Segments}"
+                                                           StartGapWidth="{Binding StartGapWidth}"
+                                                           RightClampX="{Binding RightClampX}"
+                                                           RightClampWidth="{Binding RightClampWidth}"
+                                                           RemnantX="{Binding RemnantX}"
+                                                           RemnantWidth="{Binding RemnantWidth}" />
                                     </ScrollViewer>
 
-                                    <DataGrid Grid.Row="2"
+                                    <TextBlock Grid.Row="2"
+                                               Text="{Binding RemnantSummary}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               Margin="0,0,0,10" />
+
+                                    <DataGrid Grid.Row="3"
                                               ItemsSource="{Binding Placements}"
                                               AutoGenerateColumns="False"
                                               IsReadOnly="True"
@@ -148,18 +238,19 @@
                                               CanUserAddRows="False"
                                               CanUserResizeRows="False"
                                               EnableRowVirtualization="True"
-                                              EnableColumnVirtualization="True"
                                               Background="{StaticResource PanelBrush}"
                                               Foreground="{StaticResource TextPrimaryBrush}"
                                               RowBackground="{StaticResource PanelBrush}"
                                               AlternatingRowBackground="{StaticResource PanelSunkenBrush}"
                                               BorderThickness="0">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Instance" Binding="{Binding InstanceId}" Width="380" />
-                                            <DataGridTextColumn Header="Length" Binding="{Binding Length}" Width="110" />
-                                            <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="100" />
-                                            <DataGridTextColumn Header="End" Binding="{Binding End}" Width="100" />
-                                            <DataGridTextColumn Header="Shared cut" Binding="{Binding SharedCut}" Width="100" />
+                                            <DataGridTextColumn Header="Instance" Binding="{Binding InstanceId}" Width="1.6*" MinWidth="130" />
+                                            <DataGridTextColumn Header="Length" Binding="{Binding Length}" Width="80" />
+                                            <DataGridTextColumn Header="Left cut" Binding="{Binding LeftCut}" Width="1.1*" MinWidth="95" />
+                                            <DataGridTextColumn Header="Right cut" Binding="{Binding RightCut}" Width="1.1*" MinWidth="95" />
+                                            <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="75" />
+                                            <DataGridTextColumn Header="End" Binding="{Binding End}" Width="75" />
+                                            <DataGridTextColumn Header="Shared cut" Binding="{Binding SharedCut}" Width="80" />
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Grid>

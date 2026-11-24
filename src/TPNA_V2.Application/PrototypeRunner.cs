@@ -70,17 +70,45 @@ public static class PrototypeRunner
 
         progress?.Report(new RunProgress("recognizing", $"{inputs.Count} parts"));
 
-        var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
+        var outcomes = new RecognitionOutcome[inputs.Count];
+        var misses = new List<(int Index, (PartDefinitionId Id, string Name, string Path) Input)>();
+
+        for (int i = 0; i < inputs.Count; i++)
         {
-            WorkerPath = options.WorkerPath,
-            Timeout = options.Timeout,
-        });
+            (PartDefinitionId id, string name, string path) = inputs[i];
+            if (RecognitionCache.TryGet(options.WorkerPath, path, out RecognitionOutcome? cached))
+            {
+                outcomes[i] = RecognitionCache.Rebind(cached, id, name);
+            }
+            else
+            {
+                misses.Add((i, inputs[i]));
+            }
+        }
 
-        IReadOnlyList<RecognitionOutcome> outcomes =
-            await recognizer.RecognizeBatchAsync(inputs, cancellationToken).ConfigureAwait(false);
+        if (misses.Count > 0)
+        {
+            var recognizer = new IsolatedPartRecognizer(new IsolatedRecognitionOptions
+            {
+                WorkerPath = options.WorkerPath,
+                Timeout = options.Timeout,
+            });
 
-        if (outcomes.Count != inputs.Count)
-            throw new InvalidOperationException($"recognition returned {outcomes.Count} outcomes for {inputs.Count} inputs");
+            var missInputs = misses.Select(m => m.Input).ToList();
+            IReadOnlyList<RecognitionOutcome> missOutcomes =
+                await recognizer.RecognizeBatchAsync(missInputs, cancellationToken).ConfigureAwait(false);
+
+            if (missOutcomes.Count != missInputs.Count)
+                throw new InvalidOperationException(
+                    $"recognition returned {missOutcomes.Count} outcomes for {missInputs.Count} inputs");
+
+            for (int m = 0; m < misses.Count; m++)
+            {
+                RecognitionOutcome outcome = missOutcomes[m];
+                outcomes[misses[m].Index] = outcome;
+                RecognitionCache.Set(options.WorkerPath, misses[m].Input.Path, outcome);
+            }
+        }
 
         NestStrategy strategy = ParseStrategy(options.Strategy);
 

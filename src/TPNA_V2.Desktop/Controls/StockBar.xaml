@@ -24,6 +24,35 @@
                    StrokeThickness="1"
                    Tag="track" />
 
+        <!-- Optional shaded zones on the capacity track (start gap, reusable remnant, right clamp),
+             drawn beneath the parts and only when their width is positive. -->
+        <Canvas Height="46">
+            <Rectangle Canvas.Left="0"
+                       Canvas.Top="8"
+                       Height="30"
+                       Width="{Binding StartGapWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Fill="{StaticResource StartGapZoneBrush}"
+                       Visibility="{Binding StartGapVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       ToolTip="Start gap"
+                       Tag="start-gap" />
+            <Rectangle Canvas.Left="{Binding RemnantX, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Canvas.Top="8"
+                       Height="30"
+                       Width="{Binding RemnantWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Fill="{StaticResource RemnantZoneBrush}"
+                       Visibility="{Binding RemnantVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       ToolTip="Reusable remnant"
+                       Tag="remnant" />
+            <Rectangle Canvas.Left="{Binding RightClampX, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Canvas.Top="8"
+                       Height="30"
+                       Width="{Binding RightClampWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Fill="{StaticResource ClampZoneBrush}"
+                       Visibility="{Binding RightClampVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       ToolTip="Right clamp deadzone"
+                       Tag="right-clamp" />
+        </Canvas>
+
         <ItemsControl ItemsSource="{Binding Segments, RelativeSource={RelativeSource AncestorType=UserControl}}">
         <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>

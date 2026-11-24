@@ -320,7 +320,8 @@ public static class HtmlReportWriter
 
     private static double OverallUtilization(PrototypeResult result)
     {
-        double capacity = result.TotalStocks * result.Settings.StockLengthMm;
+        double capacity = result.Jobs.Sum(
+            j => j.Stocks.Sum(s => s.StockLengthMm > 0 ? s.StockLengthMm : result.Settings.StockLengthMm));
         if (capacity <= 0)
             return 0;
 
