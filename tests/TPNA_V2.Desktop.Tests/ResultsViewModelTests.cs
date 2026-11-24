@@ -315,6 +315,43 @@ public sealed class ResultsViewModelTests
         Assert.Equal(0.0, s2.RemnantX, precision: 6);
     }
 
+    [Fact]
+    public void SelectInstanceCommand_syncs_SelectedPlacement_and_SelectedInstanceId()
+    {
+        ResultsViewModel vm = new(ResultsFixture.Create());
+        StockResultView stock = vm.Stocks[0];
+        var changed = new List<string?>();
+        stock.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        string targetId = stock.Placements[2].InstanceId;
+        stock.SelectInstanceCommand.Execute(targetId);
+
+        Assert.Equal(stock.Placements[2], stock.SelectedPlacement);
+        Assert.Equal(targetId, stock.SelectedInstanceId);
+        Assert.Contains(nameof(StockResultView.SelectedPlacement), changed);
+        Assert.Contains(nameof(StockResultView.SelectedInstanceId), changed);
+
+        stock.SelectedPlacement = stock.Placements[0];
+        Assert.Equal(stock.Placements[0].InstanceId, stock.SelectedInstanceId);
+
+        stock.SelectInstanceCommand.Execute("unknown-id");
+        Assert.Null(stock.SelectedPlacement);
+        Assert.Null(stock.SelectedInstanceId);
+    }
+
+    [Fact]
+    public void InspectStockIn3DCommand_raises_InspectStockIn3DRequested_with_job_and_stock_index()
+    {
+        ResultsViewModel vm = new(ResultsFixture.Create());
+        var requests = new List<(string JobId, int StockIndex)>();
+        vm.InspectStockIn3DRequested += (_, target) => requests.Add(target);
+
+        vm.Stocks[1].InspectStockIn3DCommand.Execute(null);
+        vm.InspectStockIn3DCommand.Execute(vm.Stocks[2]);
+
+        Assert.Equal(new[] { ("job-1", 2), ("job-1", 3) }, requests);
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

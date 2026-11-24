@@ -5,6 +5,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Mvvm;
@@ -71,9 +73,9 @@ public sealed record PreviewStockOption(int Index, string JobId, string Title, s
 public sealed record PreviewLegendItem(string PartId, int Argb, int InstanceCount, string Detail)
 {
     /// <summary>The swatch, resolved from the same palette entry the 3D body uses.</summary>
-    public Brush Swatch { get; } = Frozen(Argb);
+    public Brush Swatch { get; } = FrozenSwatch(Argb);
 
-    private static Brush Frozen(int argb)
+    internal static Brush FrozenSwatch(int argb)
     {
         var brush = new SolidColorBrush(Color.FromArgb(
             (byte)((argb >> 24) & 0xFF),
@@ -83,6 +85,20 @@ public sealed record PreviewLegendItem(string PartId, int Argb, int InstanceCoun
         brush.Freeze();
         return brush;
     }
+}
+
+/// <summary>One placed body on the current stock, ready for clickable focus navigation.</summary>
+public sealed record PreviewPlacedBodyItem(
+    int Index,
+    string InstanceId,
+    string PartId,
+    double StartMm,
+    double LengthMm,
+    string Label,
+    int Argb)
+{
+    /// <summary>The swatch matching the body's current palette colour.</summary>
+    public Brush Swatch { get; } = PreviewLegendItem.FrozenSwatch(Argb);
 }
 
 /// <summary>
@@ -184,24 +200,39 @@ public sealed class PreviewViewModel : ObservableObject
 {
     private readonly Func<PreviewMeshLoad> _load;
     private readonly Func<PrototypeResult?>? _result;
+    private readonly Func<CancellationToken, Task>? _generatePreview;
     private PreviewMeshFile? _file;
     private PreviewSceneView? _scene;
     private ImmutableArray<PreviewStockOption> _stocks = ImmutableArray<PreviewStockOption>.Empty;
     private ImmutableArray<PreviewLegendItem> _legend = ImmutableArray<PreviewLegendItem>.Empty;
+    private ImmutableArray<PreviewPlacedBodyItem> _bodies = ImmutableArray<PreviewPlacedBodyItem>.Empty;
     private PreviewStockOption? _selectedStock;
+    private PreviewPlacedBodyItem? _selectedBody;
+    private PreviewLegendItem? _selectedLegendItem;
+    private bool _colorByPart;
+    private bool _isGeneratingPreview;
     private string _unavailableMessage = PreviewMeshLoad.UnavailableMessage;
     private string _stats = string.Empty;
     private double _loadMilliseconds;
     private bool _refreshOnSelect;
 
-    public PreviewViewModel(Func<PreviewMeshLoad> load, Func<PrototypeResult?>? result = null)
+    public PreviewViewModel(
+        Func<PreviewMeshLoad> load,
+        Func<PrototypeResult?>? result = null,
+        Func<CancellationToken, Task>? generatePreview = null)
     {
         _load = load ?? throw new ArgumentNullException(nameof(load));
         _result = result;
+        _generatePreview = generatePreview;
 
         ReloadCommand = new RelayCommand(Refresh);
         ResetViewCommand = new RelayCommand(() => ResetViewRequested?.Invoke(this, EventArgs.Empty));
         ZoomToPartsCommand = new RelayCommand(() => ZoomToPartsRequested?.Invoke(this, EventArgs.Empty));
+        GeneratePreviewCommand = new AsyncRelayCommand(
+            () => GeneratePreviewAsync(CancellationToken.None),
+            () => CanGeneratePreview);
+        NextPartCommand = new RelayCommand(SelectNextPart, () => _bodies.Length > 0);
+        PreviousPartCommand = new RelayCommand(SelectPreviousPart, () => _bodies.Length > 0);
     }
 
     /// <summary>Raised when the operator asks for the camera to frame the whole bar again.</summary>
@@ -212,6 +243,9 @@ public sealed class PreviewViewModel : ObservableObject
     /// whole-bar view is 150:1; this is the button that makes a cope legible.
     /// </summary>
     public event EventHandler? ZoomToPartsRequested;
+
+    /// <summary>Raised when the operator focuses a specific part interval along the bar.</summary>
+    public event EventHandler<(double StartMm, double LengthMm)>? FocusIntervalRequested;
 
     /// <summary>The stock on screen, or null while the payload is unavailable.</summary>
     public PreviewSceneView? Scene
@@ -243,6 +277,26 @@ public sealed class PreviewViewModel : ObservableObject
 
     public bool HasUnavailableMessage => !string.IsNullOrEmpty(UnavailableMessage);
 
+    /// <summary>True while an on-demand 3D mesh export is running.</summary>
+    public bool IsGeneratingPreview
+    {
+        get => _isGeneratingPreview;
+        private set
+        {
+            if (SetProperty(ref _isGeneratingPreview, value))
+            {
+                OnPropertyChanged(nameof(CanGeneratePreview));
+                GeneratePreviewCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>True when an on-demand preview delegate is wired and a completed run has stocks.</summary>
+    public bool CanGeneratePreview =>
+        !IsGeneratingPreview &&
+        _generatePreview is not null &&
+        (_result?.Invoke()?.TotalStocks ?? 0) > 0;
+
     /// <summary>"N bodies · M triangles · loaded in K ms" — the measured size of what is on screen.</summary>
     public string Stats
     {
@@ -273,13 +327,86 @@ public sealed class PreviewViewModel : ObservableObject
     /// <summary>One row per part id on the current stock, in the order the parts appear.</summary>
     public ImmutableArray<PreviewLegendItem> Legend => _legend;
 
+    /// <summary>Every placed body on the current stock, in bar order.</summary>
+    public ImmutableArray<PreviewPlacedBodyItem> Bodies => _bodies;
+
+    /// <summary>The currently focused placed body, if any.</summary>
+    public PreviewPlacedBodyItem? SelectedBody
+    {
+        get => _selectedBody;
+        set
+        {
+            if (!SetProperty(ref _selectedBody, value)) return;
+
+            if (value is not null && _selectedLegendItem is not null)
+            {
+                _selectedLegendItem = null;
+                OnPropertyChanged(nameof(SelectedLegendItem));
+            }
+
+            OnPropertyChanged(nameof(SelectedInstanceId));
+            OnPropertyChanged(nameof(SelectedPartId));
+
+            if (value is not null)
+            {
+                FocusIntervalRequested?.Invoke(this, (value.StartMm, value.LengthMm));
+            }
+        }
+    }
+
+    /// <summary>The currently focused part type in the legend, if any.</summary>
+    public PreviewLegendItem? SelectedLegendItem
+    {
+        get => _selectedLegendItem;
+        set
+        {
+            if (!SetProperty(ref _selectedLegendItem, value)) return;
+
+            if (value is not null && _selectedBody is not null)
+            {
+                _selectedBody = null;
+                OnPropertyChanged(nameof(SelectedBody));
+            }
+
+            OnPropertyChanged(nameof(SelectedInstanceId));
+            OnPropertyChanged(nameof(SelectedPartId));
+
+            if (value is not null)
+            {
+                PreviewPlacedBodyItem? first = _bodies.FirstOrDefault(
+                    b => string.Equals(b.PartId, value.PartId, StringComparison.Ordinal));
+                if (first is not null)
+                {
+                    FocusIntervalRequested?.Invoke(this, (first.StartMm, first.LengthMm));
+                }
+            }
+        }
+    }
+
+    /// <summary>Instance id forwarded to <c>NestViewport.SelectedInstanceId</c>.</summary>
+    public string? SelectedInstanceId => _selectedBody?.InstanceId;
+
+    /// <summary>Part id forwarded to <c>NestViewport.SelectedPartId</c> when a legend row is selected.</summary>
+    public string? SelectedPartId => _selectedBody is null ? _selectedLegendItem?.PartId : null;
+
+    /// <summary>When true, each distinct part id draws in a distinct colour from <see cref="PreviewPalette.DistinctArgbAt"/>.</summary>
+    public bool ColorByPart
+    {
+        get => _colorByPart;
+        set
+        {
+            if (!SetProperty(ref _colorByPart, value)) return;
+            RebuildPartLists(preserveSelection: true);
+        }
+    }
+
     public string Headline => Scene is null
         ? "No 3D view for this export yet."
         : FormattableString.Invariant(
             $"Stock {Scene.Index} · {Scene.JobId} · {Scene.LengthMm:0.#} mm bar");
 
     public string Detail => Scene is null
-        ? "Export with the 3D preview option on, then reload."
+        ? "Generate a 3D preview below, or export with the 3D preview option on."
         : FormattableString.Invariant(
             $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.RemnantMm:0.#} mm left on the bar");
 
@@ -288,6 +415,55 @@ public sealed class PreviewViewModel : ObservableObject
     public RelayCommand ResetViewCommand { get; }
 
     public RelayCommand ZoomToPartsCommand { get; }
+
+    public AsyncRelayCommand GeneratePreviewCommand { get; }
+
+    public RelayCommand NextPartCommand { get; }
+
+    public RelayCommand PreviousPartCommand { get; }
+
+    /// <summary>Selects a specific stock by job id and 1-based stock index if present.</summary>
+    public bool SelectStock(string jobId, int stockIndex)
+    {
+        PreviewStockOption? match = _stocks.FirstOrDefault(
+            s => s.Index == stockIndex &&
+                 string.Equals(s.JobId, jobId, StringComparison.Ordinal));
+        if (match is null)
+        {
+            return false;
+        }
+
+        SelectedStock = match;
+        return true;
+    }
+
+    /// <summary>Generates the 3D mesh on demand via the wired delegate, then refreshes the scene.</summary>
+    public async Task GeneratePreviewAsync(CancellationToken cancellationToken = default)
+    {
+        if (_generatePreview is null || IsGeneratingPreview)
+        {
+            return;
+        }
+
+        IsGeneratingPreview = true;
+        try
+        {
+            await _generatePreview(cancellationToken).ConfigureAwait(true);
+            Refresh();
+        }
+        catch (OperationCanceledException)
+        {
+            UnavailableMessage = "3D preview generation was cancelled.";
+        }
+        catch (Exception ex)
+        {
+            UnavailableMessage = "Could not generate 3D preview: " + ex.Message;
+        }
+        finally
+        {
+            IsGeneratingPreview = false;
+        }
+    }
 
     /// <summary>
     /// Reads the payload and builds the scene for the current stock. This is the one call that puts
@@ -310,17 +486,7 @@ public sealed class PreviewViewModel : ObservableObject
         _file = load.File;
         if (!load.IsAvailable || _file is null)
         {
-            _refreshOnSelect = false;
-            _stocks = ImmutableArray<PreviewStockOption>.Empty;
-            _legend = ImmutableArray<PreviewLegendItem>.Empty;
-            OnPropertyChanged(nameof(Stocks));
-            OnPropertyChanged(nameof(SelectedStock));
-            _selectedStock = null;
-            Scene = null;
-            Stats = string.Empty;
-            UnavailableMessage = load.Message;
-            LoadMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
-            RaiseHeadline();
+            ClearScene(load.Message, stopwatch.Elapsed.TotalMilliseconds);
             return;
         }
 
@@ -330,18 +496,9 @@ public sealed class PreviewViewModel : ObservableObject
         PrototypeResult? current = _result?.Invoke();
         if (current is not null && !Matches(current, _file))
         {
-            _refreshOnSelect = false;
-            _stocks = ImmutableArray<PreviewStockOption>.Empty;
-            _legend = ImmutableArray<PreviewLegendItem>.Empty;
-            OnPropertyChanged(nameof(Stocks));
-            OnPropertyChanged(nameof(SelectedStock));
-            _selectedStock = null;
-            Scene = null;
-            Stats = string.Empty;
-            UnavailableMessage = PreviewMeshLoad.Unavailable(
-                "the mesh in this folder was written for a different run").Message;
-            LoadMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
-            RaiseHeadline();
+            ClearScene(
+                PreviewMeshLoad.Unavailable("the mesh in this folder was written for a different run").Message,
+                stopwatch.Elapsed.TotalMilliseconds);
             return;
         }
 
@@ -365,6 +522,32 @@ public sealed class PreviewViewModel : ObservableObject
         LoadMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
         RefreshStats();
         RaiseHeadline();
+        RefreshCommandStates();
+    }
+
+    private void ClearScene(string message, double elapsedMs)
+    {
+        _refreshOnSelect = false;
+        _stocks = ImmutableArray<PreviewStockOption>.Empty;
+        _legend = ImmutableArray<PreviewLegendItem>.Empty;
+        _bodies = ImmutableArray<PreviewPlacedBodyItem>.Empty;
+        _selectedStock = null;
+        _selectedBody = null;
+        _selectedLegendItem = null;
+        OnPropertyChanged(nameof(Stocks));
+        OnPropertyChanged(nameof(SelectedStock));
+        OnPropertyChanged(nameof(Legend));
+        OnPropertyChanged(nameof(Bodies));
+        OnPropertyChanged(nameof(SelectedBody));
+        OnPropertyChanged(nameof(SelectedLegendItem));
+        OnPropertyChanged(nameof(SelectedInstanceId));
+        OnPropertyChanged(nameof(SelectedPartId));
+        Scene = null;
+        Stats = string.Empty;
+        UnavailableMessage = message;
+        LoadMilliseconds = elapsedMs;
+        RaiseHeadline();
+        RefreshCommandStates();
     }
 
     /// <summary>
@@ -376,8 +559,7 @@ public sealed class PreviewViewModel : ObservableObject
         if (_file is null || _selectedStock is null)
         {
             Scene = null;
-            _legend = ImmutableArray<PreviewLegendItem>.Empty;
-            OnPropertyChanged(nameof(Legend));
+            RebuildPartLists(preserveSelection: false);
             return;
         }
 
@@ -387,14 +569,76 @@ public sealed class PreviewViewModel : ObservableObject
         if (stock is null)
         {
             Scene = null;
+            RebuildPartLists(preserveSelection: false);
             return;
         }
 
         Scene = PreviewSceneBuilder.Build(stock, SharedCutsFor(stock));
-        _legend = BuildLegend(Scene);
-        OnPropertyChanged(nameof(Legend));
+        RebuildPartLists(preserveSelection: false);
         RefreshStats();
         RaiseHeadline();
+    }
+
+    private void RebuildPartLists(bool preserveSelection)
+    {
+        string? priorInstance = preserveSelection ? _selectedBody?.InstanceId : null;
+        string? priorPart = preserveSelection ? _selectedLegendItem?.PartId : null;
+
+        if (Scene is null)
+        {
+            _legend = ImmutableArray<PreviewLegendItem>.Empty;
+            _bodies = ImmutableArray<PreviewPlacedBodyItem>.Empty;
+            _selectedBody = null;
+            _selectedLegendItem = null;
+        }
+        else
+        {
+            Dictionary<string, int> partIndexById = BuildPartIndexMap(Scene);
+            _legend = BuildLegend(Scene, partIndexById, _colorByPart);
+            _bodies = BuildBodies(Scene, partIndexById, _colorByPart);
+
+            _selectedBody = priorInstance is null
+                ? null
+                : _bodies.FirstOrDefault(b => string.Equals(b.InstanceId, priorInstance, StringComparison.Ordinal));
+            _selectedLegendItem = _selectedBody is null && priorPart is not null
+                ? _legend.FirstOrDefault(l => string.Equals(l.PartId, priorPart, StringComparison.Ordinal))
+                : null;
+        }
+
+        OnPropertyChanged(nameof(Legend));
+        OnPropertyChanged(nameof(Bodies));
+        OnPropertyChanged(nameof(SelectedBody));
+        OnPropertyChanged(nameof(SelectedLegendItem));
+        OnPropertyChanged(nameof(SelectedInstanceId));
+        OnPropertyChanged(nameof(SelectedPartId));
+        NextPartCommand.RaiseCanExecuteChanged();
+        PreviousPartCommand.RaiseCanExecuteChanged();
+    }
+
+    private void SelectNextPart()
+    {
+        if (_bodies.Length == 0) return;
+
+        int currentIndex = _selectedBody is null ? -1 : _bodies.IndexOf(_selectedBody);
+        int nextIndex = (currentIndex + 1) % _bodies.Length;
+        SelectedBody = _bodies[nextIndex];
+    }
+
+    private void SelectPreviousPart()
+    {
+        if (_bodies.Length == 0) return;
+
+        int currentIndex = _selectedBody is null ? 0 : _bodies.IndexOf(_selectedBody);
+        int previousIndex = (currentIndex - 1 + _bodies.Length) % _bodies.Length;
+        SelectedBody = _bodies[previousIndex];
+    }
+
+    private void RefreshCommandStates()
+    {
+        OnPropertyChanged(nameof(CanGeneratePreview));
+        GeneratePreviewCommand.RaiseCanExecuteChanged();
+        NextPartCommand.RaiseCanExecuteChanged();
+        PreviousPartCommand.RaiseCanExecuteChanged();
     }
 
     /// <summary>
@@ -460,7 +704,53 @@ public sealed class PreviewViewModel : ObservableObject
         return true;
     }
 
-    private static ImmutableArray<PreviewLegendItem> BuildLegend(PreviewSceneView scene)
+    private static Dictionary<string, int> BuildPartIndexMap(PreviewSceneView scene)
+    {
+        var map = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (PreviewBodyView body in scene.Bodies)
+        {
+            if (!map.ContainsKey(body.PartId))
+            {
+                map[body.PartId] = map.Count;
+            }
+        }
+
+        return map;
+    }
+
+    private static ImmutableArray<PreviewPlacedBodyItem> BuildBodies(
+        PreviewSceneView scene,
+        Dictionary<string, int> partIndexById,
+        bool colorByPart)
+    {
+        var builder = ImmutableArray.CreateBuilder<PreviewPlacedBodyItem>(scene.Bodies.Length);
+        for (int i = 0; i < scene.Bodies.Length; i++)
+        {
+            PreviewBodyView body = scene.Bodies[i];
+            int argb = colorByPart
+                ? PreviewPalette.DistinctArgbAt(partIndexById[body.PartId])
+                : PreviewPalette.ArgbAt(0);
+            int displayIndex = i + 1;
+            string label = FormattableString.Invariant(
+                $"#{displayIndex} {body.InstanceId} · {body.LengthMm:0.#} mm @ {body.StartMm:0.#} mm");
+
+            builder.Add(new PreviewPlacedBodyItem(
+                displayIndex,
+                body.InstanceId,
+                body.PartId,
+                body.StartMm,
+                body.LengthMm,
+                label,
+                argb));
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static ImmutableArray<PreviewLegendItem> BuildLegend(
+        PreviewSceneView scene,
+        Dictionary<string, int> partIndexById,
+        bool colorByPart)
     {
         var order = new List<string>();
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -489,7 +779,9 @@ public sealed class PreviewViewModel : ObservableObject
         return order
             .Select(partId => new PreviewLegendItem(
                 partId,
-                PreviewPalette.ArgbAt(0),
+                colorByPart
+                    ? PreviewPalette.DistinctArgbAt(partIndexById[partId])
+                    : PreviewPalette.ArgbAt(0),
                 counts[partId],
                 uniform[partId]
                     ? FormattableString.Invariant($"{counts[partId]} × {lengths[partId]:0.#} mm")

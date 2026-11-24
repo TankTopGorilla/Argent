@@ -398,7 +398,7 @@
                     </Border>
 
                     <TextBlock Grid.Row="2"
-                               Text="Drag to orbit · mouse wheel to zoom"
+                               Text="Drag to orbit · right/middle-drag to pan · wheel to zoom"
                                FontSize="11"
                                Foreground="{StaticResource TextMutedBrush}"
                                HorizontalAlignment="Right"

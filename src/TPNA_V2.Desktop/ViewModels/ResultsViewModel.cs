@@ -25,19 +25,104 @@ public sealed record PlacementLine(
     string SharedCut);
 
 /// <summary>One stock with its bar segments, zone coordinates, remnant note, and ordered placements.</summary>
-public sealed record StockResultView(
-    int Index,
-    string JobId,
-    string Title,
-    string Meta,
-    string RemnantSummary,
-    ImmutableArray<StockBarItem> Segments,
-    ImmutableArray<PlacementLine> Placements,
-    double StartGapWidth = 0,
-    double RightClampX = 0,
-    double RightClampWidth = 0,
-    double RemnantX = 0,
-    double RemnantWidth = 0);
+public sealed class StockResultView : ObservableObject
+{
+    private readonly Action<string, int>? _inspectStockIn3D;
+    private PlacementLine? _selectedPlacement;
+
+    public StockResultView(
+        int index,
+        string jobId,
+        string title,
+        string meta,
+        string remnantSummary,
+        ImmutableArray<StockBarItem> segments,
+        ImmutableArray<PlacementLine> placements,
+        double startGapWidth = 0,
+        double rightClampX = 0,
+        double rightClampWidth = 0,
+        double remnantX = 0,
+        double remnantWidth = 0,
+        Action<string, int>? inspectStockIn3D = null)
+    {
+        Index = index;
+        JobId = jobId;
+        Title = title;
+        Meta = meta;
+        RemnantSummary = remnantSummary;
+        Segments = segments;
+        Placements = placements;
+        StartGapWidth = startGapWidth;
+        RightClampX = rightClampX;
+        RightClampWidth = rightClampWidth;
+        RemnantX = remnantX;
+        RemnantWidth = remnantWidth;
+        _inspectStockIn3D = inspectStockIn3D;
+
+        SelectInstanceCommand = new RelayCommand(SelectInstance);
+        InspectStockIn3DCommand = new RelayCommand(
+            () => _inspectStockIn3D?.Invoke(JobId, Index),
+            () => _inspectStockIn3D is not null);
+    }
+
+    public int Index { get; }
+
+    public string JobId { get; }
+
+    public string Title { get; }
+
+    public string Meta { get; }
+
+    public string RemnantSummary { get; }
+
+    public ImmutableArray<StockBarItem> Segments { get; }
+
+    public ImmutableArray<PlacementLine> Placements { get; }
+
+    public double StartGapWidth { get; }
+
+    public double RightClampX { get; }
+
+    public double RightClampWidth { get; }
+
+    public double RemnantX { get; }
+
+    public double RemnantWidth { get; }
+
+    /// <summary>The selected placement row, kept in sync with the 2D <see cref="StockBar"/>.</summary>
+    public PlacementLine? SelectedPlacement
+    {
+        get => _selectedPlacement;
+        set
+        {
+            if (SetProperty(ref _selectedPlacement, value))
+            {
+                OnPropertyChanged(nameof(SelectedInstanceId));
+            }
+        }
+    }
+
+    /// <summary>Instance id of <see cref="SelectedPlacement"/>, bound to <see cref="StockBar.SelectedInstanceId"/>.</summary>
+    public string? SelectedInstanceId => _selectedPlacement?.InstanceId;
+
+    /// <summary>Selects the placement row whose <see cref="PlacementLine.InstanceId"/> matches the parameter.</summary>
+    public RelayCommand SelectInstanceCommand { get; }
+
+    /// <summary>Opens this stock in the 3D preview screen.</summary>
+    public RelayCommand InspectStockIn3DCommand { get; }
+
+    private void SelectInstance(object? parameter)
+    {
+        if (parameter is not string instanceId || string.IsNullOrEmpty(instanceId))
+        {
+            SelectedPlacement = null;
+            return;
+        }
+
+        SelectedPlacement = Placements.FirstOrDefault(
+            p => string.Equals(p.InstanceId, instanceId, StringComparison.Ordinal));
+    }
+}
 
 /// <summary>One item on the attention list, with the reason it needs attention.</summary>
 public sealed record AttentionItem(string Kind, string Title, string Reason);
@@ -65,10 +150,14 @@ public sealed class ResultsViewModel : ObservableObject
 
         Result = result;
         Summary = BuildSummary(result);
-        Stocks = BuildStocks(result);
+        Stocks = BuildStocks(result, RaiseInspectStockIn3D);
         Attention = BuildAttention(result);
         OpenHtmlReportCommand = new RelayCommand(OpenHtmlReport, CanOpenHtmlReport);
+        InspectStockIn3DCommand = new RelayCommand(InspectStockIn3D);
     }
+
+    /// <summary>Raised when the operator asks to inspect a specific stock in the 3D preview.</summary>
+    public event EventHandler<(string JobId, int StockIndex)>? InspectStockIn3DRequested;
 
     public PrototypeResult? Result { get; }
 
@@ -78,6 +167,9 @@ public sealed class ResultsViewModel : ObservableObject
 
     /// <summary>Opens the generated <c>report.html</c> in the default browser when present.</summary>
     public RelayCommand OpenHtmlReportCommand { get; }
+
+    /// <summary>Opens the given <see cref="StockResultView"/> (or tuple) in the 3D preview.</summary>
+    public RelayCommand InspectStockIn3DCommand { get; }
 
     /// <summary>Summary tiles in reading order; empty before the first completed run.</summary>
     public ImmutableArray<SummaryCard> Summary { get; }
@@ -146,7 +238,25 @@ public sealed class ResultsViewModel : ObservableObject
             new SummaryCard("Shared cuts", Int(result.TotalCommonCuts)));
     }
 
-    private static ImmutableArray<StockResultView> BuildStocks(PrototypeResult? result)
+    private void RaiseInspectStockIn3D(string jobId, int stockIndex) =>
+        InspectStockIn3DRequested?.Invoke(this, (jobId, stockIndex));
+
+    private void InspectStockIn3D(object? parameter)
+    {
+        switch (parameter)
+        {
+            case StockResultView stock:
+                RaiseInspectStockIn3D(stock.JobId, stock.Index);
+                break;
+            case ValueTuple<string, int> target:
+                RaiseInspectStockIn3D(target.Item1, target.Item2);
+                break;
+        }
+    }
+
+    private static ImmutableArray<StockResultView> BuildStocks(
+        PrototypeResult? result,
+        Action<string, int> inspectStockIn3D)
     {
         if (result is null)
         {
@@ -224,7 +334,8 @@ public sealed class ResultsViewModel : ObservableObject
                     rightClampX,
                     rightClampWidth,
                     remnantX,
-                    remnantWidth));
+                    remnantWidth,
+                    inspectStockIn3D));
             }
         }
 

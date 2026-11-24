@@ -36,12 +36,16 @@ public partial class PreviewView : UserControl
 
         _viewModel.ResetViewRequested += OnResetViewRequested;
         _viewModel.ZoomToPartsRequested += OnZoomToPartsRequested;
+        _viewModel.FocusIntervalRequested += OnFocusIntervalRequested;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     private void OnResetViewRequested(object? sender, EventArgs e) => Viewport.ResetView();
 
     private void OnZoomToPartsRequested(object? sender, EventArgs e) => Viewport.FitDetail();
+
+    private void OnFocusIntervalRequested(object? sender, (double StartMm, double LengthMm) e) =>
+        Viewport.FocusInterval(e.StartMm, e.LengthMm);
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -61,6 +65,7 @@ public partial class PreviewView : UserControl
 
         _viewModel.ResetViewRequested -= OnResetViewRequested;
         _viewModel.ZoomToPartsRequested -= OnZoomToPartsRequested;
+        _viewModel.FocusIntervalRequested -= OnFocusIntervalRequested;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel = null;
     }

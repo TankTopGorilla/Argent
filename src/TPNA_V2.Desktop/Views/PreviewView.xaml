@@ -13,6 +13,37 @@
                 <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+            <Style x:Key="PrimaryButton" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Padding" Value="18,8" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="SecondaryButton" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -47,7 +78,7 @@
                        Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center" />
             <TextBlock Grid.Column="1"
-                       Text="drag to orbit · wheel to zoom"
+                       Text="Drag to orbit · right/middle-drag to pan · wheel to zoom"
                        FontSize="12"
                        Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center" />
@@ -70,6 +101,9 @@
                 <Grid>
                     <controls:NestViewport x:Name="Viewport"
                                            Scene="{Binding Scene}"
+                                           SelectedInstanceId="{Binding SelectedInstanceId}"
+                                           SelectedPartId="{Binding SelectedPartId}"
+                                           ColorByPart="{Binding ColorByPart}"
                                            Visibility="{Binding HasScene, Converter={StaticResource BoolToVisibility}}" />
 
                     <StackPanel HorizontalAlignment="Center"
@@ -82,95 +116,150 @@
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
                                    Tag="preview-unavailable" />
-                        <TextBlock Text="Run the export with &quot;3D preview&quot; on, then press Reload."
+                        <TextBlock Text="Generate a 3D preview now, or export with &quot;3D preview&quot; on and press Reload."
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
                                    Margin="0,8,0,0" />
+                        <Button Content="Generate 3D preview"
+                                Command="{Binding GeneratePreviewCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                HorizontalAlignment="Center"
+                                Margin="0,16,0,0"
+                                Visibility="{Binding CanGeneratePreview, Converter={StaticResource BoolToVisibility}}" />
+                        <TextBlock Text="Generating 3D mesh…"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextAlignment="Center"
+                                   Margin="0,14,0,0"
+                                   Visibility="{Binding IsGeneratingPreview, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <StackPanel Grid.Column="1">
-                <TextBlock Text="Stock"
-                           FontSize="13"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource TextSecondaryBrush}"
-                           Margin="0,0,0,6" />
-                <ListBox ItemsSource="{Binding Stocks}"
-                         SelectedItem="{Binding SelectedStock}"
-                         DisplayMemberPath="Title"
-                         BorderBrush="{StaticResource HairlineStrongBrush}"
-                         Background="{StaticResource PanelBrush}"
-                         Foreground="{StaticResource TextPrimaryBrush}"
-                         MaxHeight="150"
-                         Tag="preview-stock-list" />
+            <ScrollViewer Grid.Column="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="Stock"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,0,0,6" />
+                    <ListBox ItemsSource="{Binding Stocks}"
+                             SelectedItem="{Binding SelectedStock}"
+                             DisplayMemberPath="Title"
+                             BorderBrush="{StaticResource HairlineStrongBrush}"
+                             Background="{StaticResource PanelBrush}"
+                             Foreground="{StaticResource TextPrimaryBrush}"
+                             MaxHeight="120"
+                             Tag="preview-stock-list" />
 
-                <TextBlock Text="{Binding SelectedStock.Meta}"
-                           FontSize="12"
-                           Foreground="{StaticResource TextMutedBrush}"
-                           Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding SelectedStock.Meta}"
+                               FontSize="12"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,6,0,0" />
 
-                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                    <Button Content="Whole bar"
-                            Command="{Binding ResetViewCommand}"
-                            ToolTip="Frame the whole bar, remnant included."
-                            Padding="12,6"
-                            FontSize="12"
-                            Background="{StaticResource ControlBrush}"
-                            Foreground="{StaticResource TextSecondaryBrush}"
-                            BorderBrush="{StaticResource HairlineStrongBrush}"
-                            Cursor="Hand" />
-                    <Button Content="Zoom to parts"
-                            Command="{Binding ZoomToPartsCommand}"
-                            Padding="12,6"
-                            FontSize="12"
-                            Margin="8,0,0,0"
-                            ToolTip="Frame the first part, where a cope or a bore is actually legible."
-                            Background="{StaticResource ControlBrush}"
-                            Foreground="{StaticResource TextSecondaryBrush}"
-                            BorderBrush="{StaticResource HairlineStrongBrush}"
-                            Cursor="Hand" />
-                    <Button Content="Reload"
-                            Command="{Binding ReloadCommand}"
-                            Padding="12,6"
-                            FontSize="12"
-                            Margin="8,0,0,0"
-                            Background="{StaticResource ControlBrush}"
-                            Foreground="{StaticResource TextSecondaryBrush}"
-                            BorderBrush="{StaticResource HairlineStrongBrush}"
-                            Cursor="Hand" />
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <Button Content="Whole bar"
+                                Command="{Binding ResetViewCommand}"
+                                ToolTip="Frame the whole bar, remnant included."
+                                Style="{StaticResource SecondaryButton}" />
+                        <Button Content="Zoom to parts"
+                                Command="{Binding ZoomToPartsCommand}"
+                                Margin="6,0,0,0"
+                                ToolTip="Frame the first part, where a cope or a bore is actually legible."
+                                Style="{StaticResource SecondaryButton}" />
+                        <Button Content="Reload"
+                                Command="{Binding ReloadCommand}"
+                                Margin="6,0,0,0"
+                                Style="{StaticResource SecondaryButton}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button Content="Prev part"
+                                Command="{Binding PreviousPartCommand}"
+                                ToolTip="Focus the previous placed part on this bar."
+                                Style="{StaticResource SecondaryButton}" />
+                        <Button Content="Next part"
+                                Command="{Binding NextPartCommand}"
+                                Margin="6,0,0,0"
+                                ToolTip="Focus the next placed part on this bar."
+                                Style="{StaticResource SecondaryButton}" />
+                    </StackPanel>
+
+                    <CheckBox Content="Color by part"
+                              IsChecked="{Binding ColorByPart}"
+                              FontSize="12"
+                              Foreground="{StaticResource TextSecondaryBrush}"
+                              Margin="0,10,0,0" />
+
+                    <TextBlock Text="Placed parts"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,14,0,6" />
+                    <ListBox ItemsSource="{Binding Bodies}"
+                             SelectedItem="{Binding SelectedBody}"
+                             BorderBrush="{StaticResource HairlineStrongBrush}"
+                             Background="{StaticResource PanelBrush}"
+                             Foreground="{StaticResource TextPrimaryBrush}"
+                             MaxHeight="150"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                    <Rectangle Width="10"
+                                               Height="10"
+                                               Fill="{Binding Swatch}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Label}"
+                                               FontSize="11"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="6,0,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- Legend: part id → the swatch the bodies draw in (the 2D bars' palette). -->
+                    <TextBlock Text="Parts"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,14,0,6" />
+                    <ListBox ItemsSource="{Binding Legend}"
+                             SelectedItem="{Binding SelectedLegendItem}"
+                             BorderBrush="{StaticResource HairlineBrush}"
+                             Background="{StaticResource PanelBrush}"
+                             Foreground="{StaticResource TextPrimaryBrush}"
+                             VirtualizingPanel.IsVirtualizing="False">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,2" Tag="preview-legend">
+                                    <Rectangle Width="12"
+                                               Height="12"
+                                               Fill="{Binding Swatch}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding PartId}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,8,0" />
+                                    <TextBlock Text="{Binding Detail}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </StackPanel>
-
-                <!-- Legend: part id → the swatch the bodies draw in (the 2D bars' palette). -->
-                <TextBlock Text="Parts"
-                           FontSize="13"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource TextSecondaryBrush}"
-                           Margin="0,20,0,6" />
-                <ItemsControl ItemsSource="{Binding Legend}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6" Tag="preview-legend">
-                                <Rectangle Width="12"
-                                           Height="12"
-                                           Fill="{Binding Swatch}"
-                                           VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding PartId}"
-                                           FontSize="12"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                           VerticalAlignment="Center"
-                                           Margin="8,0,8,0" />
-                                <TextBlock Text="{Binding Detail}"
-                                           FontSize="12"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           VerticalAlignment="Center" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
+            </ScrollViewer>
         </Grid>
     </Grid>
 </UserControl>

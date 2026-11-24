@@ -34,6 +34,21 @@ public sealed class PreviewPaletteTests
     }
 
     [Fact]
+    public void Distinct_palette_has_six_deterministic_entries_wrapping_safely()
+    {
+        Assert.Equal(6, PreviewPalette.DistinctPaletteSize);
+        Assert.Equal(PreviewPalette.PartArgb, PreviewPalette.DistinctArgbAt(0));
+
+        int[] firstSix = Enumerable.Range(0, 6).Select(PreviewPalette.DistinctArgbAt).ToArray();
+        Assert.Equal(6, firstSix.Distinct().Count());
+        Assert.DoesNotContain(PreviewPalette.CutArgb, firstSix);
+
+        Assert.Equal(firstSix[0], PreviewPalette.DistinctArgbAt(6));
+        Assert.Equal(firstSix[1], PreviewPalette.DistinctArgbAt(7));
+        Assert.Equal(firstSix[5], PreviewPalette.DistinctArgbAt(-1));
+    }
+
+    [Fact]
     public void Synthetic_scene_carries_the_documented_body_and_triangle_counts()
     {
         PreviewMeshFile mesh = PreviewMeshSynthetic.CreateMesh();

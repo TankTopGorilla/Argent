@@ -34,13 +34,12 @@ public static class Palette
     /// compiled BAML straight out of this assembly, so it works in the app, the offscreen self-test
     /// and the suite identically.
     /// </summary>
-    private static readonly Lazy<ResourceDictionary> Dictionary = new(Load, isThreadSafe: true);
+    private static readonly Lazy<IReadOnlyDictionary<string, SolidColorBrush>> Brushes = new(Load, isThreadSafe: true);
 
     /// <summary>The brush for <paramref name="key"/>, frozen. Throws when the key is absent.</summary>
     public static SolidColorBrush Brush(string key)
     {
-        object? value = Dictionary.Value[key];
-        if (value is not SolidColorBrush brush)
+        if (!Brushes.Value.TryGetValue(key, out SolidColorBrush? brush))
         {
             throw new KeyNotFoundException(
                 $"The palette has no SolidColorBrush for the key \"{key}\". " +
@@ -63,11 +62,28 @@ public static class Palette
         return unchecked((color.A << 24) | (color.R << 16) | (color.G << 8) | color.B);
     }
 
-    private static ResourceDictionary Load()
+    private static IReadOnlyDictionary<string, SolidColorBrush> Load()
     {
-        // No Freeze(): ResourceDictionary is not Freezable. The brushes inside it are frozen
-        // individually by po:Freeze="True", which is what actually matters for sharing.
-        return (ResourceDictionary)System.Windows.Application.LoadComponent(
+        // Materialize every deferred BAML entry once inside the thread-safe Lazy factory so
+        // concurrent reads from parallel STA threads never race on ResourceDictionary's internal
+        // deferred-content hydration.
+        var dictionary = (ResourceDictionary)System.Windows.Application.LoadComponent(
             new Uri(PaletteUri, UriKind.Relative));
+
+        var map = new Dictionary<string, SolidColorBrush>(StringComparer.Ordinal);
+        foreach (object key in dictionary.Keys)
+        {
+            if (key is string name && dictionary[key] is SolidColorBrush brush)
+            {
+                if (!brush.IsFrozen && brush.CanFreeze)
+                {
+                    brush.Freeze();
+                }
+
+                map[name] = brush;
+            }
+        }
+
+        return map;
     }
 }

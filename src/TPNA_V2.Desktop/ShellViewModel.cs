@@ -19,8 +19,10 @@ public sealed class ShellViewModel : ObservableObject
 {
     private readonly PrototypeRun _runner;
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
+    private readonly Func<CancellationToken, Task> _generatePreview;
     private readonly string? _settingsPath;
     private object _current;
+    private ResultsViewModel _results;
     private ExportViewModel _export;
 
     public ShellViewModel(
@@ -28,15 +30,18 @@ public sealed class ShellViewModel : ObservableObject
         PrototypeRun? runner = null,
         Func<string, CancellationToken, Task<ExportRunResult>>? exportRun = null,
         string? settingsPath = null,
-        Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null)
+        Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
+        Func<CancellationToken, Task>? generatePreview = null)
     {
         _runner = runner ?? RunWithResolvedWorker;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
+        _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
         _settingsPath = settingsPath;
 
         AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
         Setup = new SetupViewModel(pickFolder, settings, SaveSettings, importParts);
-        Results = new ResultsViewModel(null);
+        _results = new ResultsViewModel(null);
+        _results.InspectStockIn3DRequested += OnInspectStockIn3DRequested;
         Preview = CreatePreview();
         _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
@@ -50,7 +55,22 @@ public sealed class ShellViewModel : ObservableObject
 
     public SetupViewModel Setup { get; }
 
-    public ResultsViewModel Results { get; private set; }
+    public ResultsViewModel Results
+    {
+        get => _results;
+        private set
+        {
+            if (ReferenceEquals(_results, value))
+            {
+                return;
+            }
+
+            _results.InspectStockIn3DRequested -= OnInspectStockIn3DRequested;
+            _results = value;
+            _results.InspectStockIn3DRequested += OnInspectStockIn3DRequested;
+            OnPropertyChanged();
+        }
+    }
 
     /// <summary>The 3D preview screen. It reads the export's payload folder on every refresh.</summary>
     public PreviewViewModel Preview { get; private set; }
@@ -137,6 +157,30 @@ public sealed class ShellViewModel : ObservableObject
         Current = Preview;
     }
 
+    private async void OnInspectStockIn3DRequested(object? sender, (string JobId, int StockIndex) target)
+    {
+        await InspectStockIn3DAsync(target.JobId, target.StockIndex);
+    }
+
+    internal async Task InspectStockIn3DAsync(string jobId, int stockIndex)
+    {
+        if (!CanNavigate())
+        {
+            return;
+        }
+
+        Setup.IsRunning = false;
+        Preview.Refresh();
+        Current = Preview;
+
+        if (!Preview.HasScene && Preview.CanGeneratePreview)
+        {
+            await Preview.GeneratePreviewCommand.ExecuteAsync().ConfigureAwait(true);
+        }
+
+        Preview.SelectStock(jobId, stockIndex);
+    }
+
     /// <summary>
     /// Default runner: resolves the worker inside the run so a missing worker surfaces on the run
     /// screen instead of crashing the shell before a job even starts. Writes plan.json, report.md,
@@ -184,6 +228,29 @@ public sealed class ShellViewModel : ObservableObject
             emitPreviewMesh: Setup.PreviewMesh).ConfigureAwait(false);
     }
 
+    private async Task GeneratePreviewOnDemandAsync(CancellationToken cancellationToken)
+    {
+        string outputDirectory = Setup.OutputDirectory;
+        if (string.IsNullOrWhiteSpace(outputDirectory))
+        {
+            throw new InvalidOperationException("No output folder is set.");
+        }
+
+        string planPath = Path.Combine(outputDirectory, "plan.json");
+        if (!File.Exists(planPath) && Results.Result is not null)
+        {
+            WriteRunOutputs(Results.Result, outputDirectory);
+        }
+
+        await ExportService.RunAsync(
+            planPath,
+            outputDirectory,
+            WorkerPathResolver.Resolve(null),
+            TimeSpan.FromMinutes(10),
+            cancellationToken,
+            emitPreviewMesh: true).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// The preview reads <c>&lt;output folder&gt;/preview.json</c> at refresh time — never a copy
     /// held in memory — so what it draws is what the export actually wrote, and a missing file is
@@ -191,7 +258,8 @@ public sealed class ShellViewModel : ObservableObject
     /// </summary>
     private PreviewViewModel CreatePreview() => new(
         () => PreviewMeshJson.Read(Path.Combine(Setup.OutputDirectory, PreviewMeshFormat.FileName)),
-        () => Results.Result);
+        () => Results.Result,
+        _generatePreview);
 
     private ExportViewModel CreateExport(PrototypeResult? result)
     {

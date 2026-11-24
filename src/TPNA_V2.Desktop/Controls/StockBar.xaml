@@ -73,9 +73,37 @@
                            Fill="{Binding Fill}"
                            Stroke="{Binding Stroke}"
                            StrokeThickness="0.5"
+                           Cursor="Hand"
+                           MouseLeftButtonDown="PartRectangle_OnMouseLeftButtonDown"
                            Tag="part" />
             </DataTemplate>
         </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- Highlight overlay for the currently selected placement, synced with the stock's DataGrid. -->
+        <ItemsControl ItemsSource="{Binding SelectedSegments, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      IsHitTestVisible="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Canvas Height="46" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemContainerStyle>
+                <Style TargetType="ContentPresenter">
+                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                    <Setter Property="Canvas.Top" Value="8" />
+                </Style>
+            </ItemsControl.ItemContainerStyle>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Rectangle Width="{Binding Width}"
+                               Height="30"
+                               Fill="{StaticResource SelectedPartBrush}"
+                               Stroke="{StaticResource NestedSeamBrush}"
+                               StrokeThickness="2"
+                               Tag="selected-part" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
         </ItemsControl>
 
         <!-- A shared cut is one boundary two parts meet at; a 2 px line over the join, taller than

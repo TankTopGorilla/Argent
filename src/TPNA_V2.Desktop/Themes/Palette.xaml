@@ -119,6 +119,10 @@
          members rather than one long stick. -->
     <SolidColorBrush x:Key="NestedSeamBrush" Color="#04102A" po:Freeze="True" />
 
+    <!-- A selected/focused part in the 2D stock bar and 3D viewport. Vivid amber-gold that stands out
+         from the cobalt part fill (#1D63D8) and the crimson shared-cut mark (#D32F2F); 3.19:1 on a card. -->
+    <SolidColorBrush x:Key="SelectedPartBrush" Color="#D97706" po:Freeze="True" />
+
     <!-- ============================ bar furniture ============================ -->
 
     <!-- Unused length: the capacity track behind the parts, and the "waste" legend swatch. -->

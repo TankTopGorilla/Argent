@@ -197,16 +197,27 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{Binding Title}"
                                                    FontSize="16"
                                                    FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1"
                                                    Text="{Binding Meta}"
                                                    FontSize="12"
                                                    Foreground="{StaticResource TextMutedBrush}"
                                                    VerticalAlignment="Center" />
+                                        <Button Grid.Column="2"
+                                                Content="Inspect in 3D"
+                                                Command="{Binding InspectStockIn3DCommand}"
+                                                Style="{StaticResource SecondaryButton}"
+                                                FontSize="12"
+                                                Height="28"
+                                                Padding="10,0"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center" />
                                     </Grid>
 
                                     <ScrollViewer Grid.Row="1"
@@ -214,6 +225,8 @@
                                                   VerticalScrollBarVisibility="Disabled"
                                                   Margin="0,14,0,6">
                                         <controls:StockBar Segments="{Binding Segments}"
+                                                           SelectedInstanceId="{Binding SelectedInstanceId}"
+                                                           SelectSegmentCommand="{Binding SelectInstanceCommand}"
                                                            StartGapWidth="{Binding StartGapWidth}"
                                                            RightClampX="{Binding RightClampX}"
                                                            RightClampWidth="{Binding RightClampWidth}"
@@ -229,6 +242,8 @@
 
                                     <DataGrid Grid.Row="3"
                                               ItemsSource="{Binding Placements}"
+                                              SelectedItem="{Binding SelectedPlacement, Mode=TwoWay}"
+                                              SelectionMode="Single"
                                               AutoGenerateColumns="False"
                                               IsReadOnly="True"
                                               HeadersVisibility="Column"

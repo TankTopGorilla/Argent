@@ -44,6 +44,24 @@ public static class PreviewPalette
     /// <summary>Number of part colours in the table. One, for the reason in the type summary.</summary>
     public const int PaletteSize = 1;
 
+    /// <summary>
+    /// Six deterministic part colours used when the 3D preview's "Color by part" toggle is enabled.
+    /// Entry 0 matches <see cref="PartArgb"/>; none clashes with the amber selection highlight or the
+    /// red shared-cut marker.
+    /// </summary>
+    private static readonly int[] DistinctPalette =
+    {
+        PartArgb,                    // 0: steel blue (#1D63D8)
+        unchecked((int)0xFF0D9488),  // 1: deep teal
+        unchecked((int)0xFF7C3AED),  // 2: vivid violet
+        unchecked((int)0xFF0891B2),  // 3: cyan-blue
+        unchecked((int)0xFF65A30D),  // 4: olive-green
+        unchecked((int)0xFFC026D3),  // 5: magenta
+    };
+
+    /// <summary>Number of entries in the per-part distinct palette.</summary>
+    public const int DistinctPaletteSize = 6;
+
     /// <summary>The palette index for a part id. Always 0 while the table has one entry.</summary>
     public static int ColourKeyFor(string? partId) => 0;
 
@@ -53,4 +71,14 @@ public static class PreviewPalette
     /// wrong shade is still an honest picture of the geometry.
     /// </summary>
     public static int ArgbAt(int colourKey) => PartArgb;
+
+    /// <summary>
+    /// Deterministic 6-colour palette helper for per-part colouring in the 3D preview.
+    /// Wraps safely for any integer index (including negative indices).
+    /// </summary>
+    public static int DistinctArgbAt(int index)
+    {
+        int wrapped = ((index % DistinctPalette.Length) + DistinctPalette.Length) % DistinctPalette.Length;
+        return DistinctPalette[wrapped];
+    }
 }

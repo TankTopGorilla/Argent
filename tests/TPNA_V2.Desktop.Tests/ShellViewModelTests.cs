@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using TPNA_V2.Application;
+using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Desktop.Tests;
 
@@ -68,6 +69,66 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.Same(completion.Task, finished);
         Assert.True(shell.Results.HasResult);
         Assert.True(shell.Results.OpenHtmlReportCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task InspectStockIn3D_switches_to_preview_generates_on_demand_and_selects_requested_stock()
+    {
+        string partsDir = Path.Combine(_directory, "parts");
+        string outDir = Path.Combine(_directory, "out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(partsDir);
+        Directory.CreateDirectory(outDir);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsDir,
+            OutputDirectory: outDir));
+
+        int generateCalls = 0;
+        var runCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => Task.FromResult(ResultsFixture.Create()),
+            settingsPath: settingsPath,
+            generatePreview: ct =>
+            {
+                _ = ct;
+                generateCalls++;
+                PreviewBodyMesh sample = PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[0];
+                var mesh = PreviewMeshFile.Create(new[]
+                {
+                    new PreviewStockMesh("job-1", 1, "job-1_001.step", 6000, new[] { sample }),
+                    new PreviewStockMesh("job-1", 2, "job-1_002.step", 6000, new[] { sample }),
+                });
+                PreviewMeshJson.TryWriteAtomic(
+                    Path.Combine(outDir, PreviewMeshFormat.FileName),
+                    mesh,
+                    out _,
+                    out string? error);
+                if (error is not null) throw new InvalidOperationException(error);
+                return Task.CompletedTask;
+            });
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Results)
+            {
+                runCompleted.TrySetResult(true);
+            }
+        };
+
+        shell.Setup.RunCommand.Execute(null);
+        Task finished = await Task.WhenAny(runCompleted.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(runCompleted.Task, finished);
+        Assert.False(shell.Preview.HasScene);
+
+        await shell.InspectStockIn3DAsync("job-1", 2);
+
+        Assert.Same(shell.Preview, shell.Current);
+        Assert.Equal(1, generateCalls);
+        Assert.True(shell.Preview.HasScene);
+        Assert.Equal(2, shell.Preview.SelectedStock!.Index);
+        Assert.Equal(2, shell.Preview.Scene!.Index);
     }
 
     public void Dispose()

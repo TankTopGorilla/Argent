@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Recognition.Isolation.Export;
@@ -159,6 +161,127 @@ public sealed class PreviewViewModelTests
         Assert.Equal(2, viewModel.Stocks.Length);
     }
 
+    [Fact]
+    public async Task GeneratePreviewCommand_generates_mesh_and_reloads_scene()
+    {
+        using var payload = TempPayload.Empty();
+        int generateCalls = 0;
+        var viewModel = new PreviewViewModel(
+            () => PreviewMeshJson.Read(payload.Path),
+            () => ResultsFixture.Create(),
+            generatePreview: ct =>
+            {
+                _ = ct;
+                generateCalls++;
+                PreviewMeshFile generated = PreviewMeshFile.Create(new[]
+                {
+                    new PreviewStockMesh("job-1", 1, "job-1_001.step", 6000, new[] { Tri("s1p1", "def-1", 2, 0, 1000) }),
+                });
+                PreviewMeshJson.TryWriteAtomic(payload.Path, generated, out _, out string? error);
+                if (error is not null) throw new InvalidOperationException(error);
+                return Task.CompletedTask;
+            });
+
+        viewModel.Refresh();
+
+        Assert.False(viewModel.HasScene);
+        Assert.True(viewModel.CanGeneratePreview);
+        Assert.True(viewModel.GeneratePreviewCommand.CanExecute(null));
+
+        await viewModel.GeneratePreviewCommand.ExecuteAsync();
+
+        Assert.Equal(1, generateCalls);
+        Assert.False(viewModel.IsGeneratingPreview);
+        Assert.True(viewModel.HasScene);
+        Assert.Equal(string.Empty, viewModel.UnavailableMessage);
+        Assert.Single(viewModel.Bodies);
+    }
+
+    [Fact]
+    public async Task GeneratePreviewCommand_reports_failure_without_throwing()
+    {
+        using var payload = TempPayload.Empty();
+        var viewModel = new PreviewViewModel(
+            () => PreviewMeshJson.Read(payload.Path),
+            () => ResultsFixture.Create(),
+            generatePreview: _ => Task.FromException(new InvalidOperationException("worker missing")));
+
+        viewModel.Refresh();
+        await viewModel.GeneratePreviewCommand.ExecuteAsync();
+
+        Assert.False(viewModel.HasScene);
+        Assert.False(viewModel.IsGeneratingPreview);
+        Assert.Contains("worker missing", viewModel.UnavailableMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SelectStock_switches_to_matching_job_and_stock_index()
+    {
+        using var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1 }), ("job-1", 2, new[] { 1, 1 }));
+        var viewModel = new PreviewViewModel(() => PreviewMeshJson.Read(payload.Path));
+        viewModel.Refresh();
+
+        Assert.True(viewModel.SelectStock("job-1", 2));
+        Assert.Equal(2, viewModel.SelectedStock!.Index);
+        Assert.Equal(2, viewModel.Scene!.Index);
+        Assert.Equal(2, viewModel.Bodies.Length);
+
+        Assert.False(viewModel.SelectStock("job-9", 1));
+        Assert.Equal(2, viewModel.Scene!.Index);
+    }
+
+    [Fact]
+    public void NextPart_PreviousPart_Legend_and_ColorByPart_drive_selection_and_focus()
+    {
+        using var payload = TempPayload.FromBodies(
+            Tri("P1#1", "P1", 1, 0, 500),
+            Tri("P2#1", "P2", 1, 600, 800),
+            Tri("P1#2", "P1", 1, 1500, 500));
+        var viewModel = new PreviewViewModel(() => PreviewMeshJson.Read(payload.Path));
+        var focusEvents = new List<(double StartMm, double LengthMm)>();
+        viewModel.FocusIntervalRequested += (_, e) => focusEvents.Add(e);
+
+        viewModel.Refresh();
+
+        Assert.Equal(3, viewModel.Bodies.Length);
+        Assert.True(viewModel.NextPartCommand.CanExecute(null));
+        Assert.True(viewModel.PreviousPartCommand.CanExecute(null));
+
+        viewModel.NextPartCommand.Execute(null);
+        Assert.Equal("P1#1", viewModel.SelectedBody!.InstanceId);
+        Assert.Equal("P1#1", viewModel.SelectedInstanceId);
+        Assert.Null(viewModel.SelectedPartId);
+
+        viewModel.NextPartCommand.Execute(null);
+        Assert.Equal("P2#1", viewModel.SelectedBody!.InstanceId);
+
+        viewModel.PreviousPartCommand.Execute(null);
+        Assert.Equal("P1#1", viewModel.SelectedBody!.InstanceId);
+
+        viewModel.PreviousPartCommand.Execute(null);
+        Assert.Equal("P1#2", viewModel.SelectedBody!.InstanceId);
+
+        Assert.Equal(
+            new[] { (0d, 500d), (600d, 800d), (0d, 500d), (1500d, 500d) },
+            focusEvents);
+
+        // Legend selection highlights by PartId and focuses the first instance of that part.
+        viewModel.SelectedLegendItem = viewModel.Legend[1];
+        Assert.Null(viewModel.SelectedBody);
+        Assert.Null(viewModel.SelectedInstanceId);
+        Assert.Equal("P2", viewModel.SelectedPartId);
+        Assert.Equal((600d, 800d), focusEvents[^1]);
+
+        // Toggling ColorByPart updates swatches without firing another camera focus event.
+        int countBeforeColorToggle = focusEvents.Count;
+        viewModel.ColorByPart = true;
+        Assert.Equal(countBeforeColorToggle, focusEvents.Count);
+        Assert.Equal(PreviewPalette.DistinctArgbAt(0), viewModel.Legend[0].Argb);
+        Assert.Equal(PreviewPalette.DistinctArgbAt(1), viewModel.Legend[1].Argb);
+        Assert.Equal(PreviewPalette.DistinctArgbAt(1), viewModel.Bodies[1].Argb);
+        Assert.Equal("P2", viewModel.SelectedPartId);
+    }
+
     /// <summary>A real payload on real disk in a real temp folder, deleted on dispose.</summary>
     private sealed class TempPayload : IDisposable
     {
@@ -204,12 +327,17 @@ public sealed class PreviewViewModelTests
     }
 
     /// <summary>A flat body of <paramref name="triangles"/> triangles spread along X and Y/Z.</summary>
-    private static PreviewBodyMesh Tri(string instanceId, string partId, int triangles)
+    private static PreviewBodyMesh Tri(
+        string instanceId,
+        string partId,
+        int triangles,
+        double startMm = 0,
+        double lengthMm = 6000)
     {
         var positions = new double[triangles * 9];
         for (int t = 0; t < triangles; t++)
         {
-            double x = t * 10;
+            double x = startMm + (t * 10);
             positions[(t * 9) + 0] = x;
             positions[(t * 9) + 1] = 0;
             positions[(t * 9) + 2] = 0;
@@ -223,6 +351,6 @@ public sealed class PreviewViewModelTests
 
         var indices = new int[triangles * 3];
         for (int i = 0; i < indices.Length; i++) indices[i] = i;
-        return new PreviewBodyMesh(instanceId, partId, 0, 0, 6000, positions, indices);
+        return new PreviewBodyMesh(instanceId, partId, 0, startMm, lengthMm, positions, indices);
     }
 }

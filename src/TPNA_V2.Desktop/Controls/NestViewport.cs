@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -50,6 +51,31 @@ public sealed class NestViewport : Grid
         typeof(NestViewport),
         new PropertyMetadata(null, OnSceneChanged));
 
+    public static readonly DependencyProperty SelectedInstanceIdProperty = DependencyProperty.Register(
+        nameof(SelectedInstanceId),
+        typeof(string),
+        typeof(NestViewport),
+        new PropertyMetadata(null, OnVisualOptionsChanged));
+
+    public static readonly DependencyProperty SelectedPartIdProperty = DependencyProperty.Register(
+        nameof(SelectedPartId),
+        typeof(string),
+        typeof(NestViewport),
+        new PropertyMetadata(null, OnVisualOptionsChanged));
+
+    public static readonly DependencyProperty ColorByPartProperty = DependencyProperty.Register(
+        nameof(ColorByPart),
+        typeof(bool),
+        typeof(NestViewport),
+        new PropertyMetadata(false, OnVisualOptionsChanged));
+
+    private enum DragMode
+    {
+        None,
+        Orbit,
+        Pan,
+    }
+
     private readonly Viewport3D _viewport = new();
     private readonly PerspectiveCamera _camera = new() { FieldOfView = FieldOfViewDegrees };
     private readonly Model3DGroup _root = new();
@@ -71,7 +97,9 @@ public sealed class NestViewport : Grid
     private Point _dragOrigin;
     private double _dragYaw;
     private double _dragPitch;
-    private bool _dragging;
+    private double _dragTargetX;
+    private DragMode _dragMode;
+    private MouseButton _dragButton;
 
     public NestViewport()
     {
@@ -91,8 +119,32 @@ public sealed class NestViewport : Grid
         set => SetValue(SceneProperty, value);
     }
 
+    /// <summary>Optional placed instance id to highlight in <c>SelectedPartBrush</c>.</summary>
+    public string? SelectedInstanceId
+    {
+        get => (string?)GetValue(SelectedInstanceIdProperty);
+        set => SetValue(SelectedInstanceIdProperty, value);
+    }
+
+    /// <summary>Optional part id whose instances should be highlighted in <c>SelectedPartBrush</c>.</summary>
+    public string? SelectedPartId
+    {
+        get => (string?)GetValue(SelectedPartIdProperty);
+        set => SetValue(SelectedPartIdProperty, value);
+    }
+
+    /// <summary>When true, each distinct part id draws in its own colour from <see cref="PreviewPalette.DistinctArgbAt"/>.</summary>
+    public bool ColorByPart
+    {
+        get => (bool)GetValue(ColorByPartProperty);
+        set => SetValue(ColorByPartProperty, value);
+    }
+
     /// <summary>Bodies actually built into the viewport — the invariant a render test can read.</summary>
     public int BodyCount { get; private set; }
+
+    /// <summary>Bodies currently rendered with the selection highlight material.</summary>
+    public int HighlightedBodyCount { get; private set; }
 
     /// <summary>Shared-cut slabs built into the viewport.</summary>
     public int CutCount { get; private set; }
@@ -216,6 +268,44 @@ public sealed class NestViewport : Grid
         FitCamera();
     }
 
+    /// <summary>
+    /// Pans the camera target along the bar's X axis by <paramref name="deltaXMm"/>,
+    /// clamped to the bar bounds so the camera never drifts off into empty space.
+    /// </summary>
+    public void PanByMm(double deltaXMm)
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null || !double.IsFinite(deltaXMm)) return;
+
+        (double minX, double maxX) = AxisBounds(scene);
+        _targetX = Math.Clamp(_targetX + deltaXMm, minX, maxX);
+        UpdateCamera();
+    }
+
+    /// <summary>
+    /// Frames an axial interval [<paramref name="startMm"/>, start + length] with padding and a
+    /// sensible minimum detail window so miters and copes on any part along the bar are legible.
+    /// </summary>
+    public void FocusInterval(double startMm, double lengthMm)
+    {
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double safeLength = Math.Max(0, lengthMm);
+        double center = startMm + (safeLength / 2.0);
+        double sectionMm = Math.Max(scene.HalfYMm, scene.HalfZMm) * 2.0;
+        double minWindow = Math.Max(MinimumDetailWindowMm, sectionMm * 4.0);
+        double pad = Math.Max(sectionMm * 0.75, safeLength * 0.15);
+        double windowMm = Math.Max(minWindow, safeLength + (2.0 * pad));
+
+        (double minX, double maxX) = AxisBounds(scene);
+        double barLength = Math.Max(1, maxX - minX);
+        windowMm = Math.Min(windowMm, barLength);
+
+        double clampedCenter = Math.Clamp(center, minX, maxX);
+        FitWindow(clampedCenter - (windowMm / 2.0), windowMm);
+    }
+
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
@@ -228,26 +318,64 @@ public sealed class NestViewport : Grid
         base.OnMouseLeftButtonDown(e);
         if (Scene is null) return;
 
-        _dragging = true;
-        _dragOrigin = e.GetPosition(this);
-        _dragYaw = _yawDegrees;
-        _dragPitch = _pitchDegrees;
-        CaptureMouse();
-        e.Handled = true;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+        {
+            BeginPan(e, MouseButton.Left);
+        }
+        else
+        {
+            BeginOrbit(e, MouseButton.Left);
+        }
+    }
+
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonDown(e);
+        if (Scene is null) return;
+
+        BeginPan(e, MouseButton.Right);
+    }
+
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.ChangedButton == MouseButton.Middle && Scene is not null)
+        {
+            BeginPan(e, MouseButton.Middle);
+        }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (!_dragging) return;
+        if (_dragMode == DragMode.None) return;
 
         Point now = e.GetPosition(this);
-        double yaw = _dragYaw + ((now.X - _dragOrigin.X) * 0.4);
-        double pitch = Math.Clamp(
-            _dragPitch + ((now.Y - _dragOrigin.Y) * 0.3), MinPitchDegrees, MaxPitchDegrees);
+        if (_dragMode == DragMode.Orbit)
+        {
+            double yaw = _dragYaw + ((now.X - _dragOrigin.X) * 0.4);
+            double pitch = Math.Clamp(
+                _dragPitch + ((now.Y - _dragOrigin.Y) * 0.3), MinPitchDegrees, MaxPitchDegrees);
 
-        _yawDegrees = yaw;
-        _pitchDegrees = pitch;
+            _yawDegrees = yaw;
+            _pitchDegrees = pitch;
+            UpdateCamera();
+            e.Handled = true;
+            return;
+        }
+
+        PreviewSceneView? scene = Scene;
+        if (scene is null) return;
+
+        double dx = now.X - _dragOrigin.X;
+        double hHalf = Math.PI * FieldOfViewDegrees / 360.0;
+        double visibleWidthMm = 2.0 * Math.Max(1, _distance) * Math.Tan(hHalf);
+        double mmPerPixel = visibleWidthMm / Math.Max(1, ActualWidth);
+        double yawRad = _yawDegrees * Math.PI / 180.0;
+        double sign = -Math.Sin(yawRad) >= 0 ? 1.0 : -1.0;
+
+        (double minX, double maxX) = AxisBounds(scene);
+        _targetX = Math.Clamp(_dragTargetX - (sign * dx * mmPerPixel), minX, maxX);
         UpdateCamera();
         e.Handled = true;
     }
@@ -255,9 +383,56 @@ public sealed class NestViewport : Grid
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (!_dragging) return;
+        EndDrag(e, MouseButton.Left);
+    }
 
-        _dragging = false;
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonUp(e);
+        EndDrag(e, MouseButton.Right);
+    }
+
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.ChangedButton == MouseButton.Middle)
+        {
+            EndDrag(e, MouseButton.Middle);
+        }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        _dragMode = DragMode.None;
+    }
+
+    private void BeginOrbit(MouseButtonEventArgs e, MouseButton button)
+    {
+        _dragMode = DragMode.Orbit;
+        _dragButton = button;
+        _dragOrigin = e.GetPosition(this);
+        _dragYaw = _yawDegrees;
+        _dragPitch = _pitchDegrees;
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void BeginPan(MouseButtonEventArgs e, MouseButton button)
+    {
+        _dragMode = DragMode.Pan;
+        _dragButton = button;
+        _dragOrigin = e.GetPosition(this);
+        _dragTargetX = _targetX;
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void EndDrag(MouseButtonEventArgs e, MouseButton button)
+    {
+        if (_dragMode == DragMode.None || _dragButton != button) return;
+
+        _dragMode = DragMode.None;
         ReleaseMouseCapture();
         e.Handled = true;
     }
@@ -279,6 +454,11 @@ public sealed class NestViewport : Grid
         viewport.FitOpening();
     }
 
+    private static void OnVisualOptionsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((NestViewport)d).Rebuild();
+    }
+
     /// <summary>
     /// Rebuilds the whole 3D tree from the scene. Called on a scene change only: the vertex arrays
     /// are copied into frozen WPF geometry once, so orbiting never touches them again.
@@ -287,6 +467,7 @@ public sealed class NestViewport : Grid
     {
         _root.Children.Clear();
         BodyCount = 0;
+        HighlightedBodyCount = 0;
         CutCount = 0;
         TriangleCount = 0;
 
@@ -338,12 +519,49 @@ public sealed class NestViewport : Grid
             }
         }
 
+        string? selectedInstanceId = SelectedInstanceId;
+        string? selectedPartId = SelectedPartId;
+        bool colorByPart = ColorByPart;
+
+        Material defaultMaterial = Solid(Palette.Color("NestedFillBrush"));
+        Material selectedMaterial = Solid(Palette.Color("SelectedPartBrush"));
+        var partOrder = new Dictionary<string, int>(StringComparer.Ordinal);
+        var distinctMaterials = new Dictionary<int, Material>();
+
         foreach (PreviewBodyView body in scene.Bodies)
         {
-            // One colour per part, from the palette. The payload's colour key deliberately does not
-            // pick a hue: a future multi-colour table is a data change in PreviewPalette, and until
-            // then every body is the same blue the 2D bar draws it in.
-            Material material = Solid(Palette.Color("NestedFillBrush"));
+            if (!partOrder.TryGetValue(body.PartId, out int partIndex))
+            {
+                partIndex = partOrder.Count;
+                partOrder[body.PartId] = partIndex;
+            }
+
+            bool matchesInstance = !string.IsNullOrEmpty(selectedInstanceId) &&
+                string.Equals(body.InstanceId, selectedInstanceId, StringComparison.Ordinal);
+            bool matchesPart = !string.IsNullOrEmpty(selectedPartId) &&
+                string.Equals(body.PartId, selectedPartId, StringComparison.Ordinal);
+            bool isSelected = matchesInstance || matchesPart;
+
+            Material material;
+            if (isSelected)
+            {
+                material = selectedMaterial;
+                HighlightedBodyCount++;
+            }
+            else if (colorByPart)
+            {
+                int argb = PreviewPalette.DistinctArgbAt(partIndex);
+                if (!distinctMaterials.TryGetValue(argb, out material!))
+                {
+                    material = Solid(ColorFromArgb(argb));
+                    distinctMaterials[argb] = material;
+                }
+            }
+            else
+            {
+                material = defaultMaterial;
+            }
+
             _root.Children.Add(new GeometryModel3D(BodyMesh(body), material) { BackMaterial = material });
             BodyCount++;
             TriangleCount += body.TriangleCount;
@@ -472,6 +690,18 @@ public sealed class NestViewport : Grid
         return material;
     }
 
+    private static Color ColorFromArgb(int argb) => Color.FromArgb(
+        (byte)((argb >> 24) & 0xFF),
+        (byte)((argb >> 16) & 0xFF),
+        (byte)((argb >> 8) & 0xFF),
+        (byte)(argb & 0xFF));
+
+    private static (double MinX, double MaxX) AxisBounds(PreviewSceneView scene)
+    {
+        double length = Math.Max(1, scene.LengthMm);
+        return scene.IsPartFrame ? (-length / 2.0, length / 2.0) : (0.0, length);
+    }
+
     /// <summary>
     /// Distance that fits the current station window into the viewport, whatever its aspect. The
     /// section height is fitted too, so a short window does not turn a tube into a hairline.
@@ -502,9 +732,7 @@ public sealed class NestViewport : Grid
         PreviewSceneView? scene = Scene;
         if (scene is null) return;
 
-        double length = Math.Max(1, scene.LengthMm);
-        double minX = scene.IsPartFrame ? -length / 2 : 0;
-        double maxX = scene.IsPartFrame ? length / 2 : length;
+        (double minX, double maxX) = AxisBounds(scene);
         double centreX = Math.Clamp(_targetX, minX, maxX);
         double yaw = _yawDegrees * Math.PI / 180.0;
         double pitch = _pitchDegrees * Math.PI / 180.0;

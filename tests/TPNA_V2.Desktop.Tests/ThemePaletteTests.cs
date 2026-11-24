@@ -243,6 +243,7 @@ public sealed class ThemePaletteTests
             // The 3D stock envelope is drawn inside the white viewport card, so it is the card it
             // has to read against - the same reason the remnant is visible at all.
             ("EnvelopeBrush", "PanelBrush", 3.0),
+            ("SelectedPartBrush", "PanelBrush", 3.0),
             ("SeparatorBrush", "NestedFillBrush", 3.0),
         };
 

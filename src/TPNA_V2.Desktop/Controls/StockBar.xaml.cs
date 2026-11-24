@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace TPNA_V2.Desktop.Controls;
 
@@ -18,6 +19,26 @@ public partial class StockBar : UserControl
         typeof(IEnumerable<StockBarItem>),
         typeof(StockBar),
         new PropertyMetadata(null, OnSegmentsChanged));
+
+    public static readonly DependencyProperty SelectedInstanceIdProperty = DependencyProperty.Register(
+        nameof(SelectedInstanceId),
+        typeof(string),
+        typeof(StockBar),
+        new PropertyMetadata(null, OnSelectedInstanceIdChanged));
+
+    public static readonly DependencyProperty SelectSegmentCommandProperty = DependencyProperty.Register(
+        nameof(SelectSegmentCommand),
+        typeof(ICommand),
+        typeof(StockBar),
+        new PropertyMetadata(null));
+
+    private static readonly DependencyPropertyKey SelectedSegmentsPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(SelectedSegments),
+        typeof(IEnumerable<StockBarItem>),
+        typeof(StockBar),
+        new PropertyMetadata(Array.Empty<StockBarItem>()));
+
+    public static readonly DependencyProperty SelectedSegmentsProperty = SelectedSegmentsPropertyKey.DependencyProperty;
 
     private static readonly DependencyPropertyKey SeparatorsPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(Separators),
@@ -94,11 +115,31 @@ public partial class StockBar : UserControl
         InitializeComponent();
     }
 
+    /// <summary>Raised when the operator clicks a part rectangle on the 2D bar.</summary>
+    public event EventHandler<string>? SegmentClicked;
+
     public IEnumerable<StockBarItem>? Segments
     {
         get => (IEnumerable<StockBarItem>?)GetValue(SegmentsProperty);
         set => SetValue(SegmentsProperty, value);
     }
+
+    /// <summary>The instance id currently highlighted on this bar, if any.</summary>
+    public string? SelectedInstanceId
+    {
+        get => (string?)GetValue(SelectedInstanceIdProperty);
+        set => SetValue(SelectedInstanceIdProperty, value);
+    }
+
+    /// <summary>Optional command executed with the clicked segment's <see cref="StockBarItem.InstanceId"/>.</summary>
+    public ICommand? SelectSegmentCommand
+    {
+        get => (ICommand?)GetValue(SelectSegmentCommandProperty);
+        set => SetValue(SelectSegmentCommandProperty, value);
+    }
+
+    /// <summary>Zero or one segment matching <see cref="SelectedInstanceId"/>, drawn with the selection highlight.</summary>
+    public IEnumerable<StockBarItem> SelectedSegments => (IEnumerable<StockBarItem>)GetValue(SelectedSegmentsProperty);
 
     /// <summary>The segments that start after the first, drawn with a white hairline at their left edge.</summary>
     public IEnumerable<StockBarItem> Separators => (IEnumerable<StockBarItem>)GetValue(SeparatorsProperty);
@@ -151,6 +192,47 @@ public partial class StockBar : UserControl
 
         bar.SetValue(SeparatorsPropertyKey, items.Where(item => item.ShowLeftSeparator).ToArray());
         bar.SetValue(CutMarksPropertyKey, items.Where(item => item.SharedCutBefore).ToArray());
+        bar.UpdateSelectedSegments(items);
+    }
+
+    private static void OnSelectedInstanceIdChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var bar = (StockBar)d;
+        StockBarItem[] items = bar.Segments?.ToArray() ?? Array.Empty<StockBarItem>();
+        bar.UpdateSelectedSegments(items);
+    }
+
+    private void UpdateSelectedSegments(StockBarItem[] items)
+    {
+        string? selected = SelectedInstanceId;
+        if (string.IsNullOrEmpty(selected))
+        {
+            SetValue(SelectedSegmentsPropertyKey, Array.Empty<StockBarItem>());
+            return;
+        }
+
+        SetValue(
+            SelectedSegmentsPropertyKey,
+            items.Where(item => string.Equals(item.InstanceId, selected, StringComparison.Ordinal)).ToArray());
+    }
+
+    private void PartRectangle_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: StockBarItem item })
+        {
+            return;
+        }
+
+        SetCurrentValue(SelectedInstanceIdProperty, item.InstanceId);
+        SegmentClicked?.Invoke(this, item.InstanceId);
+
+        ICommand? command = SelectSegmentCommand;
+        if (command is not null && command.CanExecute(item.InstanceId))
+        {
+            command.Execute(item.InstanceId);
+        }
+
+        e.Handled = true;
     }
 
     private static void OnStartGapWidthChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

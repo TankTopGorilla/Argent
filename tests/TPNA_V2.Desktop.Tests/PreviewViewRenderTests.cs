@@ -261,6 +261,194 @@ public sealed class PreviewViewRenderTests
         Assert.True(detail < whole * 0.5, $"\"Zoom to parts\" did not get closer than the overview: {detail} vs {whole}");
     }
 
+    [Fact]
+    public void Nest_viewport_pan_by_mm_moves_target_and_clamps_to_bar_bounds()
+    {
+        double initial = 0;
+        double panned = 0;
+        double clampedHigh = 0;
+        double clampedLow = 0;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var scene = PreviewSceneBuilder.Build(PreviewMeshSynthetic.CreateMesh().Stocks[0], Array.Empty<double>());
+                var viewport = new NestViewport { Scene = scene };
+                var host = new Border { Width = 900, Height = 560, Child = viewport };
+                host.Measure(new Size(900, 560));
+                host.Arrange(new Rect(0, 0, 900, 560));
+                host.UpdateLayout();
+
+                initial = viewport.TargetXMm;
+                viewport.PanByMm(120);
+                panned = viewport.TargetXMm;
+
+                viewport.PanByMm(10000);
+                clampedHigh = viewport.TargetXMm;
+
+                viewport.PanByMm(-10000);
+                clampedLow = viewport.TargetXMm;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.Equal(300d, initial, 3);
+        Assert.Equal(420d, panned, 3);
+        Assert.Equal(600d, clampedHigh, 3);
+        Assert.Equal(0d, clampedLow, 3);
+    }
+
+    [Fact]
+    public void Nest_viewport_focus_interval_frames_parts_along_the_bar_and_zooms_in()
+    {
+        double wholeDistance = 0;
+        double part2Target = 0;
+        double part2Distance = 0;
+        double part3Target = 0;
+        double part3Distance = 0;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                PreviewBodyMesh template = PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[1];
+                var stock = new PreviewStockMesh(
+                    "job-long", 1, "long_001.step", 6000,
+                    new[]
+                    {
+                        new PreviewBodyMesh("P1#1", "P1", 0, 0, 500, template.Vertices, template.Indices),
+                        new PreviewBodyMesh("P2#1", "P2", 0, 1200, 500, template.Vertices, template.Indices),
+                        new PreviewBodyMesh("P3#1", "P3", 0, 3500, 100, template.Vertices, template.Indices),
+                    });
+                var viewport = new NestViewport { Scene = PreviewSceneBuilder.Build(stock, Array.Empty<double>()) };
+                var host = new Border { Width = 900, Height = 560, Child = viewport };
+                host.Measure(new Size(900, 560));
+                host.Arrange(new Rect(0, 0, 900, 560));
+                host.UpdateLayout();
+
+                wholeDistance = viewport.CameraDistance;
+
+                viewport.FocusInterval(1200, 500);
+                part2Target = viewport.TargetXMm;
+                part2Distance = viewport.CameraDistance;
+
+                viewport.FocusInterval(3500, 100);
+                part3Target = viewport.TargetXMm;
+                part3Distance = viewport.CameraDistance;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.Equal(1450d, part2Target, 3);
+        Assert.True(part2Distance < wholeDistance * 0.4, $"FocusInterval did not zoom to part 2: {part2Distance} vs {wholeDistance}");
+        Assert.Equal(3550d, part3Target, 3);
+        Assert.True(part3Distance < wholeDistance * 0.25, $"FocusInterval did not zoom to short part 3: {part3Distance} vs {wholeDistance}");
+    }
+
+    [Fact]
+    public void Nest_viewport_highlights_selected_instance_and_part_and_supports_color_by_part()
+    {
+        int initialHighlighted = -1;
+        int instanceHighlighted = -1;
+        int partHighlighted = -1;
+        int colorByPartBodies = -1;
+        int colorByPartTriangles = -1;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var scene = PreviewSceneBuilder.Build(PreviewMeshSynthetic.CreateMesh().Stocks[0], new[] { 300d });
+                var viewport = new NestViewport { Scene = scene };
+
+                initialHighlighted = viewport.HighlightedBodyCount;
+
+                viewport.SelectedInstanceId = scene.Bodies[1].InstanceId;
+                instanceHighlighted = viewport.HighlightedBodyCount;
+
+                viewport.SelectedInstanceId = null;
+                viewport.SelectedPartId = scene.Bodies[1].PartId; // 2 tube instances share this PartId
+                partHighlighted = viewport.HighlightedBodyCount;
+
+                viewport.SelectedPartId = null;
+                viewport.ColorByPart = true;
+                colorByPartBodies = viewport.BodyCount;
+                colorByPartTriangles = viewport.TriangleCount;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.Equal(0, initialHighlighted);
+        Assert.Equal(1, instanceHighlighted);
+        Assert.Equal(2, partHighlighted);
+        Assert.Equal(3, colorByPartBodies);
+        Assert.Equal(76, colorByPartTriangles);
+    }
+
+    [Fact]
+    public void Preview_view_wires_focus_interval_from_view_model_to_viewport()
+    {
+        double targetAfterNext = 0;
+        int highlightedAfterNext = -1;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var viewModel = new PreviewViewModel(
+                    () => PreviewMeshLoad.Ok(PreviewMeshSynthetic.CreateMesh()),
+                    PreviewMeshSynthetic.CreateResult);
+                viewModel.Refresh();
+
+                var view = new PreviewView { DataContext = viewModel };
+                var host = new Border { Width = Width, Height = Height, Background = Brushes.White, Child = view };
+                host.Measure(new Size(Width, Height));
+                host.Arrange(new Rect(0, 0, Width, Height));
+                host.UpdateLayout();
+
+                // Synthetic bodies: [0]=start 0 len 120, [1]=start 140 len 160 (center 220), [2]=start 300 len 160 (center 380).
+                viewModel.NextPartCommand.Execute(null);
+                viewModel.NextPartCommand.Execute(null);
+
+                targetAfterNext = view.Viewport3DControl.TargetXMm;
+                highlightedAfterNext = view.Viewport3DControl.HighlightedBodyCount;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.Equal(220d, targetAfterNext, 3);
+        Assert.Equal(1, highlightedAfterNext);
+    }
+
     private static void Run(Thread thread)
     {
         thread.SetApartmentState(ApartmentState.STA);
