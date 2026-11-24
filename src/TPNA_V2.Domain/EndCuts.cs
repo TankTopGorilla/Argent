@@ -53,7 +53,13 @@ public sealed record SimpleEndCut : EndCut
 {
     public double NormalAngleDeg { get; }
 
-    public SimpleEndCut(double normalAngleDeg) : base(EndCutKind.Simple)
+    /// <summary>
+    /// Optional cut-plane azimuth in the section plane (degrees, finite when present).
+    /// <c>null</c> when unspecified so legacy callers stay source- and value-compatible.
+    /// </summary>
+    public double? AzimuthDeg { get; }
+
+    public SimpleEndCut(double normalAngleDeg, double? azimuthDeg = null) : base(EndCutKind.Simple)
     {
         if (!double.IsFinite(normalAngleDeg) || normalAngleDeg <= 0 || normalAngleDeg >= 90)
         {
@@ -62,7 +68,15 @@ public sealed record SimpleEndCut : EndCut
                 nameof(normalAngleDeg));
         }
 
+        if (azimuthDeg is double azimuth && !double.IsFinite(azimuth))
+        {
+            throw new ArgumentException(
+                "A simple end's azimuth must be finite when specified.",
+                nameof(azimuthDeg));
+        }
+
         NormalAngleDeg = normalAngleDeg;
+        AzimuthDeg = azimuthDeg;
     }
 
     public override bool TryGetMiterAngleDeg(out double normalAngleDeg)

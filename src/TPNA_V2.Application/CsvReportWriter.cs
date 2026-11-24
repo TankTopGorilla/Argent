@@ -41,6 +41,13 @@ public static class CsvReportWriter
                     PlacedRow row = ordered[i];
                     string leftCut = (row.LeftEnd ?? EndCutDto.Unknown).Describe(angleMode);
                     string rightCut = (row.RightEnd ?? EndCutDto.Unknown).Describe(angleMode);
+                    string sharedCutWith = (row.CommonCutPartnerId, row.IsReversed) switch
+                    {
+                        (string partner, true) => partner + " (flipped 180°)",
+                        (string partner, false) => partner,
+                        (null, true) => "Flipped 180°",
+                        (null, false) => string.Empty,
+                    };
 
                     AppendRow(
                         sb,
@@ -56,7 +63,7 @@ public static class CsvReportWriter
                         (row.StartMm + row.LengthMm).ToString("F3", CultureInfo.InvariantCulture),
                         leftCut,
                         rightCut,
-                        row.CommonCutPartnerId ?? string.Empty,
+                        sharedCutWith,
                         stock.ReusableMm.ToString("F3", CultureInfo.InvariantCulture),
                         stock.PureWasteMm.ToString("F3", CultureInfo.InvariantCulture));
                 }

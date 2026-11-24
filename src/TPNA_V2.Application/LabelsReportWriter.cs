@@ -122,7 +122,9 @@ public static class LabelsReportWriter
         El(sb, $"<span class=\"profile\">{Escape(job.CrossSection)}</span>");
         El(sb, "</div>");
 
-        El(sb, $"<div class=\"part-id\">{Escape(row.InstanceId)}</div>");
+        El(sb, $"<div class=\"part-id\">{Escape(row.InstanceId)}" +
+               (row.IsReversed ? " <span class=\"flipped-badge\">↻ FLIPPED 180°</span>" : string.Empty) +
+               "</div>");
 
         El(sb, "<div class=\"dims\">");
         El(sb, $"<span class=\"length\">{F1(row.LengthMm)} mm</span>");
@@ -282,6 +284,9 @@ public static class LabelsReportWriter
         .shared-badge { display: inline-block; margin-left: .25rem; padding: .05rem .35rem;
                         background: #fff3cd; border: 1px solid #b58105; color: #664d03;
                         font-weight: 700; font-size: .72rem; border-radius: 2px; }
+        .flipped-badge { display: inline-block; margin-left: .3rem; padding: .06rem .35rem;
+                         background: #dee7f6; border: 1px solid #31547e; color: #08111f;
+                         font-weight: 700; font-size: .68rem; border-radius: 2px; vertical-align: middle; }
         .barcode-wrap { margin-top: .2rem; padding-top: .25rem; border-top: 1px solid #eee; }
         svg.barcode { display: block; width: 100%; height: 26px; shape-rendering: crispEdges; }
         svg.barcode rect { fill: #000; }
@@ -292,6 +297,7 @@ public static class LabelsReportWriter
           .label { border-color: #000; }
           .badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
           .shared-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .flipped-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
         """;
 }

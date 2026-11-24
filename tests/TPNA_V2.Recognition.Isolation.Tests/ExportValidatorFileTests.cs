@@ -109,4 +109,27 @@ public class ExportValidatorFileTests : IDisposable
         Assert.Contains(ExportValidator.ValidateResponse(request, empty),
             v => v.Contains("PlacedCount", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Request_validator_allows_verified_miter_overlap_and_rejects_unclaimed_or_negative_overlap()
+    {
+        // Verified miter common cut: B starts 37.172 mm before A's end, allowed overlap is 40 mm.
+        var miterRequest = Request(Stock(1, "JOB",
+            new ExportItemDto("A#1", SourcePath, 0, 500),
+            new ExportItemDto("A#2", SourcePath, 462.828, 500, IsReversed: true, AllowedOverlapBeforeMm: 40.0)));
+        Assert.Empty(ExportValidator.Validate(miterRequest));
+
+        // Same overlap without AllowedOverlapBeforeMm must be rejected.
+        var illegalOverlap = Request(Stock(1, "JOB",
+            new ExportItemDto("A#1", SourcePath, 0, 500),
+            new ExportItemDto("A#2", SourcePath, 462.828, 500, IsReversed: true, AllowedOverlapBeforeMm: 0)));
+        Assert.Contains(ExportValidator.Validate(illegalOverlap),
+            v => v.Contains("overlaps", StringComparison.Ordinal));
+
+        // Negative or non-finite AllowedOverlapBeforeMm must be rejected.
+        var negativeOverlap = Request(Stock(1, "JOB",
+            new ExportItemDto("A#1", SourcePath, 0, 500, AllowedOverlapBeforeMm: -5)));
+        Assert.Contains(ExportValidator.Validate(negativeOverlap),
+            v => v.Contains("allowed overlap", StringComparison.Ordinal));
+    }
 }

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TPNA_V2.Domain;
 
 namespace TPNA_V2.Application;
@@ -194,8 +195,11 @@ public static class ReportWriter
                 for (int i = 0; i < ordered.Length; i++)
                 {
                     PlacedRow row = ordered[i];
+                    string partCell = row.IsReversed
+                        ? Escape(row.InstanceId) + " (flipped 180°)"
+                        : Escape(row.InstanceId);
                     sb.AppendLine(
-                        $"| {i + 1} | {Escape(row.InstanceId)} | {Mm3(row.LengthMm)} | " +
+                        $"| {i + 1} | {partCell} | {Mm3(row.LengthMm)} | " +
                         $"{CutCell(row.LeftEnd, row.CommonCutPartnerId)} | {CutCell(row.RightEnd, null)} | " +
                         $"{Mm3(row.StartMm)} | {Mm3(row.StartMm + row.LengthMm)} |");
                 }
@@ -345,22 +349,26 @@ public static class ReportWriter
                     leftoverMm = Round(s.WasteMm),
                     remnantMm = s.RemnantMm is double remnant ? Round(remnant) : (double?)null,
                     wasteMm = Round(s.PureWasteMm),
-                    placements = s.Placements.Select(p => new
+                    placements = s.Placements.Select(p => new PlacementJsonPayload
                     {
-                        instanceId = p.InstanceId,
+                        InstanceId = p.InstanceId,
                         // The definition the instance belongs to: what `tpna export` resolves
                         // to a source path.
-                        definitionId = p.DefinitionId,
-                        lengthMm = Round(p.LengthMm),
-                        startMm = Round(p.StartMm),
-                        endMm = Round(p.StartMm + p.LengthMm),
+                        DefinitionId = p.DefinitionId,
+                        LengthMm = Round(p.LengthMm),
+                        StartMm = Round(p.StartMm),
+                        EndMm = Round(p.StartMm + p.LengthMm),
                         // The left neighbour this boundary shares its cut with, when the nester
                         // merged it. The export reader re-checks the pairing, so it must travel.
-                        commonCutPartnerId = p.CommonCutPartnerId,
+                        CommonCutPartnerId = p.CommonCutPartnerId,
+                        // Emitted ONLY when non-default so existing square-tube plan.json files
+                        // stay byte-identical.
+                        Reversed = p.IsReversed ? true : null,
+                        ProfileAdvanceMm = p.ProfileAdvanceMm != 0 ? Round(p.ProfileAdvanceMm) : null,
                         // What each end is, as measured. `tpna export` ignores these keys; an
                         // operator (and any cut-list consumer) reads them.
-                        leftEnd = EndPayload(p.LeftEnd),
-                        rightEnd = EndPayload(p.RightEnd),
+                        LeftEnd = EndPayload(p.LeftEnd),
+                        RightEnd = EndPayload(p.RightEnd),
                     }),
                 }),
                 unplaced = j.Unplaced.Select(u => new
@@ -410,4 +418,39 @@ public static class ReportWriter
         value.Replace("\r\n", "\n", StringComparison.Ordinal)
              .Replace("\n", "<br>", StringComparison.Ordinal)
              .Replace("|", "\\|", StringComparison.Ordinal);
+
+    private sealed class PlacementJsonPayload
+    {
+        [JsonPropertyName("instanceId")]
+        public required string InstanceId { get; init; }
+
+        [JsonPropertyName("definitionId")]
+        public required string DefinitionId { get; init; }
+
+        [JsonPropertyName("lengthMm")]
+        public required double LengthMm { get; init; }
+
+        [JsonPropertyName("startMm")]
+        public required double StartMm { get; init; }
+
+        [JsonPropertyName("endMm")]
+        public required double EndMm { get; init; }
+
+        [JsonPropertyName("commonCutPartnerId")]
+        public string? CommonCutPartnerId { get; init; }
+
+        [JsonPropertyName("reversed")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Reversed { get; init; }
+
+        [JsonPropertyName("profileAdvanceMm")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? ProfileAdvanceMm { get; init; }
+
+        [JsonPropertyName("leftEnd")]
+        public object? LeftEnd { get; init; }
+
+        [JsonPropertyName("rightEnd")]
+        public object? RightEnd { get; init; }
+    }
 }

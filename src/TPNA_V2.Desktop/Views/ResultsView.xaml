@@ -733,6 +733,25 @@
                                             <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="75" />
                                             <DataGridTextColumn Header="End" Binding="{Binding End}" Width="75" />
                                             <DataGridTextColumn Header="Shared cut" Binding="{Binding SharedCut}" Width="80" />
+                                            <DataGridTemplateColumn Header="Orientation" Width="95">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{StaticResource NoticeSurfaceBrush}"
+                                                                BorderBrush="{StaticResource NoticeBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Center"
+                                                                Visibility="{Binding IsReversed, Converter={StaticResource BoolToVisibility}}">
+                                                            <TextBlock Text="{Binding Orientation}"
+                                                                       FontSize="11"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource NoticeTextBrush}" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Grid>

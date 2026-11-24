@@ -22,7 +22,9 @@ public sealed record PlacementLine(
     string RightCut,
     string Start,
     string End,
-    string SharedCut);
+    string SharedCut,
+    bool IsReversed = false,
+    string Orientation = "");
 
 /// <summary>One cut-angle display choice shown on the results screen.</summary>
 public sealed record AngleDisplayOption(CutAngleDisplayMode Value, string DisplayName);
@@ -809,7 +811,9 @@ public sealed class ResultsViewModel : ObservableObject
                 FormatCut(row.RightEnd, angleDisplayMode),
                 Mm(row.StartMm),
                 Mm(row.StartMm + row.LengthMm),
-                row.CommonCutPartnerId is null ? string.Empty : "shared"));
+                row.CommonCutPartnerId is null ? string.Empty : "shared",
+                IsReversed: row.IsReversed,
+                Orientation: row.IsReversed ? "↻ Flipped" : string.Empty));
         }
 
         return placements.ToImmutable();

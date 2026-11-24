@@ -8,8 +8,14 @@ using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Geometry.Export;
 
-/// <summary>One placement to export: the source solid, its stock station and the planned length.</summary>
-public sealed record ExportPartInput(string InstanceId, string SourcePath, double StartMm, double ExpectedLengthMm);
+/// <summary>One placement to export: the source solid, its stock station, planned length, reversal flag, and allowed miter overlap.</summary>
+public sealed record ExportPartInput(
+    string InstanceId,
+    string SourcePath,
+    double StartMm,
+    double ExpectedLengthMm,
+    bool IsReversed = false,
+    double AllowedOverlapBeforeMm = 0);
 
 /// <summary>
 /// One transformed placement. <see cref="Shape"/> is null exactly when <see cref="Failure"/>
@@ -186,10 +192,10 @@ public static class PartExporter
                 return Fail(index, jobId, string.Join("; ", failures), MergeWarnings(outcomes));
             }
 
-            // ---- Station checks on the MEASURED spans: inside the stock, no neighbour overlap.
-            var spans = new (string InstanceId, double StartMm, double MeasuredLengthMm)[items.Count];
+            // ---- Station checks on the MEASURED spans: inside the stock, no illegal neighbour overlap.
+            var spans = new (string InstanceId, double StartMm, double MeasuredLengthMm, double AllowedOverlapBeforeMm)[items.Count];
             for (int i = 0; i < items.Count; i++)
-                spans[i] = (items[i].InstanceId, items[i].StartMm, outcomes[i].MeasuredLengthMm);
+                spans[i] = (items[i].InstanceId, items[i].StartMm, outcomes[i].MeasuredLengthMm, items[i].AllowedOverlapBeforeMm);
 
             string[] stationErrors = ExportStationCheck.Validate(spans, stockLengthMm);
             if (stationErrors.Length > 0)
@@ -764,8 +770,10 @@ public static class PartExporter
         RigidTransform3D frame;
         try
         {
+            double stationMaxMm = meas.TMin + meas.Span;
             frame = StockFrameBuilder.Build(
-                meas.Axis, meas.U, meas.V, meas.Section.ProfileAngleDeg, meas.TMin, input.StartMm);
+                meas.Axis, meas.U, meas.V, meas.Section.ProfileAngleDeg, meas.TMin, input.StartMm,
+                reversed: input.IsReversed, stationMaxMm: stationMaxMm);
         }
         catch (ArgumentException ex)
         {

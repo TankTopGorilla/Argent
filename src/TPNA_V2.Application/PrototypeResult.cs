@@ -5,8 +5,9 @@ namespace TPNA_V2.Application;
 
 /// <summary>
 /// One placed part, as reported (mm, stock frame). <see cref="LeftEnd"/>/<see cref="RightEnd"/>
-/// are the part's own measured ends carried into the report; <c>null</c> means the placement
-/// did not record its end (a hand-built row), never that the end is square.
+/// are the part's effective ends in physical left-to-right cut order (swapped when
+/// <see cref="IsReversed"/> is true); <c>null</c> means the placement did not record its end
+/// (a hand-built row), never that the end is square.
 /// </summary>
 public sealed record PlacedRow(
     string InstanceId,
@@ -15,7 +16,9 @@ public sealed record PlacedRow(
     double StartMm,
     string? CommonCutPartnerId = null,
     EndCutDto? LeftEnd = null,
-    EndCutDto? RightEnd = null);
+    EndCutDto? RightEnd = null,
+    bool IsReversed = false,
+    double ProfileAdvanceMm = 0);
 
 /// <summary>
 /// One stock bar with its ordered placements, how much of the bar is left at its right-hand end,

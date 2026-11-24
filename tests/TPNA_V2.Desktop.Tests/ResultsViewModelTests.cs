@@ -723,6 +723,41 @@ public sealed class ResultsViewModelTests
         }
     }
 
+    [Fact]
+    public void Reversed_placement_line_surfaces_flipped_orientation_badge_across_angle_mode_switches()
+    {
+        var miter45 = EndCutDto.From(new SimpleEndCut(45.0));
+        var rows = ImmutableArray.Create(
+            new PlacedRow("M#1", "M", 500, 0, LeftEnd: miter45, RightEnd: miter45, IsReversed: false),
+            new PlacedRow("M#2", "M", 500, 462.828, CommonCutPartnerId: "M#1",
+                LeftEnd: miter45, RightEnd: miter45, IsReversed: true, ProfileAdvanceMm: -40.0));
+        var stock = new StockRow(1, rows, 5037.172, CommonCutCount: 1, RemnantMm: 5037.172, StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-miter", "RectangularTube 40x40x4",
+                ImmutableArray.Create(stock),
+                ImmutableArray<UnplacedPart>.Empty,
+                962.828 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var vm = new ResultsViewModel(result);
+        ImmutableArray<PlacementLine> placements = vm.Stocks[0].Placements;
+
+        Assert.False(placements[0].IsReversed);
+        Assert.Equal(string.Empty, placements[0].Orientation);
+        Assert.True(placements[1].IsReversed);
+        Assert.Equal("↻ Flipped", placements[1].Orientation);
+        Assert.Equal("shared", placements[1].SharedCut);
+
+        // Badge survives live cut-angle display mode switch.
+        vm.AngleDisplayMode = CutAngleDisplayMode.SawSetting;
+        Assert.True(vm.Stocks[0].Placements[1].IsReversed);
+        Assert.Equal("↻ Flipped", vm.Stocks[0].Placements[1].Orientation);
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

@@ -56,10 +56,18 @@ public sealed record ExportRequest(
 public sealed record ExportStockDto(int Index, string JobId, double StockLengthMm, ExportItemDto[] Items);
 
 /// <summary>
-/// One placement: the part instance, its source CAD file, its absolute stock station and the
-/// planned length (the cutting-list expectation the measured solid must agree with).
+/// One placement: the part instance, its source CAD file, its absolute stock station, the
+/// planned length (the cutting-list expectation the measured solid must agree with), whether the
+/// part is flipped 180° about stock +Z, and any verified miter common-cut overlap allowed on the
+/// boundary before this placement.
 /// </summary>
-public sealed record ExportItemDto(string InstanceId, string SourcePath, double StartMm, double ExpectedLengthMm);
+public sealed record ExportItemDto(
+    string InstanceId,
+    string SourcePath,
+    double StartMm,
+    double ExpectedLengthMm,
+    bool IsReversed = false,
+    double AllowedOverlapBeforeMm = 0);
 
 /// <summary>The worker's answer: exactly one result per requested stock, plus the echoed correlation id.</summary>
 public sealed record ExportResponse(string ProtocolVersion, string CorrelationId, ExportStockResultDto[] Results);

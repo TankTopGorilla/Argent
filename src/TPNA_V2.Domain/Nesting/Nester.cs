@@ -26,9 +26,19 @@ public static class Nester
         ValidateObjective(options.Objective);
 
         var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
+        bool allowFlip = job.CrossSection.Shape != SectionShape.Angle;
         var ends = job.Instances.ToDictionary(
             i => i.Id,
-            i => (Left: definitions[i.DefinitionId].LeftEnd, Right: definitions[i.DefinitionId].RightEnd));
+            i =>
+            {
+                ImportedPartDefinition def = definitions[i.DefinitionId];
+                return (
+                    Left: def.LeftEnd,
+                    Right: def.RightEnd,
+                    LeftProfile: def.LeftProfile,
+                    RightProfile: def.RightProfile,
+                    AllowFlip: allowFlip);
+            });
         var lengths = new Dictionary<PartInstanceId, double>();
         var missing = new SortedSet<string>(StringComparer.Ordinal);
 
@@ -92,7 +102,7 @@ public static class Nester
 
     private readonly record struct PlanSlot(
         int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm,
-        CommonCutPair? CommonCut);
+        CommonCutPair? CommonCut, bool IsReversed = false);
 
     /// <summary>One open bar: its fit state plus the length of the bar it was cut from.</summary>
     private readonly record struct AllocatedTube(TubePlan Plan, double StockLengthMm);
@@ -101,7 +111,7 @@ public static class Nester
         Job job,
         List<(PartInstance Instance, double Length)> order,
         FitMode mode,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, bool AllowFlip)> ends)
     {
         var tubes = new List<AllocatedTube>();
         var placements = new List<PlanSlot>();
@@ -172,7 +182,7 @@ public static class Nester
                     .ToArray();
 
                 ImmutableArray<MergeSlot> merged = CommonCutMerger.Merge(
-                    input, ends, job.Settings.KerfMm);
+                    input, ends, job.Settings.KerfMm, job.Settings.StartGapMm);
 
                 for (int i = 0; i < stockSlots.Count; i++)
                 {
@@ -181,6 +191,7 @@ public static class Nester
                     {
                         StartMm = merged[i].StartMm,
                         CommonCut = merged[i].CommonCut,
+                        IsReversed = merged[i].IsReversed,
                     };
                 }
             }
@@ -275,7 +286,7 @@ public static class Nester
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
         IReadOnlyDictionary<PartInstanceId, double> lengths,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, bool AllowFlip)> ends)
     {
         NestOutcome best = RunJob(job, descending, FitMode.FirstFit, ends);
         (int Unplaced, int Stocks, double Primary, double Secondary) bestScore =
@@ -306,7 +317,7 @@ public static class Nester
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
         IReadOnlyDictionary<PartInstanceId, double> lengths,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, bool AllowFlip)> ends)
     {
         // Attempt 0 is the deterministic best-fit plan, so the randomized variant can
         // never be worse than the strategy it extends.
@@ -442,9 +453,10 @@ public static class Nester
             List<Placement> stockPlacements = slots
                 .Select(p => new Placement(
                     p.InstanceId,
-                    PlacementTransform.StockFrame(p.StartMm),
+                    PlacementTransform.StockFrame(p.StartMm, p.LengthMm, p.IsReversed),
                     p.CommonCut,
-                    p.StartMm))
+                    p.StartMm,
+                    p.IsReversed))
                 .ToList();
 
             // What the bar actually gives up: the part solids plus the real separation between
@@ -509,7 +521,7 @@ public static class Nester
 
         ImmutableArray<string> warnings = ImmutableArray.Create(
             "kerf is modelled as separation gap + kerf; stock ends are assumed square (no end trim)",
-            "shared cuts are limited to square/square facing ends; miter and cope shared cuts are not modelled",
+            "shared cuts support square/square and parallel miter/miter facing ends; cope shared cuts are not modelled",
             "stock-frame transforms are nominal: the part-local CAD frame is not established");
 
         return NestOutcome.Success(result, unplaced, warnings);

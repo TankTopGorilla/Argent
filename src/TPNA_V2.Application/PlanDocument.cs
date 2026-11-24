@@ -24,8 +24,14 @@ public sealed record PlanJob(string Id, ImmutableArray<PlanStock> Stocks);
 /// <summary>One stock bar and its ordered placements.</summary>
 public sealed record PlanStock(int Index, ImmutableArray<PlanPlacement> Placements, double StockLengthMm = 0);
 
-/// <summary>One placed instance: what it is, where it starts and how long the plan says it is.</summary>
-public sealed record PlanPlacement(string InstanceId, string DefinitionId, double LengthMm, double StartMm);
+/// <summary>One placed instance: what it is, where it starts, how long the plan says it is, whether it is flipped 180°, and any shared-cut profile advance.</summary>
+public sealed record PlanPlacement(
+    string InstanceId,
+    string DefinitionId,
+    double LengthMm,
+    double StartMm,
+    bool IsReversed = false,
+    double ProfileAdvanceMm = 0);
 
 /// <summary>
 /// Reads the <c>plan.json</c> written by <see cref="ReportWriter"/> into <see cref="ExportPlan"/>.
@@ -283,9 +289,16 @@ public static class PlanDocument
             string? commonCutPartnerId = ordered[i].CommonCutPartnerId;
 
             double actual = current.StartMm - (previous.StartMm + previous.LengthMm);
-            double required = commonCutPartnerId is null
-                ? window.InterPartGapMm + window.KerfMm
-                : window.KerfMm;
+            double required;
+            if (commonCutPartnerId is null)
+            {
+                required = window.InterPartGapMm + window.KerfMm;
+            }
+            else
+            {
+                double profileAdvance = current.ProfileAdvanceMm < 0 ? current.ProfileAdvanceMm : 0;
+                required = profileAdvance + window.KerfMm;
+            }
 
             if (actual < required - ContainmentEpsilonMm)
             {
@@ -302,7 +315,18 @@ public static class PlanDocument
             }
         }
 
-        return ordered.Select(entry => entry.Placement).ToImmutableArray();
+        // Clamp non-shared-cut ProfileAdvanceMm to 0 so downstream export never grants overlap
+        // clearance to a boundary that does not actually share a cut.
+        var sanitized = ImmutableArray.CreateBuilder<PlanPlacement>(ordered.Length);
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            PlanPlacement placement = ordered[i].Placement;
+            if ((i == 0 || ordered[i].CommonCutPartnerId is null) && placement.ProfileAdvanceMm != 0)
+                placement = placement with { ProfileAdvanceMm = 0 };
+            sanitized.Add(placement);
+        }
+
+        return sanitized.MoveToImmutable();
     }
 
     private static PlanPlacement ReadPlacement(
@@ -360,7 +384,17 @@ public static class PlanDocument
                 $"{window.RightClampDeadzoneMm:F6} mm)");
         }
 
-        return new PlanPlacement(instanceId, definitionId, lengthMm, startMm);
+        double profileAdvanceMm = dto.ProfileAdvanceMm ?? 0;
+        if (!double.IsFinite(profileAdvanceMm))
+            throw new InvalidDataException($"{where}: profileAdvanceMm must be finite (got {profileAdvanceMm})");
+
+        return new PlanPlacement(
+            instanceId,
+            definitionId,
+            lengthMm,
+            startMm,
+            dto.Reversed ?? false,
+            profileAdvanceMm);
     }
 
     private static string RequireText(string? value, string field) =>
@@ -435,5 +469,11 @@ public static class PlanDocument
 
         /// <summary>The left neighbour this boundary shares its cut with, when the nester merged it.</summary>
         public string? CommonCutPartnerId { get; set; }
+
+        /// <summary>True when the placement is flipped 180° about stock +Z.</summary>
+        public bool? Reversed { get; set; }
+
+        /// <summary>Verified profile advance on a shared miter boundary (mm; negative recovers miter overlap).</summary>
+        public double? ProfileAdvanceMm { get; set; }
     }
 }

@@ -92,11 +92,18 @@ public sealed record Placement
     /// </summary>
     public double StartXMm { get; }
 
+    /// <summary>
+    /// True when the part is rotated 180° about stock +Z so its Right end faces left and its Left
+    /// end faces right (for example, to mate a miter-to-miter shared cut).
+    /// </summary>
+    public bool IsReversed { get; }
+
     public Placement(
         PartInstanceId instanceId,
         RigidTransform3D transform,
         CommonCutPair? commonCut = null,
-        double startXMm = 0)
+        double startXMm = 0,
+        bool isReversed = false)
     {
         InstanceId = instanceId ?? throw new ArgumentException("Instance id is required.", nameof(instanceId));
         Transform = transform ?? throw new ArgumentException("Transform is required.", nameof(transform));
@@ -107,6 +114,7 @@ public sealed record Placement
 
         StartXMm = startXMm;
         CommonCut = commonCut;
+        IsReversed = isReversed;
     }
 }
 

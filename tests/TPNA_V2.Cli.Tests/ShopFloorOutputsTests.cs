@@ -402,6 +402,50 @@ public class ShopFloorOutputsTests
         }
     }
 
+    [Fact]
+    public void Reversed_placements_show_flipped_badge_in_html_labels_and_csv_outputs()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("M#1", "M", 500, 0, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0))),
+            new PlacedRow("M#2", "M", 500, 462.828, "M#1",
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                IsReversed: true,
+                ProfileAdvanceMm: -40.0));
+        var stock = new StockRow(1, rows, WasteMm: 5037.172, CommonCutCount: 1, RemnantMm: 5037.172, StockLengthMm: 6000);
+        var job = new JobReport(
+            "J-MITER", "RectangularTube 40x40x4", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 962.828 / 6000.0, CrossSectionAreaMm2: 576.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string dir = Directory.CreateTempSubdirectory("tpna-flipped-reports-").FullName;
+        try
+        {
+            string htmlPath = HtmlReportWriter.Write(result, dir);
+            string html = File.ReadAllText(htmlPath);
+            Assert.Contains("↻ Flipped 180°", html);
+
+            string labelsPath = LabelsReportWriter.Write(result, dir);
+            string labels = File.ReadAllText(labelsPath);
+            Assert.Contains("↻ FLIPPED 180°", labels);
+
+            string csvPath = CsvReportWriter.WriteCutList(result, Path.Combine(dir, "cutlist.csv"));
+            string csv = File.ReadAllText(csvPath);
+            Assert.Contains("M#1 (flipped 180°)", csv);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // =========================================================================
     // 6. AppSettings persistence + CLI --angles flag
     // =========================================================================

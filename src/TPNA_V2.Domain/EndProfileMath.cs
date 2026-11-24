@@ -1,12 +1,27 @@
 namespace TPNA_V2.Domain;
 
 /// <summary>
+/// Verdict of checking whether two facing simple miter ends are parallel and flush enough to
+/// share one saw cut.
+/// </summary>
+public readonly record struct MiterMatingResult(
+    bool CanMate,
+    double ProfileAdvanceMm,
+    double AxialKerfMm,
+    double FlatnessErrorMm);
+
+/// <summary>
 /// The pure arithmetic of <see cref="EndProfile"/>: what one profile costs against another,
 /// and what a profile costs against a square stock end. No CAD, no bounding boxes — every
 /// term is derived from the material offsets themselves.
 /// </summary>
 public static class EndProfileMath
 {
+    /// <summary>Maximum allowed angle difference between two mating miter ends (degrees).</summary>
+    public const double MiterAngleToleranceDeg = 0.5;
+
+    /// <summary>Maximum allowed perimeter flatness error between two facing miter planes (mm).</summary>
+    public const double MiterFlatnessToleranceMm = 0.5;
     /// <summary>
     /// Profile offset below which a difference between two facing ends is treated as measurement
     /// resolution rather than a protrusion (mm). A saw trim removes material, so residue this small
@@ -88,5 +103,106 @@ public static class EndProfileMath
     {
         ArgumentNullException.ThrowIfNull(right);
         return right.Max < ResolutionMm ? 0 : right.Max;
+    }
+
+    /// <summary>
+    /// Maps an end profile under a 180° axial turn-around about the vertical stock (+Z) axis:
+    /// <c>(x, y, z) -&gt; (-x, -y, +z)</c>.
+    ///
+    /// <para><b>Convention (<c>ReverseForZFlip</c>).</b> With section basis <c>u = +Y</c>,
+    /// <c>v = +Z</c>, sample index <c>i</c> at angle <c>θ</c> maps to
+    /// <c>j = (half - i + count) % count</c> (angle <c>180° - θ</c>, which negates <c>cos θ</c>
+    /// and preserves <c>sin θ</c>), and axial offsets negate (<c>sample -&gt; -sample</c>). Thus
+    /// an old Right end (<c>R(θ) &lt;= 0</c> inward from <c>tMax</c>) becomes the new Left end
+    /// (<c>-R(180° - θ) &gt;= 0</c> inward from the new <c>tMin</c>), and an old Left end becomes
+    /// the new Right end. A constant profile stays <see cref="EndProfile.Constant"/>.</para>
+    /// </summary>
+    public static EndProfile ReverseAxial(EndProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.IsConstant)
+            return EndProfile.Constant;
+
+        int count = profile.Count;
+        int half = count / 2;
+        var reversed = new double[count];
+        for (int i = 0; i < count; i++)
+        {
+            int sourceIndex = (half - i + count) % count;
+            reversed[i] = -profile.At(sourceIndex);
+        }
+
+        return EndProfile.FromSamples(reversed);
+    }
+
+    /// <summary>
+    /// Checks whether two facing simple miter ends are parallel and flush across the whole
+    /// perimeter and can therefore share a single saw cut of blade thickness
+    /// <paramref name="kerfMm"/>.
+    ///
+    /// <para>Requires both cuts to be <see cref="SimpleEndCut"/> within
+    /// <see cref="MiterAngleToleranceDeg"/> (0.5°), both profiles non-constant with matching
+    /// sample counts, and <c>flatness = max(d) - min(d) &lt;= 0.5 mm</c> where
+    /// <c>d[i] = leftNeighbourRightProfile.At(i) - rightNeighbourLeftProfile.At(i)</c>. When
+    /// parallel, <c>ProfileAdvanceMm = max(d)</c> (typically negative, recovering the triangular
+    /// miter overlap) and <c>AxialKerfMm = kerfMm / cos(avgAngle)</c>.</para>
+    /// </summary>
+    public static MiterMatingResult TryCheckMiterMating(
+        EndCut leftNeighbourRightCut,
+        EndProfile leftNeighbourRightProfile,
+        EndCut rightNeighbourLeftCut,
+        EndProfile rightNeighbourLeftProfile,
+        double kerfMm)
+    {
+        ArgumentNullException.ThrowIfNull(leftNeighbourRightCut);
+        ArgumentNullException.ThrowIfNull(leftNeighbourRightProfile);
+        ArgumentNullException.ThrowIfNull(rightNeighbourLeftCut);
+        ArgumentNullException.ThrowIfNull(rightNeighbourLeftProfile);
+        if (!double.IsFinite(kerfMm) || kerfMm < 0)
+            throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
+
+        if (leftNeighbourRightCut is not SimpleEndCut leftSimple
+            || rightNeighbourLeftCut is not SimpleEndCut rightSimple)
+        {
+            return new MiterMatingResult(false, 0, 0, double.PositiveInfinity);
+        }
+
+        if (Math.Abs(leftSimple.NormalAngleDeg - rightSimple.NormalAngleDeg) > MiterAngleToleranceDeg)
+        {
+            return new MiterMatingResult(false, 0, 0, double.PositiveInfinity);
+        }
+
+        if (leftNeighbourRightProfile.IsConstant
+            || rightNeighbourLeftProfile.IsConstant
+            || leftNeighbourRightProfile.Count != rightNeighbourLeftProfile.Count)
+        {
+            return new MiterMatingResult(false, 0, 0, double.PositiveInfinity);
+        }
+
+        int count = leftNeighbourRightProfile.Count;
+        double minD = double.PositiveInfinity;
+        double maxD = double.NegativeInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            double d = leftNeighbourRightProfile.At(i) - rightNeighbourLeftProfile.At(i);
+            if (d < minD) minD = d;
+            if (d > maxD) maxD = d;
+        }
+
+        double flatness = maxD - minD;
+        if (!double.IsFinite(flatness) || flatness > MiterFlatnessToleranceMm)
+        {
+            return new MiterMatingResult(false, 0, 0, flatness);
+        }
+
+        double avgAngleRad = 0.5 * (leftSimple.NormalAngleDeg + rightSimple.NormalAngleDeg) * Math.PI / 180.0;
+        double cosAngle = Math.Cos(avgAngleRad);
+        if (!double.IsFinite(cosAngle) || cosAngle <= 1e-6)
+        {
+            return new MiterMatingResult(false, 0, 0, flatness);
+        }
+
+        double axialKerf = kerfMm / cosAngle;
+        return new MiterMatingResult(true, maxD, axialKerf, flatness);
     }
 }

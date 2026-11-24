@@ -39,7 +39,25 @@ public static class StockFrameBuilder
         (double X, double Y, double Z) sectionV,
         double thinDirectionAngleDeg,
         double stationMinMm,
-        double startMm)
+        double startMm) =>
+        Build(axis, sectionU, sectionV, thinDirectionAngleDeg, stationMinMm, startMm, reversed: false, stationMaxMm: 0);
+
+    /// <summary>
+    /// Builds the stock-frame rigid transform with optional 180° axial reversal about stock +Z
+    /// (<paramref name="reversed"/>). When reversed, the part axis maps to <c>-X</c>, thin stays
+    /// <c>+Z</c>, <c>Y = Z × X</c> keeps the frame right-handed (<c>det = +1</c>), and
+    /// <c>Tx = startMm + stationMaxMm</c> maps the solid's physical X span onto
+    /// <c>[startMm, startMm + (stationMaxMm - stationMinMm)]</c> with Left and Right ends swapped.
+    /// </summary>
+    public static RigidTransform3D Build(
+        (double X, double Y, double Z) axis,
+        (double X, double Y, double Z) sectionU,
+        (double X, double Y, double Z) sectionV,
+        double thinDirectionAngleDeg,
+        double stationMinMm,
+        double startMm,
+        bool reversed = false,
+        double stationMaxMm = 0)
     {
         RequireUnit(axis, nameof(axis));
         RequireUnit(sectionU, nameof(sectionU));
@@ -50,6 +68,7 @@ public static class StockFrameBuilder
         RequireFinite(thinDirectionAngleDeg, nameof(thinDirectionAngleDeg));
         RequireFinite(stationMinMm, nameof(stationMinMm));
         RequireFinite(startMm, nameof(startMm));
+        RequireFinite(stationMaxMm, nameof(stationMaxMm));
 
         double radians = thinDirectionAngleDeg * Math.PI / 180.0;
         double cos = Math.Cos(radians);
@@ -68,16 +87,16 @@ public static class StockFrameBuilder
                 nameof(thinDirectionAngleDeg));
         thin = (thin.X / thinLength, thin.Y / thinLength, thin.Z / thinLength);
 
-        // Rows of the rotation: X = part axis, Z = thin measured direction, Y = Z × X.
-        // Y = Z × X makes the triple (X, Y, Z) right-handed.
-        (double X, double Y, double Z) x = axis;
+        // Rows of the rotation: X = ±part axis, Z = thin measured direction, Y = Z × X.
+        // Y = Z × X makes the triple (X, Y, Z) right-handed (det = +1) for both orientations.
+        (double X, double Y, double Z) x = reversed ? (-axis.X, -axis.Y, -axis.Z) : axis;
         (double X, double Y, double Z) z = thin;
         (double X, double Y, double Z) y = Cross(z, x);
 
-        // x_stock = X·p + Tx, so X·p = stationMin at the part's minimum and that
-        // minimum lands exactly on startMm. Y/Z centering depends on the transformed
-        // solid's bounds and is deliberately left to the caller.
-        double tx = startMm - stationMinMm;
+        // Unreversed: x_stock = axis·p + (startMm - stationMinMm) -> stationMinMm maps to startMm.
+        // Reversed:   x_stock = -axis·p + (startMm + stationMaxMm) -> stationMaxMm maps to startMm
+        //             and stationMinMm maps to startMm + (stationMaxMm - stationMinMm).
+        double tx = reversed ? startMm + stationMaxMm : startMm - stationMinMm;
 
         return new RigidTransform3D(
             x.X, x.Y, x.Z,

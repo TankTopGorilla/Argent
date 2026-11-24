@@ -458,8 +458,8 @@ public static class PrototypeRunner
         ImmutableArray<StrategySummary> strategyComparisons = default)
     {
         // One lookup for every fact a placement row needs: the definition the instance belongs
-        // to (provenance for export), the planned length the nester used, and the two ends that
-        // definition already measured. The ends are carried, never re-measured.
+        // to (provenance for export), the planned length the nester used, and the two ends +
+        // end profiles that definition already measured. The ends are carried, never re-measured.
         var byInstance = job.Instances.ToDictionary(
             i => i.Id,
             i =>
@@ -470,7 +470,9 @@ public static class PrototypeRunner
                     DefinitionId: definition.Id.Value,
                     LengthMm: definition.LengthMm ?? 0,
                     LeftEnd: EndCutDto.From(definition.LeftEnd),
-                    RightEnd: EndCutDto.From(definition.RightEnd));
+                    RightEnd: EndCutDto.From(definition.RightEnd),
+                    LeftProfile: definition.LeftProfile,
+                    RightProfile: definition.RightProfile);
             });
 
         var rows = new List<StockRow>(outcome.Result!.Stocks.Length);
@@ -478,17 +480,47 @@ public static class PrototypeRunner
 
         foreach (StockResult stock in outcome.Result.Stocks)
         {
-            var placed = stock.Placements
-                .OrderBy(p => p.StartXMm)
-                .Select(p =>
+            Placement[] orderedPlacements = stock.Placements.OrderBy(p => p.StartXMm).ToArray();
+            var placedBuilder = ImmutableArray.CreateBuilder<PlacedRow>(orderedPlacements.Length);
+            EndProfile previousRightProfile = EndProfile.Constant;
+
+            for (int i = 0; i < orderedPlacements.Length; i++)
+            {
+                Placement p = orderedPlacements[i];
+                var info = byInstance[p.InstanceId];
+
+                // When flipped 180° about +Z, the physical left-to-right cut order swaps ends.
+                EndCutDto leftEnd = p.IsReversed ? info.RightEnd : info.LeftEnd;
+                EndCutDto rightEnd = p.IsReversed ? info.LeftEnd : info.RightEnd;
+                EndProfile effectiveLeftProfile = p.IsReversed
+                    ? EndProfileMath.ReverseAxial(info.RightProfile)
+                    : info.LeftProfile;
+                EndProfile effectiveRightProfile = p.IsReversed
+                    ? EndProfileMath.ReverseAxial(info.LeftProfile)
+                    : info.RightProfile;
+
+                double profileAdvanceMm = 0;
+                if (i > 0 && p.CommonCut is not null)
                 {
-                    (string definitionId, double lengthMm, EndCutDto leftEnd, EndCutDto rightEnd) =
-                        byInstance[p.InstanceId];
-                    return new PlacedRow(
-                        p.InstanceId.Value, definitionId, lengthMm, p.StartXMm, p.CommonCut?.PartnerId.Value,
-                        LeftEnd: leftEnd, RightEnd: rightEnd);
-                })
-                .ToImmutableArray();
+                    profileAdvanceMm = EndProfileMath.RequiredProfileAdvance(
+                        previousRightProfile, effectiveLeftProfile);
+                }
+
+                placedBuilder.Add(new PlacedRow(
+                    p.InstanceId.Value,
+                    info.DefinitionId,
+                    info.LengthMm,
+                    p.StartXMm,
+                    p.CommonCut?.PartnerId.Value,
+                    LeftEnd: leftEnd,
+                    RightEnd: rightEnd,
+                    IsReversed: p.IsReversed,
+                    ProfileAdvanceMm: profileAdvanceMm));
+
+                previousRightProfile = effectiveRightProfile;
+            }
+
+            ImmutableArray<PlacedRow> placed = placedBuilder.MoveToImmutable();
 
             // What the stock actually gives up: the part solids plus the real separation between
             // neighbouring stations. A merged boundary is one kerf, a separate cut is gap + kerf,

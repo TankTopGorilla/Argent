@@ -651,6 +651,117 @@ public class PlanDocumentTests
         Assert.Equal(6000, exportStock.StockLengthMm);
     }
 
+    [Fact]
+    public void A_miter_common_cut_plan_round_trips_reversed_and_profileAdvanceMm_and_forwards_to_export()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("M#1", "M", 500, 0, null,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0))),
+            new PlacedRow("M#2", "M", 500, 462.828, "M#1",
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                IsReversed: true,
+                ProfileAdvanceMm: -40.0));
+
+        var job = new JobReport(
+            "J-MITER", "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(1, rows, WasteMm: 5037.172, CommonCutCount: 1, RemnantMm: 5037.172, StockLengthMm: 6000)),
+            ImmutableArray<UnplacedPart>.Empty,
+            962.828 / 6000.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray.Create(new DefinitionReport(
+                "M", "M", SourceA, 2, 500, true,
+                ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-miter-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.Contains("\"reversed\": true", json);
+            Assert.Contains("\"profileAdvanceMm\": -40", json);
+
+            string markdown = File.ReadAllText(Path.Combine(directory, "report.md"));
+            Assert.Contains("M#2 (flipped 180°)", markdown);
+
+            ExportPlan plan = PlanDocument.Load(Path.Combine(directory, "plan.json"));
+            PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+            Assert.False(stock.Placements[0].IsReversed);
+            Assert.Equal(0, stock.Placements[0].ProfileAdvanceMm);
+            Assert.True(stock.Placements[1].IsReversed);
+            Assert.Equal(-40.0, stock.Placements[1].ProfileAdvanceMm, 6);
+
+            ExportRequest request = ExportService.BuildRequest(plan, directory);
+            Assert.Empty(ExportValidator.Validate(request));
+            ExportStockDto exportStock = Assert.Single(request.Stocks);
+            Assert.False(exportStock.Items[0].IsReversed);
+            Assert.Equal(0, exportStock.Items[0].AllowedOverlapBeforeMm);
+            Assert.True(exportStock.Items[1].IsReversed);
+            Assert.Equal(40.0, exportStock.Items[1].AllowedOverlapBeforeMm, 6);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Non_reversed_square_plans_omit_reversed_and_profileAdvanceMm_from_plan_json()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("A#1", "A", 1000, 0),
+            new PlacedRow("A#2", "A", 1000, 1002, "A#1"));
+        var job = new JobReport(
+            "J1", "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(1, rows, WasteMm: 3998, CommonCutCount: 1)),
+            ImmutableArray<UnplacedPart>.Empty, 0.33);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray.Create(new DefinitionReport(
+                "A", "A", SourceA, 2, 1000, true,
+                ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-sq-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.DoesNotContain("\"reversed\"", json);
+            Assert.DoesNotContain("\"profileAdvanceMm\"", json);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ProfileAdvanceMm_without_commonCutPartnerId_never_weakens_inter_part_gap_check()
+    {
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 500, "startMm": 0, "endMm": 500 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 500, "startMm": 470, "endMm": 970,
+              "profileAdvanceMm": -40 }
+            """,
+            extraSettings: """ , "interPartGapMm": 3, "kerfMm": 2"""));
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
+        Assert.Contains("A#2", ex.Message);
+        Assert.Contains("below the required 5.000000 mm", ex.Message);
+    }
+
     /// <summary>
     /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
     /// optional extra settings (each fragment must carry its own leading comma).

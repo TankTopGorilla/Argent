@@ -89,7 +89,9 @@ public static class ExportService
                     p.InstanceId,
                     byDefinition[p.DefinitionId].SourcePath!,
                     p.StartMm,
-                    p.LengthMm)).ToArray())))
+                    p.LengthMm,
+                    p.IsReversed,
+                    p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0)).ToArray())))
             .ToArray();
 
         return new ExportRequest(

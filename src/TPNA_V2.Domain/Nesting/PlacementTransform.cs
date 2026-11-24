@@ -17,4 +17,18 @@ public static class PlacementTransform
             0, 1, 0,
             0, 0, 1,
             startXMm, 0, 0);
+
+    /// <summary>
+    /// Nominal stock-frame transform for a part of <paramref name="lengthMm"/> starting at
+    /// <paramref name="startXMm"/>, optionally flipped 180° about +Z when
+    /// <paramref name="isReversed"/> is true (proper rotation <c>diag(-1, -1, 1)</c>,
+    /// <c>det = +1</c>, with <c>Tx = startXMm + lengthMm</c>).
+    /// </summary>
+    public static RigidTransform3D StockFrame(double startXMm, double lengthMm, bool isReversed) =>
+        isReversed
+            ? new(-1, 0, 0,
+                  0, -1, 0,
+                  0, 0, 1,
+                  startXMm + lengthMm, 0, 0)
+            : StockFrame(startXMm);
 }

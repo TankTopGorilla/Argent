@@ -22,23 +22,54 @@ public static class ExportStationCheck
     {
         ArgumentNullException.ThrowIfNull(items);
 
+        var withOverlap = new (string InstanceId, double StartMm, double MeasuredLengthMm, double AllowedOverlapBeforeMm)[items.Count];
+        for (int i = 0; i < items.Count; i++)
+            withOverlap[i] = (items[i].InstanceId, items[i].StartMm, items[i].MeasuredLengthMm, 0);
+
+        return Validate(withOverlap, stockLengthMm);
+    }
+
+    /// <summary>
+    /// Absolute-station checks against a stock, after measurement, permitting a verified miter
+    /// common-cut overlap (<c>AllowedOverlapBeforeMm &gt; 0</c>) on the boundary before an item.
+    /// </summary>
+    public static string[] Validate(
+        IReadOnlyList<(string InstanceId, double StartMm, double MeasuredLengthMm, double AllowedOverlapBeforeMm)> items,
+        double stockLengthMm)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
         var errors = new List<string>();
-        var spans = new List<(string Id, double Start, double End)>();
+        var spans = new List<(string Id, double Start, double End, double AllowedOverlap)>();
         foreach (var item in items)
         {
             double end = item.StartMm + item.MeasuredLengthMm;
             if (item.StartMm < -EpsilonMm)
-                errors.Add($"{item.InstanceId}: start {item.StartMm:F3} mm is before the stock origin");
+                errors.Add(FormattableString.Invariant($"{item.InstanceId}: start {item.StartMm:F3} mm is before the stock origin"));
             if (end > stockLengthMm + EpsilonMm)
-                errors.Add($"{item.InstanceId}: ends at {end:F3} mm beyond the {stockLengthMm:F3} mm stock");
-            spans.Add((item.InstanceId, item.StartMm, end));
+                errors.Add(FormattableString.Invariant($"{item.InstanceId}: ends at {end:F3} mm beyond the {stockLengthMm:F3} mm stock"));
+            if (!double.IsFinite(item.AllowedOverlapBeforeMm) || item.AllowedOverlapBeforeMm < 0)
+            {
+                errors.Add(FormattableString.Invariant($"{item.InstanceId}: allowed overlap {item.AllowedOverlapBeforeMm:F3} mm must be finite and non-negative"));
+                spans.Add((item.InstanceId, item.StartMm, end, 0));
+            }
+            else
+            {
+                spans.Add((item.InstanceId, item.StartMm, end, item.AllowedOverlapBeforeMm));
+            }
         }
 
         var ordered = spans.OrderBy(s => s.Start).ToArray();
         for (int i = 1; i < ordered.Length; i++)
-            if (ordered[i].Start < ordered[i - 1].End - EpsilonMm)
-                errors.Add($"{ordered[i].Id} overlaps {ordered[i - 1].Id} " +
-                           $"({ordered[i].Start:F3} < {ordered[i - 1].End:F3})");
+        {
+            double minStart = ordered[i - 1].End - ordered[i].AllowedOverlap;
+            if (ordered[i].Start < minStart - EpsilonMm)
+            {
+                errors.Add(FormattableString.Invariant(
+                    $"{ordered[i].Id} overlaps {ordered[i - 1].Id} ({ordered[i].Start:F3} < {minStart:F3})"));
+            }
+        }
+
         return errors.ToArray();
     }
 }

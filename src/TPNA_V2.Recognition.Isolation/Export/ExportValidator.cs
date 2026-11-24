@@ -73,6 +73,7 @@ public static class ExportValidator
             }
 
             var instanceIds = new HashSet<string>(StringComparer.Ordinal);
+            var validItems = new List<ExportItemDto>(stock.Items.Length);
             for (int i = 0; i < stock.Items.Length; i++)
             {
                 ExportItemDto? item = stock.Items[i];
@@ -94,6 +95,13 @@ public static class ExportValidator
                     violations.Add($"{itemLabel}: source path is not absolute ('{item.SourcePath}')");
                 }
 
+                if (!double.IsFinite(item.AllowedOverlapBeforeMm) || item.AllowedOverlapBeforeMm < 0)
+                {
+                    violations.Add(
+                        $"{itemLabel}: allowed overlap {item.AllowedOverlapBeforeMm} must be finite and non-negative");
+                    continue;
+                }
+
                 if (!double.IsFinite(item.StartMm) || !double.IsFinite(item.ExpectedLengthMm))
                 {
                     violations.Add($"{itemLabel}: start/length is not finite");
@@ -112,6 +120,28 @@ public static class ExportValidator
                     violations.Add(
                         $"{itemLabel}: placement ends at {item.StartMm + item.ExpectedLengthMm:F6} mm, " +
                         $"beyond the stock length {stock.StockLengthMm:F6} mm");
+                }
+
+                if (item.StartMm >= 0 && item.ExpectedLengthMm > 0)
+                    validItems.Add(item);
+            }
+
+            if (validItems.Count > 1)
+            {
+                validItems.Sort((a, b) => a.StartMm.CompareTo(b.StartMm));
+                for (int i = 1; i < validItems.Count; i++)
+                {
+                    ExportItemDto prev = validItems[i - 1];
+                    ExportItemDto curr = validItems[i];
+                    double actual = curr.StartMm - (prev.StartMm + prev.ExpectedLengthMm);
+                    double minAllowed = curr.AllowedOverlapBeforeMm > 0
+                        ? -curr.AllowedOverlapBeforeMm
+                        : 0;
+                    if (actual < minAllowed - ContainmentEpsilonMm)
+                    {
+                        violations.Add(FormattableString.Invariant(
+                            $"{label}: item '{curr.InstanceId}' overlaps '{prev.InstanceId}' (separation {actual:F6} mm < allowed {minAllowed:F6} mm)"));
+                    }
                 }
             }
         }

@@ -197,9 +197,10 @@ public static class HtmlReportWriter
         El(sb, "<ol class=\"placements\">");
         foreach (PlacedRow row in rows)
         {
+            string flippedNote = row.IsReversed ? " · ↻ Flipped 180°" : string.Empty;
             El(sb,
                 $"<li><b>{Escape(row.InstanceId)}</b> · {Escape(row.DefinitionId)} · {Mm(row.LengthMm)} mm · " +
-                $"{Mm(row.StartMm)}–{Mm(row.StartMm + row.LengthMm)}</li>");
+                $"{Mm(row.StartMm)}–{Mm(row.StartMm + row.LengthMm)}{flippedNote}</li>");
         }
 
         El(sb, "</ol>");
@@ -229,8 +230,11 @@ public static class HtmlReportWriter
         for (int i = 0; i < rows.Length; i++)
         {
             PlacedRow row = rows[i];
+            string partCell = row.IsReversed
+                ? Escape(row.InstanceId) + " <span class=\"flipped-badge\">↻ Flipped 180°</span>"
+                : Escape(row.InstanceId);
             El(sb,
-                $"<tr><td>{Int(i + 1)}</td><td>{Escape(row.InstanceId)}</td><td>{Mm3(row.LengthMm)}</td>" +
+                $"<tr><td>{Int(i + 1)}</td><td>{partCell}</td><td>{Mm3(row.LengthMm)}</td>" +
                 $"<td>{CutCell(row.LeftEnd, row.CommonCutPartnerId, angleMode)}</td>" +
                 $"<td>{CutCell(row.RightEnd, null, angleMode)}</td>" +
                 $"<td>{Mm3(row.StartMm)}</td><td>{Mm3(row.StartMm + row.LengthMm)}</td></tr>");
@@ -509,6 +513,9 @@ public static class HtmlReportWriter
         table.cuts th, table.cuts td { border-bottom: 1px solid #e4e4e4; padding: .15rem .75rem .15rem 0;
                                        text-align: left; vertical-align: top; }
         table.cuts th { color: #555; font-weight: 600; }
+        .flipped-badge { display: inline-block; margin-left: .35rem; padding: .04rem .35rem;
+                         background: #dee7f6; border: 1px solid #31547e; color: #08111f;
+                         font-weight: 600; font-size: .72rem; border-radius: 3px; white-space: nowrap; }
         .remnant { margin: 0 0 .5rem; color: #333; font-variant-numeric: tabular-nums; }
         .material { margin-top: 2rem; border-top: 1px solid #ddd; padding-top: .5rem; break-inside: avoid; }
         .material-totals { border-bottom: none; padding-bottom: .5rem; }

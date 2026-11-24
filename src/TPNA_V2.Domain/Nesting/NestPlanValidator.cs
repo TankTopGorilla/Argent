@@ -52,7 +52,7 @@ public static class NestPlanValidator
 
             List<Placement> ordered = stock.Placements.OrderBy(p => p.StartXMm).ToList();
             double previousEnd = double.NegativeInfinity;
-            ImportedPartDefinition? previousDefinition = null;
+            EndProfile previousRightProfile = EndProfile.Constant;
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -60,9 +60,10 @@ public static class NestPlanValidator
                 if (!placedIds.Add(placement.InstanceId))
                     violations.Add($"stock {stock.Index}: instance '{placement.InstanceId}' is placed more than once");
 
-                ValidateTransform(stock.Index, placement, violations);
+                bool hasMeasured = placeable.TryGetValue(placement.InstanceId, out ImportedPartDefinition? definition);
+                ValidateTransform(stock.Index, placement, hasMeasured ? definition!.LengthMm : null, violations);
 
-                if (!placeable.TryGetValue(placement.InstanceId, out ImportedPartDefinition? definition))
+                if (!hasMeasured || definition is null)
                 {
                     violations.Add($"stock {stock.Index}: instance '{placement.InstanceId}' has no measured length");
                     continue;
@@ -70,24 +71,31 @@ public static class NestPlanValidator
 
                 double length = definition.LengthMm!.Value;
                 double start = placement.StartXMm;
-                double leftMaterial = start + EndProfileMath.LeftStockClearance(definition.LeftProfile);
+                EndProfile effectiveLeftProfile = placement.IsReversed
+                    ? EndProfileMath.ReverseAxial(definition.RightProfile)
+                    : definition.LeftProfile;
+                EndProfile effectiveRightProfile = placement.IsReversed
+                    ? EndProfileMath.ReverseAxial(definition.LeftProfile)
+                    : definition.RightProfile;
+
+                double leftMaterial = start + EndProfileMath.LeftStockClearance(effectiveLeftProfile);
                 if (leftMaterial < job.Settings.StartGapMm - LengthMath.EpsilonMm)
                 {
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' starts at " +
                         $"{start.ToString("F3", CultureInfo.InvariantCulture)} mm" +
-                        DescribeProfileOffset(definition.LeftProfile.Min, "left end-profile") +
+                        DescribeProfileOffset(effectiveLeftProfile.Min, "left end-profile") +
                         $", before the start clearance " +
                         $"{job.Settings.StartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
-                double rightMaterial = start + length + EndProfileMath.RightStockOvershoot(definition.RightProfile);
+                double rightMaterial = start + length + EndProfileMath.RightStockOvershoot(effectiveRightProfile);
                 if (!LengthMath.LessEquals(rightMaterial, rightClampStartMm))
                 {
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' ends at " +
                         $"{rightMaterial.ToString("F3", CultureInfo.InvariantCulture)} mm" +
-                        DescribeProfileOffset(definition.RightProfile.Max, "right end-profile") +
+                        DescribeProfileOffset(effectiveRightProfile.Max, "right end-profile") +
                         $", beyond the right clamp boundary " +
                         $"{rightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
@@ -104,8 +112,8 @@ public static class NestPlanValidator
                     try
                     {
                         profileAdvance = EndProfileMath.RequiredProfileAdvance(
-                            previousDefinition?.RightProfile ?? EndProfile.Constant,
-                            definition.LeftProfile);
+                            previousRightProfile,
+                            effectiveLeftProfile);
                     }
                     catch (ArgumentException ex)
                     {
@@ -156,7 +164,7 @@ public static class NestPlanValidator
                     }
                 }
 
-                previousDefinition = definition;
+                previousRightProfile = effectiveRightProfile;
                 previousEnd = start + length;
             }
         }
@@ -200,7 +208,11 @@ public static class NestPlanValidator
                 ? $" plus {advanceMm.ToString("F3", CultureInfo.InvariantCulture)} mm of end-profile advance"
                 : $" less {(-advanceMm).ToString("F3", CultureInfo.InvariantCulture)} mm of end-profile advance";
 
-    private static void ValidateTransform(int stockIndex, Placement placement, List<string> violations)
+    private static void ValidateTransform(
+        int stockIndex,
+        Placement placement,
+        double? lengthMm,
+        List<string> violations)
     {
         RigidTransform3D t = placement.Transform;
         double[] r = { t.M11, t.M12, t.M13, t.M21, t.M22, t.M23, t.M31, t.M32, t.M33 };
@@ -227,21 +239,25 @@ public static class NestPlanValidator
         if (det <= 0)
             violations.Add($"stock {stockIndex}: '{placement.InstanceId}' transform is not a proper rotation (det = {det.ToString("F12", CultureInfo.InvariantCulture)})");
 
-        // The nominal transform is identity + an axial station (<see cref="PlacementTransform"/>).
-        // Orthonormality alone would accept an identity transform on a part placed at 3000 mm, so
-        // the translation must be tied to the station the plan reports.
+        // The nominal transform is identity + an axial station, or 180° Z-rotation + (station + length)
+        // when IsReversed is true (<see cref="PlacementTransform"/>).
         const double stationTolerance = 1e-6;
-        bool matchesStation = Math.Abs(t.TxMm - placement.StartXMm) <= stationTolerance;
+        double expectedTx = placement.IsReversed && lengthMm is double len
+            ? placement.StartXMm + len
+            : placement.StartXMm;
+        bool matchesStation = Math.Abs(t.TxMm - expectedTx) <= stationTolerance;
         bool onAxis = Math.Abs(t.TyMm) <= stationTolerance && Math.Abs(t.TzMm) <= stationTolerance;
         if (!matchesStation || !onAxis)
         {
+            string expectedDesc = placement.IsReversed
+                ? "expected Tx = station + length, Ty = Tz = 0"
+                : "expected Tx = station, Ty = Tz = 0";
             violations.Add(
                 $"stock {stockIndex}: '{placement.InstanceId}' transform translation " +
                 $"(Tx={t.TxMm.ToString("F3", CultureInfo.InvariantCulture)}, " +
                 $"Ty={t.TyMm.ToString("F3", CultureInfo.InvariantCulture)}, " +
                 $"Tz={t.TzMm.ToString("F3", CultureInfo.InvariantCulture)}) does not match the placement station " +
-                $"{placement.StartXMm.ToString("F3", CultureInfo.InvariantCulture)} mm " +
-                "(expected Tx = station, Ty = Tz = 0)");
+                $"{expectedTx.ToString("F3", CultureInfo.InvariantCulture)} mm ({expectedDesc})");
         }
     }
 }

@@ -103,7 +103,13 @@ internal static class ExportEntry
             {
                 var items = new List<ExportPartInput>(stock.Items.Length);
                 foreach (ExportItemDto item in stock.Items)
-                    items.Add(new ExportPartInput(item.InstanceId, item.SourcePath, item.StartMm, item.ExpectedLengthMm));
+                    items.Add(new ExportPartInput(
+                        item.InstanceId,
+                        item.SourcePath,
+                        item.StartMm,
+                        item.ExpectedLengthMm,
+                        item.IsReversed,
+                        item.AllowedOverlapBeforeMm));
 
                 ExportStockOutcome outcome = PartExporter.WriteStock(
                     stock.Index, stock.JobId, path, items, stock.StockLengthMm,
