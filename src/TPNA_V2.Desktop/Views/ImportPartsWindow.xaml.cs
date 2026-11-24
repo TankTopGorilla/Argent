@@ -53,10 +53,38 @@ public partial class ImportPartsWindow : Window
         _viewModel.Dispose();
     }
 
+    private void Window_OnDragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+
+        e.Handled = true;
+    }
+
+    private void Window_OnDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop)
+            && e.Data.GetData(DataFormats.FileDrop) is string[] paths
+            && paths.Length > 0)
+        {
+            _ = _viewModel.AddPathsAsync(paths);
+        }
+
+        e.Handled = true;
+    }
+
     private void QuantityDisplay_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount == 2 && sender is FrameworkElement { DataContext: PartImportRowViewModel row })
+        if (e.ClickCount >= 1
+            && sender is FrameworkElement { DataContext: PartImportRowViewModel { IsFailed: false } row })
         {
+            _viewModel.SelectedRow = row;
             row.BeginEditQuantity();
             e.Handled = true;
         }

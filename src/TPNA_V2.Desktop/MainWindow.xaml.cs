@@ -21,7 +21,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = new ShellViewModel(PickFolder, importParts: ShowImportDialog);
+        var shell = new ShellViewModel(PickFolder, importParts: ShowImportDialog);
+        shell.Setup.SaveJobRequested += (_, _) => SaveJobFile(shell.Setup);
+        shell.Setup.OpenJobRequested += (_, _) => OpenJobFile(shell.Setup);
+        shell.Setup.RefreshJobFileCommands();
+        DataContext = shell;
     }
 
     private static string? PickFolder()
@@ -37,7 +41,9 @@ public partial class MainWindow : Window
             RecognizePartsAsync,
             PreviewPartAsync,
             SynchronizationContext.Current,
-            existingRows);
+            existingRows,
+            pickFolder: PickFolder,
+            importBomQuantities: PickBomQuantities);
 
         var window = new ImportPartsWindow(viewModel)
         {
@@ -45,6 +51,97 @@ public partial class MainWindow : Window
         };
 
         return window.ShowDialog() == true ? viewModel.Result : null;
+    }
+
+    private IReadOnlyDictionary<string, int>? PickBomQuantities()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Import BOM / cutting list quantities",
+            Multiselect = false,
+            Filter = "BOM / CSV files (*.csv;*.tsv;*.txt)|*.csv;*.tsv;*.txt|All files (*.*)|*.*",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return null;
+        }
+
+        try
+        {
+            BomTable table = BomQuantityImporter.Load(dialog.FileName);
+            return table.QuantitiesByStem;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Could not read BOM file:\n{ex.Message}",
+                "Import BOM",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return null;
+        }
+    }
+
+    private void SaveJobFile(SetupViewModel setup)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save TPNA job",
+            Filter = "TPNA job files (*.tpna)|*.tpna|JSON files (*.json)|*.json",
+            DefaultExt = ".tpna",
+            FileName = "job.tpna",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            JobFileStore.Save(dialog.FileName, setup.ToJobDocument());
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Could not save job file:\n{ex.Message}",
+                "Save job",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenJobFile(SetupViewModel setup)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Open TPNA job",
+            Filter = "TPNA job files (*.tpna)|*.tpna|JSON files (*.json)|*.json|All files (*.*)|*.*",
+            Multiselect = false,
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            JobDocument document = JobFileStore.Load(dialog.FileName);
+            setup.ApplyJobDocument(document);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Could not open job file:\n{ex.Message}",
+                "Open job",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
     }
 
     private static IReadOnlyList<string>? PickPartFiles()

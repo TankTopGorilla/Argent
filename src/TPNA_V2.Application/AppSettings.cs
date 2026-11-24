@@ -44,7 +44,10 @@ public sealed record AppSettings(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<StockBatch> StockBatches = default,
     double RemnantThresholdMm = 300,
-    bool PreviewMesh = false)
+    bool PreviewMesh = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<SavedPartEntry> SavedParts = default,
+    int AssemblyMultiplier = 1)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -90,17 +93,24 @@ public sealed record AppSettings(
         && CommonCuts == other.CommonCuts
         && RemnantThresholdMm.Equals(other.RemnantThresholdMm)
         && PreviewMesh == other.PreviewMesh
+        && AssemblyMultiplier == other.AssemblyMultiplier
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
+        && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
         && RecentJobs.AsSpan().SequenceEqual(other.RecentJobs);
 
     public override int GetHashCode()
     {
         int hash = HashCode.Combine(
-            PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh);
+            PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {
             hash = unchecked((hash * 31) + batch.GetHashCode());
+        }
+
+        foreach (SavedPartEntry part in SavedParts.IsDefaultOrEmpty ? ImmutableArray<SavedPartEntry>.Empty : SavedParts)
+        {
+            hash = unchecked((hash * 31) + part.GetHashCode());
         }
 
         return hash;
@@ -117,13 +127,21 @@ public static class AppSettingsStore
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = true,
-        Converters = { new StockBatchArrayConverter() },
+        Converters =
+        {
+            new StockBatchArrayConverter(),
+            new SavedPartEntryArrayConverter(),
+        },
     };
 
     private static readonly JsonSerializerOptions ReadOptions = new()
     {
         PropertyNameCaseInsensitive = true,
-        Converters = { new StockBatchArrayConverter() },
+        Converters =
+        {
+            new StockBatchArrayConverter(),
+            new SavedPartEntryArrayConverter(),
+        },
     };
 
     public static AppSettings Load() => LoadFrom(AppSettings.FilePath);

@@ -12,9 +12,9 @@
                 <!-- The view merges the palette itself so it loads in the test host, where there is
                      no Application to hold App.xaml's copy. One file, one source of colour. -->
                 <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
-                <!-- The view merges the palette itself so it loads in the test host, where there is
-                     no Application to hold App.xaml's copy. One file, one source of colour. -->
             </ResourceDictionary.MergedDictionaries>
+
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
             <Style x:Key="FieldLabel" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="13" />
@@ -60,26 +60,59 @@
                     </Trigger>
                 </Style.Triggers>
             </Style>
-            <!-- A small secondary button: Remove and Add stock. Same pair as BrowseButton, at 12 px. -->
+            <!-- A small secondary button: Remove, Add stock, Save/Open job, Load recent. Same pair as BrowseButton, at 12 px. -->
             <Style x:Key="SmallButton" TargetType="Button">
                 <Setter Property="Background" Value="{StaticResource ControlBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
                 <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="32,28,32,32">
-            <TextBlock Text="Job setup"
-                       FontSize="26"
-                       FontWeight="SemiBold"
-                       Foreground="{StaticResource TextPrimaryBrush}" />
-            <TextBlock Text="Import CAD parts and set quantities, then configure the stock rack they are cut from."
-                       FontSize="13"
-                       Foreground="{StaticResource TextMutedBrush}"
-                       Margin="0,4,0,22" />
+            <Grid Margin="0,0,0,22">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Job setup"
+                               FontSize="26"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock Text="Import CAD parts and set quantities, then configure the stock rack they are cut from."
+                               FontSize="13"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Top"
+                            Margin="16,4,0,0">
+                    <Button Content="Open job…"
+                            Command="{Binding OpenJobCommand}"
+                            Height="30"
+                            Padding="12,0"
+                            FontSize="12"
+                            Margin="0,0,8,0"
+                            Style="{StaticResource SmallButton}" />
+                    <Button Content="Save job…"
+                            Command="{Binding SaveJobCommand}"
+                            Height="30"
+                            Padding="12,0"
+                            FontSize="12"
+                            Style="{StaticResource SmallButton}" />
+                </StackPanel>
+            </Grid>
 
             <Border Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource HairlineBrush}"
@@ -330,6 +363,73 @@
                            HorizontalAlignment="Right"
                            Margin="0,6,0,0" />
             </StackPanel>
+
+            <!-- Recent jobs: compact history card, hidden until at least one run has been recorded. -->
+            <Border Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20,16"
+                    Margin="0,24,0,0"
+                    Visibility="{Binding HasRecentJobs, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="Recent jobs"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               Margin="0,0,0,10" />
+                    <ItemsControl ItemsSource="{Binding RecentJobItems}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{StaticResource PanelSunkenBrush}"
+                                        BorderBrush="{StaticResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="12,8"
+                                        Margin="0,0,0,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding PartsDirectory}"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding PartsDirectory}"
+                                                   Margin="0,0,12,0" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding StockCount, StringFormat={}{0} stocks}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,14,0" />
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding Timestamp, StringFormat={}{0:yyyy-MM-dd HH:mm}}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,14,0" />
+                                        <Button Grid.Column="3"
+                                                Content="Load"
+                                                Command="{Binding DataContext.LoadRecentJobCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                Height="26"
+                                                Padding="12,0"
+                                                FontSize="12"
+                                                Style="{StaticResource SmallButton}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

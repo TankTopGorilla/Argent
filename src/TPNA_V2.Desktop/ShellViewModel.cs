@@ -17,6 +17,7 @@ namespace TPNA_V2.Desktop;
 /// </summary>
 public sealed class ShellViewModel : ObservableObject
 {
+    private readonly Func<string?> _pickFolder;
     private readonly PrototypeRun _runner;
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
     private readonly Func<CancellationToken, Task> _generatePreview;
@@ -33,6 +34,7 @@ public sealed class ShellViewModel : ObservableObject
         Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
         Func<CancellationToken, Task>? generatePreview = null)
     {
+        _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _runner = runner ?? RunWithResolvedWorker;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
         _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
@@ -93,6 +95,14 @@ public sealed class ShellViewModel : ObservableObject
             }
         }
     }
+
+    public bool IsSetupActive => ReferenceEquals(_current, Setup);
+
+    public bool IsResultsActive => ReferenceEquals(_current, Results);
+
+    public bool IsPreviewActive => ReferenceEquals(_current, Preview);
+
+    public bool IsExportActive => ReferenceEquals(_current, Export);
 
     public RelayCommand ShowSetupCommand { get; }
 
@@ -263,7 +273,7 @@ public sealed class ShellViewModel : ObservableObject
 
     private ExportViewModel CreateExport(PrototypeResult? result)
     {
-        var export = new ExportViewModel(_exportRun, Setup.OutputDirectory, result);
+        var export = new ExportViewModel(_exportRun, Setup.OutputDirectory, result, pickFolder: _pickFolder);
         export.Exported += (_, _) => Preview.Refresh();
         return export;
     }
@@ -275,6 +285,10 @@ public sealed class ShellViewModel : ObservableObject
 
     private void RefreshNavigation()
     {
+        OnPropertyChanged(nameof(IsSetupActive));
+        OnPropertyChanged(nameof(IsResultsActive));
+        OnPropertyChanged(nameof(IsPreviewActive));
+        OnPropertyChanged(nameof(IsExportActive));
         ShowSetupCommand.RaiseCanExecuteChanged();
         ShowResultsCommand.RaiseCanExecuteChanged();
         ShowPreviewCommand.RaiseCanExecuteChanged();

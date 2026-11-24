@@ -21,7 +21,13 @@ namespace TPNA_V2.Desktop.ViewModels;
 /// </summary>
 public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 {
+    public const string AllProfilesFilter = "All profiles";
+
+    private static readonly string[] CadExtensions = { ".step", ".stp", ".iges", ".igs" };
+
     private readonly Func<IReadOnlyList<string>?> _pickFiles;
+    private readonly Func<string?>? _pickFolder;
+    private readonly Func<IReadOnlyDictionary<string, int>?>? _importBomQuantities;
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<PartRecognitionInfo>>> _recognizeParts;
     private readonly Func<string, CancellationToken, Task<PartPreviewOutcome>> _loadPreview;
     private readonly SynchronizationContext? _uiContext;
@@ -29,11 +35,15 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 
     private PartImportRowViewModel? _selectedRow;
     private PreviewSceneView? _previewScene;
-    private string _previewStatusMessage = "Click + to add STEP or IGES parts, then select one to preview in 3D.";
+    private string _previewStatusMessage = "Click + or drop STEP/IGES files to add parts, then select one to preview in 3D.";
     private string _previewStats = string.Empty;
     private bool _isLoadingPreview;
     private int _previewGeneration;
     private Task _pendingPreviewTask = Task.CompletedTask;
+    private string _searchText = string.Empty;
+    private string _selectedProfileFilter = AllProfilesFilter;
+    private int _assemblyMultiplier = 1;
+    private string _bomStatusMessage = string.Empty;
     private bool _disposed;
 
     public ImportPartsViewModel(
@@ -41,14 +51,21 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<PartRecognitionInfo>>> recognizeParts,
         Func<string, CancellationToken, Task<PartPreviewOutcome>> loadPreview,
         SynchronizationContext? uiContext = null,
-        IReadOnlyList<PartImportRowSnapshot>? initialRows = null)
+        IReadOnlyList<PartImportRowSnapshot>? initialRows = null,
+        Func<string?>? pickFolder = null,
+        Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null)
     {
         _pickFiles = pickFiles ?? throw new ArgumentNullException(nameof(pickFiles));
         _recognizeParts = recognizeParts ?? throw new ArgumentNullException(nameof(recognizeParts));
         _loadPreview = loadPreview ?? throw new ArgumentNullException(nameof(loadPreview));
         _uiContext = uiContext;
+        _pickFolder = pickFolder;
+        _importBomQuantities = importBomQuantities;
 
         Rows = new ObservableCollection<PartImportRowViewModel>();
+        FilteredRows = new ObservableCollection<PartImportRowViewModel>();
+        ProfileFilters = new ObservableCollection<string> { AllProfilesFilter };
+
         if (initialRows is not null)
         {
             foreach (PartImportRowSnapshot snapshot in initialRows)
@@ -60,10 +77,15 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         }
 
         AddFilesCommand = new AsyncRelayCommand(AddFilesAsync);
+        AddFolderCommand = new AsyncRelayCommand(AddFolderAsync, () => _pickFolder is not null);
+        ImportBomCommand = new RelayCommand(ImportBom, () => _importBomQuantities is not null);
         RemoveRowCommand = new RelayCommand(RemoveRow, parameter => ResolveRow(parameter) is not null);
         ConfirmCommand = new RelayCommand(Confirm, () => CanConfirm);
         CancelCommand = new RelayCommand(Cancel);
         ResetPreviewCommand = new RelayCommand(() => ResetPreviewRequested?.Invoke(this, EventArgs.Empty), () => HasPreviewScene);
+
+        RefreshProfileFilters();
+        RebuildFilteredRows();
 
         if (Rows.Count > 0)
         {
@@ -80,6 +102,64 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     public event EventHandler? ResetPreviewRequested;
 
     public ObservableCollection<PartImportRowViewModel> Rows { get; }
+
+    public ObservableCollection<PartImportRowViewModel> FilteredRows { get; }
+
+    public ObservableCollection<string> ProfileFilters { get; }
+
+    public string SearchText
+    {
+        get => _searchText;
+        set
+        {
+            string normalized = value ?? string.Empty;
+            if (SetProperty(ref _searchText, normalized))
+            {
+                RebuildFilteredRows();
+            }
+        }
+    }
+
+    public string SelectedProfileFilter
+    {
+        get => _selectedProfileFilter;
+        set
+        {
+            string normalized = string.IsNullOrWhiteSpace(value) ? AllProfilesFilter : value;
+            if (SetProperty(ref _selectedProfileFilter, normalized))
+            {
+                RebuildFilteredRows();
+            }
+        }
+    }
+
+    public int AssemblyMultiplier
+    {
+        get => _assemblyMultiplier;
+        set
+        {
+            int clamped = Math.Max(1, value);
+            if (SetProperty(ref _assemblyMultiplier, clamped))
+            {
+                OnPropertyChanged(nameof(TotalActivePieces));
+                OnPropertyChanged(nameof(ConfirmHint));
+            }
+        }
+    }
+
+    public string BomStatusMessage
+    {
+        get => _bomStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _bomStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasBomStatus));
+            }
+        }
+    }
+
+    public bool HasBomStatus => !string.IsNullOrEmpty(_bomStatusMessage);
 
     public PartImportRowViewModel? SelectedRow
     {
@@ -148,7 +228,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 
     public int ActivePartCount => Rows.Count(row => row.IsActive);
 
-    public int TotalActivePieces => Rows.Where(row => row.IsActive).Sum(row => row.Quantity);
+    public int TotalActivePieces => Rows.Where(row => row.IsActive).Sum(row => row.Quantity) * AssemblyMultiplier;
 
     public bool CanConfirm => !IsMeasuring && ActivePartCount > 0;
 
@@ -158,7 +238,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         {
             if (Rows.Count == 0)
             {
-                return "Click + to add STEP or IGES part files.";
+                return "Click +, Add folder…, or drop STEP/IGES files to add parts.";
             }
 
             if (IsMeasuring)
@@ -178,9 +258,12 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 
             int skipped = Rows.Count(row => row.IsSkipped);
             int failed = Rows.Count(row => row.IsFailed);
+            string multiplierSuffix = AssemblyMultiplier > 1
+                ? string.Create(CultureInfo.InvariantCulture, $" (×{AssemblyMultiplier})")
+                : string.Empty;
             string baseSummary = string.Create(
                 CultureInfo.InvariantCulture,
-                $"{ActivePartCount} {(ActivePartCount == 1 ? "part" : "parts")} · {TotalActivePieces} {(TotalActivePieces == 1 ? "piece" : "pieces")}");
+                $"{ActivePartCount} {(ActivePartCount == 1 ? "part" : "parts")} · {TotalActivePieces} {(TotalActivePieces == 1 ? "piece" : "pieces")}{multiplierSuffix}");
             if (skipped > 0 && failed > 0)
             {
                 return string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} skipped · {failed} failed");
@@ -202,6 +285,10 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand AddFilesCommand { get; }
 
+    public AsyncRelayCommand AddFolderCommand { get; }
+
+    public RelayCommand ImportBomCommand { get; }
+
     public RelayCommand RemoveRowCommand { get; }
 
     public RelayCommand ConfirmCommand { get; }
@@ -213,23 +300,64 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     /// <summary>Allows unit tests to await any in-flight preview load deterministically.</summary>
     public Task WaitForPendingPreviewAsync() => _pendingPreviewTask;
 
-    private async Task AddFilesAsync()
+    /// <summary>
+    /// Adds individual CAD files and/or recursively expands directories for STEP/IGES files.
+    /// Used by drag-and-drop and the Add folder… button.
+    /// </summary>
+    public Task AddPathsAsync(IReadOnlyList<string> paths)
+    {
+        if (_disposed || paths is null || paths.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        IReadOnlyList<string> expanded = ExpandCadPaths(paths);
+        if (expanded.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        return AddExpandedPathsAsync(expanded);
+    }
+
+    private Task AddFilesAsync()
     {
         if (_disposed)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         IReadOnlyList<string>? picked = _pickFiles();
         if (picked is null || picked.Count == 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        return AddExpandedPathsAsync(picked);
+    }
+
+    private Task AddFolderAsync()
+    {
+        if (_disposed || _pickFolder is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        string? folder = _pickFolder();
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return Task.CompletedTask;
+        }
+
+        return AddPathsAsync(new[] { folder });
+    }
+
+    private async Task AddExpandedPathsAsync(IReadOnlyList<string> paths)
+    {
         var newlyAdded = new List<PartImportRowViewModel>();
         PartImportRowViewModel? firstTouched = null;
 
-        foreach (string rawPath in picked)
+        foreach (string rawPath in paths)
         {
             if (string.IsNullOrWhiteSpace(rawPath))
             {
@@ -267,6 +395,9 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
             newlyAdded.Add(row);
             firstTouched ??= row;
         }
+
+        RefreshProfileFilters();
+        RebuildFilteredRows();
 
         if (SelectedRow is null && firstTouched is not null)
         {
@@ -321,8 +452,49 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
                 }
             }
 
+            RefreshProfileFilters();
+            RebuildFilteredRows();
             RefreshSummaryState();
         }).ConfigureAwait(false);
+    }
+
+    private void ImportBom()
+    {
+        if (_importBomQuantities is null)
+        {
+            return;
+        }
+
+        IReadOnlyDictionary<string, int>? bom = _importBomQuantities();
+        if (bom is null)
+        {
+            return;
+        }
+
+        var lookup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, int> entry in bom)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Key))
+            {
+                lookup[entry.Key.Trim()] = entry.Value;
+            }
+        }
+
+        List<PartImportRowViewModel> readyRows = Rows.Where(row => row.IsReady).ToList();
+        int applied = 0;
+        foreach (PartImportRowViewModel row in readyRows)
+        {
+            if (lookup.TryGetValue(row.Stem, out int qty))
+            {
+                row.SetQuantity(qty);
+                applied++;
+            }
+        }
+
+        BomStatusMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Applied BOM to {applied} of {readyRows.Count} {(readyRows.Count == 1 ? "part" : "parts")}");
+        RefreshSummaryState();
     }
 
     private void RemoveRow(object? parameter)
@@ -343,16 +515,19 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         target.Changed -= OnRowChanged;
         Rows.RemoveAt(index);
 
+        RefreshProfileFilters();
+        RebuildFilteredRows();
+
         if (wasSelected)
         {
-            if (Rows.Count == 0)
+            if (FilteredRows.Count == 0)
             {
-                SelectedRow = null;
+                SelectedRow = Rows.Count == 0 ? null : Rows[Math.Min(index, Rows.Count - 1)];
             }
             else
             {
-                int nextIndex = Math.Min(index, Rows.Count - 1);
-                SelectedRow = Rows[nextIndex];
+                int nextIndex = Math.Min(index, FilteredRows.Count - 1);
+                SelectedRow = FilteredRows[nextIndex];
             }
         }
 
@@ -381,7 +556,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         List<PartImportRowViewModel> readyRows = Rows.Where(row => row.IsReady).ToList();
         List<string> readyPaths = readyRows.Select(row => row.FilePath).ToList();
         ImmutableArray<PartQuantity> readyQuantities = readyRows
-            .Select(row => new PartQuantity(row.Stem, row.Quantity))
+            .Select(row => new PartQuantity(row.Stem, row.Quantity * AssemblyMultiplier))
             .ToImmutableArray();
 
         IReadOnlyList<SelectedPart> selected = PartDirectory.Select(readyPaths, readyQuantities);
@@ -389,7 +564,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
             .Select(row => row.ToSnapshot())
             .ToImmutableArray();
 
-        Result = new ImportPartsResult(selected, snapshot);
+        Result = new ImportPartsResult(selected, snapshot, AssemblyMultiplier);
         CloseRequested?.Invoke(this, true);
     }
 
@@ -487,7 +662,117 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     private PartImportRowViewModel? ResolveRow(object? parameter) =>
         parameter as PartImportRowViewModel ?? _selectedRow;
 
-    private void OnRowChanged(object? sender, EventArgs e) => RefreshSummaryState();
+    private void OnRowChanged(object? sender, EventArgs e)
+    {
+        RefreshProfileFilters();
+        RebuildFilteredRows();
+        RefreshSummaryState();
+    }
+
+    private void RefreshProfileFilters()
+    {
+        var desired = new List<string> { AllProfilesFilter };
+        desired.AddRange(
+            Rows.Where(row => row.IsReady && !string.IsNullOrWhiteSpace(row.ProfileLabel))
+                .Select(row => row.ProfileLabel)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase));
+
+        if (!ProfileFilters.SequenceEqual(desired, StringComparer.Ordinal))
+        {
+            string previous = _selectedProfileFilter;
+            ProfileFilters.Clear();
+            foreach (string item in desired)
+            {
+                ProfileFilters.Add(item);
+            }
+
+            if (!ProfileFilters.Contains(previous, StringComparer.OrdinalIgnoreCase))
+            {
+                _selectedProfileFilter = AllProfilesFilter;
+                OnPropertyChanged(nameof(SelectedProfileFilter));
+            }
+        }
+    }
+
+    private void RebuildFilteredRows()
+    {
+        string query = _searchText.Trim();
+        bool filterBySearch = query.Length > 0;
+        bool filterByProfile = !string.Equals(_selectedProfileFilter, AllProfilesFilter, StringComparison.Ordinal);
+
+        var matching = new List<PartImportRowViewModel>(Rows.Count);
+        foreach (PartImportRowViewModel row in Rows)
+        {
+            if (filterByProfile &&
+                !string.Equals(row.ProfileLabel, _selectedProfileFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (filterBySearch &&
+                row.Stem.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                row.FileName.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                row.ProfileLabel.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                row.Subtitle.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                continue;
+            }
+
+            matching.Add(row);
+        }
+
+        if (FilteredRows.SequenceEqual(matching))
+        {
+            return;
+        }
+
+        FilteredRows.Clear();
+        foreach (PartImportRowViewModel row in matching)
+        {
+            FilteredRows.Add(row);
+        }
+    }
+
+    private static IReadOnlyList<string> ExpandCadPaths(IReadOnlyList<string> paths)
+    {
+        var expanded = new List<string>();
+        var enumOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+        };
+
+        foreach (string rawPath in paths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                continue;
+            }
+
+            if (Directory.Exists(rawPath))
+            {
+                IEnumerable<string> files = Directory.EnumerateFiles(rawPath, "*", enumOptions)
+                    .Where(IsCadFilePath)
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
+                expanded.AddRange(files);
+            }
+            else if (IsCadFilePath(rawPath))
+            {
+                expanded.Add(rawPath);
+            }
+        }
+
+        return expanded;
+    }
+
+    private static bool IsCadFilePath(string path)
+    {
+        string extension = Path.GetExtension(path);
+        return Array.Exists(
+            CadExtensions,
+            ext => string.Equals(ext, extension, StringComparison.OrdinalIgnoreCase));
+    }
 
     private void RefreshSummaryState()
     {

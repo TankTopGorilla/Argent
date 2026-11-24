@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.Models;
 using TPNA_V2.Desktop.ViewModels;
 
 namespace TPNA_V2.Desktop.Tests;
@@ -168,6 +171,126 @@ public sealed class SetupViewModelTests
         vm.StockLengthMm = 6500;
 
         Assert.Equal(string.Empty, vm.ValidationMessage);
+    }
+
+    [Fact]
+    public void Per_bar_rack_validation_rejects_short_bar_when_start_gap_plus_clamp_exhausts_it()
+    {
+        SetupViewModel vm = Create();
+        vm.StockRows.Clear();
+        vm.StockRows.Add(new StockRowViewModel(6000, 1));
+        vm.StockRows.Add(new StockRowViewModel(12000, 1));
+        vm.StartGapMm = 0;
+        vm.RightClampDeadzoneMm = 6000;
+
+        Assert.False(vm.IsValid);
+        Assert.False(vm.RunCommand.CanExecute(null));
+        Assert.Contains("row 1", vm.ValidationMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("6000", vm.ValidationMessage, StringComparison.OrdinalIgnoreCase);
+
+        vm.RightClampDeadzoneMm = 5999;
+
+        Assert.True(vm.IsValid);
+        Assert.True(vm.RunCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void RecentJobItems_are_newest_first_and_LoadRecentJob_sets_folder_and_clears_imported_parts()
+    {
+        var older = new RecentJob(new DateTimeOffset(2026, 11, 1, 9, 0, 0, TimeSpan.Zero), @"C:\jobs\older", 2);
+        var newer = new RecentJob(new DateTimeOffset(2026, 11, 2, 10, 30, 0, TimeSpan.Zero), @"C:\jobs\newer", 5);
+        AppSettings settings = new AppSettings(OutputDirectory: @"C:\out")
+            .WithRecentJob(older)
+            .WithRecentJob(newer);
+
+        IReadOnlyList<SelectedPart> selected = PartDirectory.Select(
+            new[] { @"C:\cad\A.step" },
+            ImmutableArray.Create(new PartQuantity("A", 2)));
+        var imported = new ImportPartsResult(
+            selected,
+            ImmutableArray.Create(new PartImportRowSnapshot(@"C:\cad\A.step", "A", PartRowStatus.Ready, "Tube", 500, null, 2)));
+
+        var vm = new SetupViewModel(() => null, settings, importParts: _ => imported);
+
+        Assert.True(vm.HasRecentJobs);
+        Assert.Equal(2, vm.RecentJobItems.Count);
+        Assert.Equal(newer, vm.RecentJobItems[0]);
+        Assert.Equal(older, vm.RecentJobItems[1]);
+
+        vm.ImportPartsCommand.Execute(null);
+        Assert.True(vm.HasImportedParts);
+
+        Assert.True(vm.LoadRecentJobCommand.CanExecute(older));
+        vm.LoadRecentJobCommand.Execute(older);
+
+        Assert.False(vm.HasImportedParts);
+        Assert.Equal(@"C:\jobs\older", vm.PartsDirectory);
+        Assert.Equal(@"Folder: C:\jobs\older", vm.PartsSummary);
+    }
+
+    [Fact]
+    public void Save_and_open_job_commands_invoke_delegates_and_events()
+    {
+        int saved = 0;
+        int opened = 0;
+        int saveEvents = 0;
+        int openEvents = 0;
+
+        var vm = new SetupViewModel(
+            () => null,
+            new AppSettings(PartsDirectory: @"C:\parts", OutputDirectory: @"C:\out"),
+            saveJob: () => saved++,
+            openJob: () => opened++);
+        vm.SaveJobRequested += (_, _) => saveEvents++;
+        vm.OpenJobRequested += (_, _) => openEvents++;
+
+        Assert.True(vm.SaveJobCommand.CanExecute(null));
+        Assert.True(vm.OpenJobCommand.CanExecute(null));
+
+        vm.SaveJobCommand.Execute(null);
+        vm.OpenJobCommand.Execute(null);
+
+        Assert.Equal(1, saved);
+        Assert.Equal(1, opened);
+        Assert.Equal(1, saveEvents);
+        Assert.Equal(1, openEvents);
+    }
+
+    [Fact]
+    public void Job_document_and_saved_parts_round_trip_through_setup()
+    {
+        var saved = new System.Collections.Generic.List<AppSettings>();
+        var defaults = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            OutputDirectory: @"C:\out",
+            StockLengthMm: 6000,
+            KerfMm: 1.5,
+            CommonCuts: true,
+            StockBatches: System.Collections.Immutable.ImmutableArray.Create(
+                new TPNA_V2.Domain.StockBatch(3000, 2),
+                new TPNA_V2.Domain.StockBatch(6000, int.MaxValue)),
+            SavedParts: System.Collections.Immutable.ImmutableArray.Create(
+                new SavedPartEntry(@"C:\parts\P1.step", 4),
+                new SavedPartEntry(@"C:\parts\P2.step", 0)),
+            AssemblyMultiplier: 3);
+
+        var vm = new SetupViewModel(() => null, defaults, saved.Add);
+
+        Assert.True(vm.HasImportedParts);
+        Assert.Contains("12 pieces", vm.PartsSummary);
+        Assert.Contains("×3", vm.PartsSummary);
+        Assert.Contains("1 skipped", vm.PartsSummary);
+
+        JobDocument doc = vm.ToJobDocument();
+        var other = Create();
+        other.ApplyJobDocument(doc);
+
+        Assert.Equal(vm.OutputDirectory, other.OutputDirectory);
+        Assert.Equal(1.5, other.KerfMm);
+        Assert.True(other.AllowCommonCuts);
+        Assert.Equal(2, other.StockRows.Count);
+        Assert.True(other.HasImportedParts);
+        Assert.Contains("12 pieces", other.PartsSummary);
     }
 
     private static SetupViewModel Create(AppSettings? settings = null) =>

@@ -26,6 +26,7 @@ public sealed class ExportViewModel : ObservableObject
 {
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exporter;
     private readonly Action<string> _openFolder;
+    private readonly Func<string?>? _pickFolder;
     private readonly PrototypeResult? _result;
 
     private string _outputDirectory;
@@ -38,14 +39,17 @@ public sealed class ExportViewModel : ObservableObject
         Func<string, CancellationToken, Task<ExportRunResult>> exporter,
         string outputDirectory,
         PrototypeResult? result = null,
-        Action<string>? openFolder = null)
+        Action<string>? openFolder = null,
+        Func<string?>? pickFolder = null)
     {
         _exporter = exporter ?? throw new ArgumentNullException(nameof(exporter));
         _outputDirectory = outputDirectory ?? string.Empty;
         _result = result;
         _openFolder = openFolder ?? OpenWithShell;
+        _pickFolder = pickFolder;
 
         ExportCommand = new AsyncRelayCommand(ExportAsync, () => HasOutputDirectory);
+        BrowseOutputCommand = new RelayCommand(BrowseOutput, () => _pickFolder is not null);
         OpenFolderCommand = new RelayCommand(
             () => OpenFolder(),
             () => HasOutputDirectory && Directory.Exists(OutputDirectory));
@@ -115,6 +119,8 @@ public sealed class ExportViewModel : ObservableObject
         : "No export yet. Choose the folder that holds the run's plan.json, then export.";
 
     public AsyncRelayCommand ExportCommand { get; }
+
+    public RelayCommand BrowseOutputCommand { get; }
 
     public RelayCommand OpenFolderCommand { get; }
 
@@ -223,6 +229,15 @@ public sealed class ExportViewModel : ObservableObject
         }
 
         return parts;
+    }
+
+    private void BrowseOutput()
+    {
+        string? picked = _pickFolder?.Invoke();
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            OutputDirectory = picked;
+        }
     }
 
     private void OpenFolder()

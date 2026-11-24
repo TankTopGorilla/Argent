@@ -76,6 +76,27 @@ public sealed class ExportViewModelTests
         Assert.Empty(vm.Stocks);
     }
 
+    [Fact]
+    public void BrowseOutputCommand_updates_output_directory_when_folder_is_picked()
+    {
+        var withoutPicker = Create(_ => Response(), @"C:\initial");
+        Assert.False(withoutPicker.BrowseOutputCommand.CanExecute(null));
+
+        string? nextPick = @"C:\picked\export";
+        var vm = new ExportViewModel(
+            (_, _) => Task.FromResult(new ExportRunResult(Response(), @"C:\out\export.json")),
+            @"C:\initial",
+            pickFolder: () => nextPick);
+
+        Assert.True(vm.BrowseOutputCommand.CanExecute(null));
+        vm.BrowseOutputCommand.Execute(null);
+        Assert.Equal(@"C:\picked\export", vm.OutputDirectory);
+
+        nextPick = null;
+        vm.BrowseOutputCommand.Execute(null);
+        Assert.Equal(@"C:\picked\export", vm.OutputDirectory);
+    }
+
     private static ExportViewModel Create(
         Func<string, ExportResponse> respond,
         string outputDirectory,

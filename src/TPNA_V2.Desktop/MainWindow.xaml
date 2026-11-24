@@ -38,12 +38,27 @@
             <Style x:Key="RailButton" TargetType="Button">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Foreground" Value="{StaticResource RailTextBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="HorizontalContentAlignment" Value="Left" />
                 <Setter Property="Padding" Value="12,9" />
                 <Setter Property="Margin" Value="0,0,0,4" />
                 <Setter Property="FontSize" Value="14" />
                 <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    Padding="{TemplateBinding Padding}"
+                                    CornerRadius="4">
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="Center" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
                 <Style.Triggers>
                     <!-- The rail is a set of flat items, so hover is the only feedback it can give;
                          without it the nav looks like static text. -->
@@ -75,17 +90,65 @@
                            Margin="12,0,0,26" />
 
                 <Button Content="Setup"
-                        Command="{Binding ShowSetupCommand}"
-                        Style="{StaticResource RailButton}" />
+                        Command="{Binding ShowSetupCommand}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSetupActive}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
                 <Button Content="Results"
-                        Command="{Binding ShowResultsCommand}"
-                        Style="{StaticResource RailButton}" />
+                        Command="{Binding ShowResultsCommand}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsResultsActive}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
                 <Button Content="3D preview"
-                        Command="{Binding ShowPreviewCommand}"
-                        Style="{StaticResource RailButton}" />
+                        Command="{Binding ShowPreviewCommand}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsPreviewActive}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
                 <Button Content="Export"
-                        Command="{Binding ShowExportCommand}"
-                        Style="{StaticResource RailButton}" />
+                        Command="{Binding ShowExportCommand}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsExportActive}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </StackPanel>
         </Border>
 

@@ -34,6 +34,13 @@ public sealed class PartImportRowViewModel : ObservableObject
         _profileLabel = string.Empty;
         _quantity = 1;
         _quantityDraft = "1";
+
+        IncrementQuantityCommand = new RelayCommand(
+            IncrementQuantity,
+            () => !IsFailed && _quantity < MaxQuantity);
+        DecrementQuantityCommand = new RelayCommand(
+            DecrementQuantity,
+            () => !IsFailed && _quantity > 0);
     }
 
     public static PartImportRowViewModel FromSnapshot(PartImportRowSnapshot snapshot)
@@ -47,6 +54,8 @@ public sealed class PartImportRowViewModel : ObservableObject
             _quantity = Math.Clamp(snapshot.Quantity, 0, MaxQuantity),
         };
         row._quantityDraft = row._quantity.ToString(CultureInfo.InvariantCulture);
+        row.IncrementQuantityCommand.RaiseCanExecuteChanged();
+        row.DecrementQuantityCommand.RaiseCanExecuteChanged();
         return row;
     }
 
@@ -118,8 +127,12 @@ public sealed class PartImportRowViewModel : ObservableObject
     {
         PartRowStatus.Failed => "Excluded",
         _ when IsSkipped => "Skipped (0)",
-        _ => string.Create(CultureInfo.InvariantCulture, $"0 nested / {_quantity}"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"Qty: {_quantity}"),
     };
+
+    public RelayCommand IncrementQuantityCommand { get; }
+
+    public RelayCommand DecrementQuantityCommand { get; }
 
     public string StatusBadge => _status switch
     {
@@ -164,7 +177,7 @@ public sealed class PartImportRowViewModel : ObservableObject
         RaiseAllStateChanged();
     }
 
-    /// <summary>Starts inline editing on double-click; disabled for failed rows.</summary>
+    /// <summary>Starts inline editing on click or double-click; disabled for failed rows.</summary>
     public void BeginEditQuantity()
     {
         if (IsFailed)
@@ -175,6 +188,30 @@ public sealed class PartImportRowViewModel : ObservableObject
         QuantityDraft = _quantity.ToString(CultureInfo.InvariantCulture);
         IsEditingQuantity = true;
     }
+
+    /// <summary>Sets quantity directly, clamped to <c>0..MaxQuantity</c>; ignored on failed rows.</summary>
+    public void SetQuantity(int quantity)
+    {
+        if (IsFailed)
+        {
+            return;
+        }
+
+        int clamped = Math.Clamp(quantity, 0, MaxQuantity);
+        if (clamped == _quantity && !_isEditingQuantity)
+        {
+            return;
+        }
+
+        _quantity = clamped;
+        _quantityDraft = _quantity.ToString(CultureInfo.InvariantCulture);
+        _isEditingQuantity = false;
+        RaiseAllStateChanged();
+    }
+
+    private void IncrementQuantity() => SetQuantity(_quantity + 1);
+
+    private void DecrementQuantity() => SetQuantity(_quantity - 1);
 
     /// <summary>
     /// Commits <see cref="QuantityDraft"/> when it parses as an integer in <c>0..9999</c>. Any
@@ -242,6 +279,8 @@ public sealed class PartImportRowViewModel : ObservableObject
         OnPropertyChanged(nameof(QuantityDisplay));
         OnPropertyChanged(nameof(StatusBadge));
         OnPropertyChanged(nameof(HasStatusBadge));
+        IncrementQuantityCommand.RaiseCanExecuteChanged();
+        DecrementQuantityCommand.RaiseCanExecuteChanged();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 }

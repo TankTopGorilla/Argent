@@ -38,7 +38,8 @@ public sealed record PartImportRowSnapshot(
 /// </summary>
 public sealed record ImportPartsResult(
     IReadOnlyList<SelectedPart> SelectedParts,
-    ImmutableArray<PartImportRowSnapshot> Rows)
+    ImmutableArray<PartImportRowSnapshot> Rows,
+    int AssemblyMultiplier = 1)
 {
     public ImmutableArray<string> PartFiles { get; } =
         SelectedParts.Select(part => part.Path).ToImmutableArray();

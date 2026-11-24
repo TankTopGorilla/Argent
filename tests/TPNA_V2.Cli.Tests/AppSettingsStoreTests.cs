@@ -241,4 +241,90 @@ public class AppSettingsStoreTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void Saved_parts_and_assembly_multiplier_round_trip_through_settings_file()
+    {
+        string directory = NewTempDirectory();
+        string path = Path.Combine(directory, "settings.json");
+        var settings = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            OutputDirectory: @"C:\out",
+            SavedParts: ImmutableArray.Create(
+                new SavedPartEntry(@"C:\parts\TubeA.step", 4),
+                new SavedPartEntry(@"C:\parts\TubeB.stp", 2)),
+            AssemblyMultiplier: 3);
+
+        try
+        {
+            AppSettingsStore.SaveTo(path, settings);
+            AppSettings loaded = AppSettingsStore.LoadFrom(path);
+
+            Assert.Equal(2, loaded.SavedParts.Length);
+            Assert.Equal(new SavedPartEntry(@"C:\parts\TubeA.step", 4), loaded.SavedParts[0]);
+            Assert.Equal(new SavedPartEntry(@"C:\parts\TubeB.stp", 2), loaded.SavedParts[1]);
+            Assert.Equal(3, loaded.AssemblyMultiplier);
+            Assert.Equal(settings, loaded);
+            Assert.Equal(settings.GetHashCode(), loaded.GetHashCode());
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Default_saved_parts_is_omitted_on_save_and_null_saved_parts_reads_as_default()
+    {
+        string directory = NewTempDirectory();
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "settings.json");
+
+        try
+        {
+            var settingsWithoutParts = new AppSettings(PartsDirectory: @"C:\parts", StockLengthMm: 6500);
+            AppSettingsStore.SaveTo(path, settingsWithoutParts);
+
+            string json = File.ReadAllText(path);
+            Assert.DoesNotContain("SavedParts", json, StringComparison.OrdinalIgnoreCase);
+
+            AppSettings reloaded = AppSettingsStore.LoadFrom(path);
+            Assert.True(reloaded.SavedParts.IsDefaultOrEmpty);
+            Assert.Equal(1, reloaded.AssemblyMultiplier);
+            Assert.Equal(settingsWithoutParts, reloaded);
+
+            File.WriteAllText(path, """{ "stockLengthMm": 7200, "savedParts": null, "assemblyMultiplier": 2 }""");
+            AppSettings fromNull = AppSettingsStore.LoadFrom(path);
+            Assert.Equal(7200, fromNull.StockLengthMm);
+            Assert.True(fromNull.SavedParts.IsDefaultOrEmpty);
+            Assert.Equal(2, fromNull.AssemblyMultiplier);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Two_settings_that_differ_in_saved_parts_or_multiplier_are_not_equal()
+    {
+        var a = new AppSettings(
+            SavedParts: ImmutableArray.Create(new SavedPartEntry(@"C:\parts\A.step", 2)),
+            AssemblyMultiplier: 1);
+        var b = new AppSettings(
+            SavedParts: ImmutableArray.Create(new SavedPartEntry(@"C:\parts\A.step", 3)),
+            AssemblyMultiplier: 1);
+        var c = new AppSettings(
+            SavedParts: ImmutableArray.Create(new SavedPartEntry(@"C:\parts\A.step", 2)),
+            AssemblyMultiplier: 2);
+        var sameAsA = new AppSettings(
+            SavedParts: ImmutableArray.Create(new SavedPartEntry(@"C:\parts\A.step", 2)),
+            AssemblyMultiplier: 1);
+
+        Assert.NotEqual(a, b);
+        Assert.NotEqual(a, c);
+        Assert.Equal(a, sameAsA);
+        Assert.Equal(a.GetHashCode(), sameAsA.GetHashCode());
+    }
 }

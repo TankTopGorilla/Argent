@@ -69,7 +69,9 @@ public sealed class ImportPartsViewModelTests
     private static ImportPartsViewModel CreateVm(
         Func<IReadOnlyList<string>?> pickFiles,
         Func<string, PartRecognitionInfo>? recognizeOne = null,
-        Func<string, PartPreviewOutcome>? previewOne = null)
+        Func<string, PartPreviewOutcome>? previewOne = null,
+        Func<string?>? pickFolder = null,
+        Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null)
     {
         Func<string, PartRecognitionInfo> rec = recognizeOne ?? (_ => Ready());
         Func<string, PartPreviewOutcome> prev = previewOne ?? (p => SamplePreview(Path.GetFileNameWithoutExtension(p)));
@@ -78,7 +80,9 @@ public sealed class ImportPartsViewModelTests
             pickFiles,
             (paths, _) => Task.FromResult<IReadOnlyList<PartRecognitionInfo>>(paths.Select(rec).ToArray()),
             (path, _) => Task.FromResult(prev(path)),
-            uiContext: null);
+            uiContext: null,
+            pickFolder: pickFolder,
+            importBomQuantities: importBomQuantities);
     }
 
     // ---------------------------------------------------------------- 1. selection order
@@ -434,6 +438,176 @@ public sealed class ImportPartsViewModelTests
         Assert.Equal(1, bodyCount);
         Assert.Equal(12, triangleCount);
         Assert.True(nonWhitePixels > 0, "ImportPartsWindow render was blank");
+    }
+
+    // ---------------------------------------------------------------- 10. Phase 3B UX upgrades
+
+    [Fact]
+    public async Task Quantity_display_uses_clear_qty_wording_and_steppers_clamp_and_disable_on_failed()
+    {
+        using ImportPartsViewModel vm = CreateVm(
+            () => new[] { @"C:\cad\Good.step", @"C:\cad\Bad.step" },
+            recognizeOne: path => path.EndsWith("Bad.step", StringComparison.OrdinalIgnoreCase)
+                ? Failed("broken")
+                : Ready());
+
+        await vm.AddFilesCommand.ExecuteAsync();
+
+        PartImportRowViewModel good = vm.Rows[0];
+        PartImportRowViewModel bad = vm.Rows[1];
+
+        Assert.Equal("Qty: 1", good.QuantityDisplay);
+        Assert.Equal("Excluded", bad.QuantityDisplay);
+        Assert.False(bad.IncrementQuantityCommand.CanExecute(null));
+        Assert.False(bad.DecrementQuantityCommand.CanExecute(null));
+
+        Assert.True(good.IncrementQuantityCommand.CanExecute(null));
+        good.IncrementQuantityCommand.Execute(null);
+        Assert.Equal(2, good.Quantity);
+        Assert.Equal("Qty: 2", good.QuantityDisplay);
+
+        good.DecrementQuantityCommand.Execute(null);
+        good.DecrementQuantityCommand.Execute(null);
+        Assert.Equal(0, good.Quantity);
+        Assert.True(good.IsSkipped);
+        Assert.Equal("Skipped (0)", good.QuantityDisplay);
+        Assert.False(good.DecrementQuantityCommand.CanExecute(null));
+
+        // Clamp at upper bound MaxQuantity.
+        good.SetQuantity(PartImportRowViewModel.MaxQuantity + 50);
+        Assert.Equal(PartImportRowViewModel.MaxQuantity, good.Quantity);
+        Assert.False(good.IncrementQuantityCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task AddPathsAsync_expands_folders_recursively_for_cad_files_and_ignores_other_extensions()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-import-paths-" + Guid.NewGuid().ToString("N"));
+        string subDir = Path.Combine(tempDir, "nested");
+        Directory.CreateDirectory(subDir);
+        try
+        {
+            string stepFile = Path.Combine(tempDir, "Alpha.step");
+            string igesFile = Path.Combine(subDir, "Beta.igs");
+            string textFile = Path.Combine(subDir, "readme.txt");
+            File.WriteAllText(stepFile, string.Empty);
+            File.WriteAllText(igesFile, string.Empty);
+            File.WriteAllText(textFile, string.Empty);
+
+            using ImportPartsViewModel vm = CreateVm(() => null, pickFolder: () => tempDir);
+
+            await vm.AddFolderCommand.ExecuteAsync();
+
+            Assert.Equal(2, vm.Rows.Count);
+            Assert.Equal(new[] { "Alpha", "Beta" }, vm.Rows.Select(r => r.Stem).ToArray());
+
+            // Dragging an individual CAD file plus a non-CAD file adds only the CAD file.
+            await vm.AddPathsAsync(new[] { @"C:\drop\Gamma.stp", @"C:\drop\notes.pdf" });
+            Assert.Equal(3, vm.Rows.Count);
+            Assert.Equal("Gamma", vm.Rows[2].Stem);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SearchText_and_SelectedProfileFilter_filter_FilteredRows_without_mutating_Rows()
+    {
+        using ImportPartsViewModel vm = CreateVm(
+            () => new[] { @"C:\cad\BeamA.step", @"C:\cad\PostB.step", @"C:\cad\BeamC.step" },
+            recognizeOne: path => path.EndsWith("PostB.step", StringComparison.OrdinalIgnoreCase)
+                ? Ready("RoundTube 60x3", 1200)
+                : Ready("RectangularTube 40x40x4", 860));
+
+        await vm.AddFilesCommand.ExecuteAsync();
+
+        Assert.Equal(3, vm.Rows.Count);
+        Assert.Equal(3, vm.FilteredRows.Count);
+        Assert.Equal(
+            new[] { ImportPartsViewModel.AllProfilesFilter, "RectangularTube 40x40x4", "RoundTube 60x3" },
+            vm.ProfileFilters.ToArray());
+
+        vm.SelectedProfileFilter = "RoundTube 60x3";
+        Assert.Single(vm.FilteredRows);
+        Assert.Equal("PostB", vm.FilteredRows[0].Stem);
+        Assert.Equal(3, vm.Rows.Count);
+
+        vm.SelectedProfileFilter = ImportPartsViewModel.AllProfilesFilter;
+        vm.SearchText = "beam";
+        Assert.Equal(new[] { "BeamA", "BeamC" }, vm.FilteredRows.Select(r => r.Stem).ToArray());
+        Assert.Equal(3, vm.Rows.Count);
+
+        vm.SearchText = string.Empty;
+        Assert.Equal(3, vm.FilteredRows.Count);
+    }
+
+    [Fact]
+    public async Task AssemblyMultiplier_scales_total_pieces_and_confirmed_quantities_while_preserving_per_assembly_snapshot()
+    {
+        using ImportPartsViewModel vm = CreateVm(() => new[] { @"C:\cad\A.step", @"C:\cad\B.step", @"C:\cad\C.step" });
+        await vm.AddFilesCommand.ExecuteAsync();
+
+        SetQuantity(vm.Rows[0], "3");
+        SetQuantity(vm.Rows[1], "2");
+        SetQuantity(vm.Rows[2], "0");
+
+        vm.AssemblyMultiplier = 0;
+        Assert.Equal(1, vm.AssemblyMultiplier);
+
+        vm.AssemblyMultiplier = 4;
+        Assert.Equal(4, vm.AssemblyMultiplier);
+        Assert.Equal(20, vm.TotalActivePieces);
+
+        vm.ConfirmCommand.Execute(null);
+
+        Assert.NotNull(vm.Result);
+        Assert.Equal(4, vm.Result.AssemblyMultiplier);
+        Assert.Equal(2, vm.Result.SelectedParts.Count);
+        Assert.Equal(12, vm.Result.SelectedParts.Single(p => p.Id == "A").Quantity);
+        Assert.Equal(8, vm.Result.SelectedParts.Single(p => p.Id == "B").Quantity);
+        Assert.Equal(20, vm.Result.TotalPieces);
+
+        // Snapshot keeps per-assembly quantities so re-opening doesn't double-multiply.
+        Assert.Equal(3, vm.Result.Rows.Single(r => r.Stem == "A").Quantity);
+        Assert.Equal(2, vm.Result.Rows.Single(r => r.Stem == "B").Quantity);
+        Assert.Equal(0, vm.Result.Rows.Single(r => r.Stem == "C").Quantity);
+    }
+
+    [Fact]
+    public async Task ImportBomCommand_applies_quantities_case_insensitively_to_ready_rows_and_sets_status()
+    {
+        var bom = new Dictionary<string, int>
+        {
+            ["parta"] = 6,
+            ["PARTB"] = 0,
+            ["BadPart"] = 5,
+            ["Unknown"] = 9,
+        };
+
+        using ImportPartsViewModel vm = CreateVm(
+            () => new[] { @"C:\cad\PartA.step", @"C:\cad\PartB.step", @"C:\cad\PartC.step", @"C:\cad\BadPart.step" },
+            recognizeOne: path => path.EndsWith("BadPart.step", StringComparison.OrdinalIgnoreCase)
+                ? Failed("not cuttable")
+                : Ready(),
+            importBomQuantities: () => bom);
+
+        await vm.AddFilesCommand.ExecuteAsync();
+
+        Assert.True(vm.ImportBomCommand.CanExecute(null));
+        vm.ImportBomCommand.Execute(null);
+
+        Assert.Equal(6, vm.Rows[0].Quantity);
+        Assert.Equal(0, vm.Rows[1].Quantity);
+        Assert.True(vm.Rows[1].IsSkipped);
+        Assert.Equal(1, vm.Rows[2].Quantity);
+        Assert.Equal(1, vm.Rows[3].Quantity); // failed row untouched
+        Assert.Equal("Applied BOM to 2 of 3 parts", vm.BomStatusMessage);
+        Assert.True(vm.HasBomStatus);
     }
 
     private static void SetQuantity(PartImportRowViewModel row, string text)

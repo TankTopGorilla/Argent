@@ -131,6 +131,57 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.Equal(2, shell.Preview.Scene!.Index);
     }
 
+    [Fact]
+    public void Active_nav_rail_flags_track_current_screen_and_notify_changes()
+    {
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        var shell = new ShellViewModel(
+            () => @"C:\picked\export",
+            runner: (_, _, _) => throw new InvalidOperationException("unused"),
+            settingsPath: settingsPath);
+
+        var changed = new System.Collections.Generic.List<string>();
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                changed.Add(args.PropertyName);
+            }
+        };
+
+        Assert.True(shell.IsSetupActive);
+        Assert.False(shell.IsResultsActive);
+        Assert.False(shell.IsPreviewActive);
+        Assert.False(shell.IsExportActive);
+
+        shell.ShowResultsCommand.Execute(null);
+        Assert.False(shell.IsSetupActive);
+        Assert.True(shell.IsResultsActive);
+        Assert.False(shell.IsPreviewActive);
+        Assert.False(shell.IsExportActive);
+        Assert.Contains(nameof(ShellViewModel.IsResultsActive), changed);
+
+        shell.ShowPreviewCommand.Execute(null);
+        Assert.False(shell.IsSetupActive);
+        Assert.False(shell.IsResultsActive);
+        Assert.True(shell.IsPreviewActive);
+        Assert.False(shell.IsExportActive);
+
+        shell.ShowExportCommand.Execute(null);
+        Assert.False(shell.IsSetupActive);
+        Assert.False(shell.IsResultsActive);
+        Assert.False(shell.IsPreviewActive);
+        Assert.True(shell.IsExportActive);
+
+        Assert.True(shell.Export.BrowseOutputCommand.CanExecute(null));
+        shell.Export.BrowseOutputCommand.Execute(null);
+        Assert.Equal(@"C:\picked\export", shell.Export.OutputDirectory);
+
+        shell.ShowSetupCommand.Execute(null);
+        Assert.True(shell.IsSetupActive);
+        Assert.False(shell.IsExportActive);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

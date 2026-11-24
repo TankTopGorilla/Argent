@@ -29,6 +29,21 @@
                     </Trigger>
                 </Style.Triggers>
             </Style>
+            <Style x:Key="SecondaryButton" TargetType="Button">
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -57,6 +72,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
                                  Height="32"
@@ -67,15 +83,15 @@
                                  Foreground="{StaticResource TextPrimaryBrush}"
                                  CaretBrush="{StaticResource TextPrimaryBrush}" />
                         <Button Grid.Column="1"
+                                Content="Browse…"
+                                Command="{Binding BrowseOutputCommand}"
+                                Margin="12,0,0,0"
+                                Style="{StaticResource SecondaryButton}" />
+                        <Button Grid.Column="2"
                                 Content="Open folder"
                                 Command="{Binding OpenFolderCommand}"
-                                Height="32"
-                                Padding="14,0"
-                                Margin="12,0,0,0"
-                                Background="{StaticResource ControlBrush}"
-                                Foreground="{StaticResource TextSecondaryBrush}"
-                                BorderBrush="{StaticResource HairlineStrongBrush}"
-                                Cursor="Hand" />
+                                Margin="8,0,0,0"
+                                Style="{StaticResource SecondaryButton}" />
                     </Grid>
 
                     <StackPanel Orientation="Horizontal" Margin="0,16,0,0">

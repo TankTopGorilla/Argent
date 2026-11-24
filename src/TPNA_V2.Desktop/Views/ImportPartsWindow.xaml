@@ -8,6 +8,9 @@
         MinWidth="760"
         MinHeight="500"
         WindowStartupLocation="CenterOwner"
+        AllowDrop="True"
+        DragOver="Window_OnDragOver"
+        Drop="Window_OnDrop"
         TextOptions.TextFormattingMode="Display"
         Background="{DynamicResource SurfaceBrush}">
     <!-- DynamicResource on the root start tag because WPF parses it before <Window.Resources>.
@@ -62,6 +65,31 @@
                 <Setter Property="Background" Value="{StaticResource AccentBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="HeaderSecondaryButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="FontSize" Value="12" />
+            </Style>
+
+            <Style x:Key="QuantityStepperButton" TargetType="Button">
+                <Setter Property="Width" Value="24" />
+                <Setter Property="Height" Value="24" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Style.Triggers>
                     <Trigger Property="IsEnabled" Value="False">
@@ -167,7 +195,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Header: + button top-left, title right -->
+        <!-- Header: + / Add folder / Import BOM top-left, title right -->
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -181,7 +209,17 @@
                         AutomationProperties.Name="Add part files"
                         ToolTip="Add STEP or IGES part files (multi-select)"
                         Style="{StaticResource AddPartButton}" />
-                <TextBlock Text="Add parts · double-click quantity to edit · 0 skips"
+                <Button Content="Add folder…"
+                        Command="{Binding AddFolderCommand}"
+                        ToolTip="Scan a folder recursively for STEP and IGES parts"
+                        Style="{StaticResource HeaderSecondaryButton}"
+                        Margin="8,0,0,0" />
+                <Button Content="Import BOM…"
+                        Command="{Binding ImportBomCommand}"
+                        ToolTip="Apply quantities from a BOM file to matching parts"
+                        Style="{StaticResource HeaderSecondaryButton}"
+                        Margin="8,0,0,0" />
+                <TextBlock Text="Click quantity to edit · 0 skips · drop files or folders"
                            FontSize="12"
                            Foreground="{StaticResource TextMutedBrush}"
                            VerticalAlignment="Center"
@@ -199,11 +237,11 @@
         <!-- Main split: left part list, right 3D preview -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="340" />
+                <ColumnDefinition Width="360" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left pane: parts list -->
+            <!-- Left pane: search/filter + parts list -->
             <Border Grid.Column="0"
                     Background="{StaticResource PanelSunkenBrush}"
                     BorderBrush="{StaticResource HairlineBrush}"
@@ -211,14 +249,61 @@
                     CornerRadius="8"
                     Padding="10"
                     Margin="0,0,14,0">
-                <ListBox x:Name="PartsList"
-                         ItemsSource="{Binding Rows}"
-                         SelectedItem="{Binding SelectedRow}"
-                         Background="{StaticResource PanelSunkenBrush}"
-                         BorderThickness="0"
-                         HorizontalContentAlignment="Stretch"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         PreviewKeyDown="PartsList_OnPreviewKeyDown">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 Height="28"
+                                 Padding="8,2"
+                                 VerticalContentAlignment="Center"
+                                 Background="{StaticResource PanelBrush}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 CaretBrush="{StaticResource TextPrimaryBrush}"
+                                 BorderBrush="{StaticResource HairlineStrongBrush}"
+                                 ToolTip="Filter parts by name or profile" />
+                        <TextBlock Text="Search parts…"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,0,0"
+                                   IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SearchText}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+
+                    <ComboBox Grid.Row="1"
+                              ItemsSource="{Binding ProfileFilters}"
+                              SelectedItem="{Binding SelectedProfileFilter}"
+                              Height="28"
+                              Margin="0,0,0,8"
+                              Foreground="{StaticResource TextPrimaryBrush}"
+                              Background="{StaticResource PanelBrush}"
+                              BorderBrush="{StaticResource HairlineStrongBrush}"
+                              ToolTip="Filter by recognized profile" />
+
+                    <ListBox x:Name="PartsList"
+                             Grid.Row="2"
+                             ItemsSource="{Binding FilteredRows}"
+                             SelectedItem="{Binding SelectedRow}"
+                             Background="{StaticResource PanelSunkenBrush}"
+                             BorderThickness="0"
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             PreviewKeyDown="PartsList_OnPreviewKeyDown">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
                             <Setter Property="Padding" Value="0" />
@@ -288,38 +373,51 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
-                                        <!-- Double-click quantity to switch into inline edit mode -->
-                                        <Border Grid.Column="0"
-                                                Background="{StaticResource PanelSunkenBrush}"
-                                                BorderBrush="{StaticResource HairlineBrush}"
-                                                BorderThickness="1"
-                                                CornerRadius="4"
-                                                Padding="8,3"
-                                                HorizontalAlignment="Left"
-                                                Cursor="Hand"
-                                                ToolTip="Double-click to edit quantity (0 = skip)"
-                                                Visibility="{Binding IsNotEditingQuantity, Converter={StaticResource BoolToVisibility}}"
-                                                MouseLeftButtonDown="QuantityDisplay_OnMouseLeftButtonDown">
-                                            <TextBlock Text="{Binding QuantityDisplay}"
-                                                       Style="{StaticResource RowQuantityText}" />
-                                        </Border>
+                                        <!-- Compact steppers + click/double-click quantity pill for inline edit -->
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="−"
+                                                    AutomationProperties.Name="Decrease quantity"
+                                                    ToolTip="Decrease quantity"
+                                                    Command="{Binding DecrementQuantityCommand}"
+                                                    Style="{StaticResource QuantityStepperButton}"
+                                                    Margin="0,0,4,0" />
 
-                                        <TextBox Grid.Column="0"
-                                                 Text="{Binding QuantityDraft, UpdateSourceTrigger=PropertyChanged}"
-                                                 Visibility="{Binding IsEditingQuantity, Converter={StaticResource BoolToVisibility}}"
-                                                 Width="96"
-                                                 Height="26"
-                                                 Padding="6,2"
-                                                 VerticalContentAlignment="Center"
-                                                 HorizontalAlignment="Left"
-                                                 Background="{StaticResource PanelBrush}"
-                                                 Foreground="{StaticResource TextPrimaryBrush}"
-                                                 CaretBrush="{StaticResource TextPrimaryBrush}"
-                                                 BorderBrush="{StaticResource FocusRingBrush}"
-                                                 BorderThickness="2"
-                                                 IsVisibleChanged="QuantityEditor_OnIsVisibleChanged"
-                                                 KeyDown="QuantityEditor_OnKeyDown"
-                                                 LostFocus="QuantityEditor_OnLostFocus" />
+                                            <Border Background="{StaticResource PanelSunkenBrush}"
+                                                    BorderBrush="{StaticResource HairlineBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="4"
+                                                    Padding="8,3"
+                                                    VerticalAlignment="Center"
+                                                    Cursor="Hand"
+                                                    ToolTip="Click or double-click to edit quantity (0 = skip)"
+                                                    Visibility="{Binding IsNotEditingQuantity, Converter={StaticResource BoolToVisibility}}"
+                                                    MouseLeftButtonDown="QuantityDisplay_OnMouseLeftButtonDown">
+                                                <TextBlock Text="{Binding QuantityDisplay}"
+                                                           Style="{StaticResource RowQuantityText}" />
+                                            </Border>
+
+                                            <TextBox Text="{Binding QuantityDraft, UpdateSourceTrigger=PropertyChanged}"
+                                                     Visibility="{Binding IsEditingQuantity, Converter={StaticResource BoolToVisibility}}"
+                                                     Width="72"
+                                                     Height="26"
+                                                     Padding="6,2"
+                                                     VerticalContentAlignment="Center"
+                                                     Background="{StaticResource PanelBrush}"
+                                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                                     CaretBrush="{StaticResource TextPrimaryBrush}"
+                                                     BorderBrush="{StaticResource FocusRingBrush}"
+                                                     BorderThickness="2"
+                                                     IsVisibleChanged="QuantityEditor_OnIsVisibleChanged"
+                                                     KeyDown="QuantityEditor_OnKeyDown"
+                                                     LostFocus="QuantityEditor_OnLostFocus" />
+
+                                            <Button Content="+"
+                                                    AutomationProperties.Name="Increase quantity"
+                                                    ToolTip="Increase quantity"
+                                                    Command="{Binding IncrementQuantityCommand}"
+                                                    Style="{StaticResource QuantityStepperButton}"
+                                                    Margin="4,0,0,0" />
+                                        </StackPanel>
 
                                         <Border Grid.Column="1"
                                                 Style="{StaticResource RowBadgeBorder}"
@@ -333,7 +431,8 @@
                             </Border>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
-                </ListBox>
+                    </ListBox>
+                </Grid>
             </Border>
 
             <!-- Right pane: 3D preview of the selected part -->
@@ -407,22 +506,49 @@
             </Border>
         </Grid>
 
-        <!-- Footer: summary/hint left, Cancel + OK right -->
+        <!-- Footer: summary/hint left, Assemblies multiplier, Cancel + OK right -->
         <Grid Grid.Row="2" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0"
-                       Text="{Binding ConfirmHint}"
-                       FontSize="12"
-                       Foreground="{StaticResource TextSecondaryBrush}"
-                       VerticalAlignment="Center"
-                       TextWrapping="Wrap"
-                       Margin="0,0,16,0" />
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Text="{Binding ConfirmHint}"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="{Binding BomStatusMessage}"
+                           Visibility="{Binding HasBomStatus, Converter={StaticResource BoolToVisibility}}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,2,0,0" />
+            </StackPanel>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Margin="0,0,16,0">
+                <TextBlock Text="Assemblies ×"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,6,0" />
+                <TextBox Text="{Binding AssemblyMultiplier, UpdateSourceTrigger=PropertyChanged}"
+                         Width="54"
+                         Height="28"
+                         Padding="6,2"
+                         VerticalContentAlignment="Center"
+                         Background="{StaticResource PanelBrush}"
+                         Foreground="{StaticResource TextPrimaryBrush}"
+                         CaretBrush="{StaticResource TextPrimaryBrush}"
+                         BorderBrush="{StaticResource HairlineStrongBrush}"
+                         ToolTip="Multiply every active part quantity by this number of assemblies" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
                 <Button Content="Cancel"
                         Command="{Binding CancelCommand}"
                         IsCancel="True"

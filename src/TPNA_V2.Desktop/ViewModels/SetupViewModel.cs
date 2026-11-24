@@ -29,6 +29,8 @@ public sealed class SetupViewModel : ObservableObject
     private readonly Func<string?> _pickFolder;
     private readonly Action<AppSettings>? _persist;
     private readonly Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? _importParts;
+    private readonly Action? _saveJob;
+    private readonly Action? _openJob;
 
     private string _partsDirectory;
     private ImportPartsResult? _importedParts;
@@ -43,6 +45,7 @@ public sealed class SetupViewModel : ObservableObject
     private bool _previewMesh;
     private bool _isRunning;
     private RecentJob[] _recentJobs;
+    private RecentJob[] _recentJobItems;
     private readonly ObservableCollection<StockRowViewModel> _stockRows;
     private readonly HashSet<StockRowViewModel> _subscribedRows = new(ReferenceEqualityComparer.Instance);
 
@@ -55,11 +58,15 @@ public sealed class SetupViewModel : ObservableObject
         Func<string?> pickFolder,
         AppSettings defaults,
         Action<AppSettings>? persist = null,
-        Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null)
+        Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
+        Action? saveJob = null,
+        Action? openJob = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _persist = persist;
         _importParts = importParts;
+        _saveJob = saveJob;
+        _openJob = openJob;
 
         _partsDirectory = defaults.PartsDirectory;
         _outputDirectory = defaults.OutputDirectory;
@@ -71,8 +78,10 @@ public sealed class SetupViewModel : ObservableObject
         _strategy = defaults.Strategy;
         _allowCommonCuts = defaults.CommonCuts;
         _previewMesh = defaults.PreviewMesh;
-        _recentJobs = defaults.RecentJobs;
+        _recentJobs = defaults.RecentJobs ?? Array.Empty<RecentJob>();
+        _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
         _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
+        _importedParts = RestoreImportedParts(defaults.SavedParts, defaults.AssemblyMultiplier);
 
         // Every row, however it arrives (a settings file, the Add button, a caller editing the
         // collection directly), is watched for field changes and re-validated when the set changes.
@@ -90,11 +99,20 @@ public sealed class SetupViewModel : ObservableObject
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         AddStockRowCommand = new RelayCommand(AddStockRow);
         RemoveStockRowCommand = new RelayCommand(RemoveStockRow, parameter => parameter is StockRowViewModel);
+        LoadRecentJobCommand = new RelayCommand(LoadRecentJob, parameter => parameter is RecentJob);
+        SaveJobCommand = new RelayCommand(ExecuteSaveJob, () => !IsRunning && (_saveJob is not null || SaveJobRequested is not null));
+        OpenJobCommand = new RelayCommand(ExecuteOpenJob, () => !IsRunning && (_openJob is not null || OpenJobRequested is not null));
         RunCommand = new RelayCommand(ExecuteRun, () => CanRun);
     }
 
     /// <summary>Raised with a fully built <see cref="PrototypeOptions"/> when Run is pressed.</summary>
     public event EventHandler<PrototypeOptions>? RunRequested;
+
+    /// <summary>Raised when the operator clicks "Save job…".</summary>
+    public event EventHandler? SaveJobRequested;
+
+    /// <summary>Raised when the operator clicks "Open job…".</summary>
+    public event EventHandler? OpenJobRequested;
 
     public string PartsDirectory
     {
@@ -125,6 +143,11 @@ public sealed class SetupViewModel : ObservableObject
                 string text = string.Create(
                     CultureInfo.InvariantCulture,
                     $"{active} {(active == 1 ? "part" : "parts")} · {pieces} {(pieces == 1 ? "piece" : "pieces")}");
+                if (imported.AssemblyMultiplier > 1)
+                {
+                    text = string.Create(CultureInfo.InvariantCulture, $"{text} (×{imported.AssemblyMultiplier})");
+                }
+
                 return skipped > 0
                     ? string.Create(CultureInfo.InvariantCulture, $"{text} ({skipped} skipped)")
                     : text;
@@ -313,6 +336,11 @@ public sealed class SetupViewModel : ObservableObject
 
     public bool CanRun => !IsRunning && IsValid && HasPaths();
 
+    /// <summary>Remembered runs, newest first, for the Recent jobs card.</summary>
+    public IReadOnlyList<RecentJob> RecentJobItems => _recentJobItems;
+
+    public bool HasRecentJobs => _recentJobItems.Length > 0;
+
     public RelayCommand ImportPartsCommand { get; }
 
     public RelayCommand BrowsePartsCommand { get; }
@@ -323,6 +351,13 @@ public sealed class SetupViewModel : ObservableObject
 
     /// <summary>Removes the row passed as the command parameter; disabled for a non-row argument.</summary>
     public RelayCommand RemoveStockRowCommand { get; }
+
+    /// <summary>Loads a recent job's parts folder and clears any prior per-file import selection.</summary>
+    public RelayCommand LoadRecentJobCommand { get; }
+
+    public RelayCommand SaveJobCommand { get; }
+
+    public RelayCommand OpenJobCommand { get; }
 
     public RelayCommand RunCommand { get; }
 
@@ -485,22 +520,52 @@ public sealed class SetupViewModel : ObservableObject
         RunRequested?.Invoke(this, BuildOptions());
     }
 
+    private void LoadRecentJob(object? parameter)
+    {
+        if (parameter is not RecentJob job || string.IsNullOrWhiteSpace(job.PartsDirectory))
+        {
+            return;
+        }
+
+        _importedParts = null;
+        OnPropertyChanged(nameof(HasImportedParts));
+        if (!string.Equals(_partsDirectory, job.PartsDirectory, StringComparison.Ordinal))
+        {
+            _partsDirectory = job.PartsDirectory;
+            OnPropertyChanged(nameof(PartsDirectory));
+        }
+
+        OnPropertyChanged(nameof(PartsSummary));
+        RaiseRunStateChanged();
+    }
+
+    private void ExecuteSaveJob()
+    {
+        _saveJob?.Invoke();
+        SaveJobRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ExecuteOpenJob()
+    {
+        _openJob?.Invoke();
+        OpenJobRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>
     /// Remembers a completed run. The stock count is only known after nesting, so it is the
     /// shell that calls this once a run has returned a result.
     /// </summary>
     public void RecordCompletedRun(int stockCount)
     {
-        if (_persist is null)
-        {
-            return;
-        }
-
         AppSettings next = Snapshot().WithRecentJob(
             new RecentJob(DateTimeOffset.Now, PartsDirectory, stockCount));
 
         _recentJobs = next.RecentJobs;
-        _persist(next);
+        _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
+        OnPropertyChanged(nameof(RecentJobItems));
+        OnPropertyChanged(nameof(HasRecentJobs));
+
+        _persist?.Invoke(next);
     }
 
     /// <summary>The settings file view of the fields, carrying the history the session loaded.</summary>
@@ -516,10 +581,139 @@ public sealed class SetupViewModel : ObservableObject
         CommonCuts: AllowCommonCuts,
         StockBatches: RackBatches(),
         RemnantThresholdMm: RemnantThresholdMm,
-        PreviewMesh: PreviewMesh)
+        PreviewMesh: PreviewMesh,
+        SavedParts: SavedPartsSnapshot(),
+        AssemblyMultiplier: _importedParts?.AssemblyMultiplier ?? 1)
     {
         RecentJobs = _recentJobs,
     };
+
+    /// <summary>Builds a portable <see cref="JobDocument"/> for saving to a <c>.tpna</c> file.</summary>
+    public JobDocument ToJobDocument() => new(
+        Version: JobDocument.CurrentVersion,
+        PartsDirectory: PartsDirectory,
+        OutputDirectory: OutputDirectory,
+        Parts: SavedPartsSnapshot(),
+        AssemblyMultiplier: _importedParts?.AssemblyMultiplier ?? 1,
+        StockLengthMm: StockLengthMm,
+        StockBatches: RackBatches(),
+        RemnantThresholdMm: RemnantThresholdMm,
+        StartGapMm: StartGapMm,
+        InterPartGapMm: InterPartGapMm,
+        RightClampDeadzoneMm: RightClampDeadzoneMm,
+        KerfMm: KerfMm,
+        Strategy: Strategy,
+        CommonCuts: AllowCommonCuts,
+        PreviewMesh: PreviewMesh);
+
+    /// <summary>Loads a saved <see cref="JobDocument"/> into Setup, replacing current fields and parts.</summary>
+    public void ApplyJobDocument(JobDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        _partsDirectory = document.PartsDirectory ?? string.Empty;
+        _outputDirectory = document.OutputDirectory ?? string.Empty;
+        _startGapMm = document.StartGapMm;
+        _interPartGapMm = document.InterPartGapMm;
+        _rightClampDeadzoneMm = document.RightClampDeadzoneMm;
+        _kerfMm = document.KerfMm;
+        _remnantThresholdMm = document.RemnantThresholdMm;
+        _strategy = document.Strategy;
+        _allowCommonCuts = document.CommonCuts;
+        _previewMesh = document.PreviewMesh;
+        _importedParts = RestoreImportedParts(document.Parts, document.AssemblyMultiplier);
+
+        _stockRows.Clear();
+        if (document.StockBatches.IsDefaultOrEmpty)
+        {
+            _stockRows.Add(new StockRowViewModel(document.StockLengthMm, int.MaxValue));
+        }
+        else
+        {
+            foreach (StockBatch batch in document.StockBatches)
+            {
+                _stockRows.Add(new StockRowViewModel(batch.LengthMm, batch.Count));
+            }
+        }
+
+        OnPropertyChanged(nameof(PartsDirectory));
+        OnPropertyChanged(nameof(OutputDirectory));
+        OnPropertyChanged(nameof(HasImportedParts));
+        OnPropertyChanged(nameof(PartsSummary));
+        OnPropertyChanged(nameof(StockLengthMm));
+        OnPropertyChanged(nameof(StartGapMm));
+        OnPropertyChanged(nameof(InterPartGapMm));
+        OnPropertyChanged(nameof(RightClampDeadzoneMm));
+        OnPropertyChanged(nameof(KerfMm));
+        OnPropertyChanged(nameof(RemnantThresholdMm));
+        OnPropertyChanged(nameof(Strategy));
+        OnPropertyChanged(nameof(StrategyDescription));
+        OnPropertyChanged(nameof(AllowCommonCuts));
+        OnPropertyChanged(nameof(PreviewMesh));
+        RaiseRunStateChanged();
+    }
+
+    /// <summary>Notifies Save/Open commands after external event handlers subscribe.</summary>
+    public void RefreshJobFileCommands()
+    {
+        SaveJobCommand.RaiseCanExecuteChanged();
+        OpenJobCommand.RaiseCanExecuteChanged();
+    }
+
+    private ImmutableArray<SavedPartEntry> SavedPartsSnapshot()
+    {
+        if (_importedParts is null || _importedParts.Rows.IsDefaultOrEmpty)
+        {
+            return default;
+        }
+
+        return _importedParts.Rows
+            .Where(r => r.Status != PartRowStatus.Failed)
+            .Select(r => new SavedPartEntry(r.FilePath, r.Quantity))
+            .ToImmutableArray();
+    }
+
+    private static ImportPartsResult? RestoreImportedParts(
+        ImmutableArray<SavedPartEntry> savedParts,
+        int assemblyMultiplier)
+    {
+        if (savedParts.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        int multiplier = Math.Max(1, assemblyMultiplier);
+        var snapshots = ImmutableArray.CreateBuilder<PartImportRowSnapshot>(savedParts.Length);
+        var selected = new List<SelectedPart>(savedParts.Length);
+
+        foreach (SavedPartEntry entry in savedParts)
+        {
+            if (string.IsNullOrWhiteSpace(entry.FilePath))
+            {
+                continue;
+            }
+
+            string stem = Path.GetFileNameWithoutExtension(entry.FilePath);
+            int qty = Math.Clamp(entry.Quantity, 0, PartImportRowViewModel.MaxQuantity);
+            snapshots.Add(new PartImportRowSnapshot(
+                entry.FilePath,
+                stem,
+                PartRowStatus.Ready,
+                string.Empty,
+                null,
+                null,
+                qty));
+
+            if (qty > 0)
+            {
+                selected.Add(new SelectedPart(stem, stem, entry.FilePath, qty * multiplier));
+            }
+        }
+
+        return selected.Count > 0
+            ? new ImportPartsResult(selected, snapshots.ToImmutable(), multiplier)
+            : null;
+    }
 
     /// <summary>The exact run configuration the fields describe.</summary>
     public PrototypeOptions BuildOptions() => new(
@@ -614,6 +808,13 @@ public sealed class SetupViewModel : ObservableObject
                     "must be a finite number greater than 0.";
             }
 
+            if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Start gap + right clamp leaves no usable span on row {number} ({row.LengthMm:0.###} mm bar).");
+            }
+
             if (!row.IsUnlimited && row.Count < 1)
             {
                 return $"Stock count (row {number.ToString(CultureInfo.InvariantCulture)}) " +
@@ -646,5 +847,7 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(ValidationMessage));
         OnPropertyChanged(nameof(CanRun));
         RunCommand.RaiseCanExecuteChanged();
+        SaveJobCommand.RaiseCanExecuteChanged();
+        OpenJobCommand.RaiseCanExecuteChanged();
     }
 }
