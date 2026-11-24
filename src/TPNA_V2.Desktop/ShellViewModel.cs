@@ -20,6 +20,7 @@ public sealed class ShellViewModel : ObservableObject
     private readonly Func<string?> _pickFolder;
     private readonly PrototypeRun _runner;
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
+    private readonly Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, CancellationToken, Task<ExportRunResult>>? _configuredExportRun;
     private readonly Func<CancellationToken, Task> _generatePreview;
     private readonly string? _settingsPath;
     private readonly string? _remnantsStorePath;
@@ -39,6 +40,7 @@ public sealed class ShellViewModel : ObservableObject
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _runner = runner ?? RunWithResolvedWorker;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
+        _configuredExportRun = exportRun is null ? ExportWithOptionsAsync : null;
         _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
         _settingsPath = settingsPath;
         _remnantsStorePath = remnantsStorePath;
@@ -56,6 +58,7 @@ public sealed class ShellViewModel : ObservableObject
         Preview = CreatePreview();
         _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
+        Setup.RunAndExportRequested += OnRunAndExportRequested;
         _current = Setup;
 
         ShowSetupCommand = new RelayCommand(ShowSetup, CanNavigate);
@@ -130,11 +133,28 @@ public sealed class ShellViewModel : ObservableObject
         await StartRunAsync(options);
     }
 
-    private async Task StartRunAsync(PrototypeOptions options)
+    private async void OnRunAndExportRequested(object? sender, PrototypeOptions options)
+    {
+        await StartRunAndExportAsync(options);
+    }
+
+    internal async Task StartRunAndExportAsync(PrototypeOptions options)
+    {
+        bool succeeded = await StartRunAsync(options).ConfigureAwait(true);
+        if (!succeeded)
+        {
+            return;
+        }
+
+        await Export.ExportAsync().ConfigureAwait(true);
+        Current = Export;
+    }
+
+    private async Task<bool> StartRunAsync(PrototypeOptions options)
     {
         if (Current is RunViewModel { IsRunning: true })
         {
-            return;
+            return false;
         }
 
         Setup.IsRunning = true;
@@ -142,7 +162,8 @@ public sealed class ShellViewModel : ObservableObject
         run.Completed += OnRunCompleted;
         run.BackRequested += OnBackRequested;
         Current = run;
-        await run.RunAsync();
+        await run.RunAsync().ConfigureAwait(true);
+        return run.Result is not null && !run.HasError && !run.IsCancelled;
     }
 
     private void OnRunCompleted(object? sender, PrototypeResult result)
@@ -242,8 +263,15 @@ public sealed class ShellViewModel : ObservableObject
     /// plan.json there, and the stock STEP files land beside it. The 3D preview switch is read at
     /// export time, so turning it on and pressing Export is enough to get a mesh.
     /// </summary>
-    private async Task<ExportRunResult> ExportWithPreviewFlag(
+    private Task<ExportRunResult> ExportWithPreviewFlag(
         string outputDirectory,
+        CancellationToken cancellationToken) =>
+        ExportWithOptionsAsync(outputDirectory, ExportProtocol.FramePlusXStart, selectedStocks: null, cancellationToken);
+
+    private async Task<ExportRunResult> ExportWithOptionsAsync(
+        string outputDirectory,
+        string frameConvention,
+        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks,
         CancellationToken cancellationToken)
     {
         string planPath = Path.Combine(outputDirectory, "plan.json");
@@ -253,7 +281,9 @@ public sealed class ShellViewModel : ObservableObject
             WorkerPathResolver.Resolve(null),
             TimeSpan.FromMinutes(10),
             cancellationToken,
-            emitPreviewMesh: Setup.PreviewMesh).ConfigureAwait(false);
+            emitPreviewMesh: Setup.PreviewMesh,
+            frameConvention: frameConvention,
+            selectedStocks: selectedStocks).ConfigureAwait(false);
     }
 
     private async Task GeneratePreviewOnDemandAsync(CancellationToken cancellationToken)
@@ -299,7 +329,18 @@ public sealed class ShellViewModel : ObservableObject
 
     private ExportViewModel CreateExport(PrototypeResult? result)
     {
-        var export = new ExportViewModel(_exportRun, Setup.OutputDirectory, result, pickFolder: _pickFolder);
+        string? previousFrame = _export?.SelectedFrameConvention;
+        var export = new ExportViewModel(
+            _exportRun,
+            Setup.OutputDirectory,
+            result,
+            pickFolder: _pickFolder,
+            configuredExporter: _configuredExportRun);
+        if (!string.IsNullOrWhiteSpace(previousFrame))
+        {
+            export.SelectedFrameConvention = previousFrame;
+        }
+
         export.Exported += (_, _) => Preview.Refresh();
         return export;
     }

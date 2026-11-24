@@ -36,6 +36,22 @@ public static class ExportProtocol
 
     /// <summary>Status of a stock that produced no usable file (fail-closed).</summary>
     public const string FailedStatus = "Failed";
+
+    /// <summary>Default canonical stock frame: axis +X, origin at bar start (x in [0, L]).</summary>
+    public const string FramePlusXStart = "plus-x-start";
+
+    /// <summary>Chuck-at-origin stock frame: axis +X, shifted by -stockLengthMm (x in [-L, 0]).</summary>
+    public const string FramePlusXEnd = "plus-x-end";
+
+    /// <summary>Vertical/Z-axis CAM frame: rigid +90° rotation around -Y mapping (x, y, z) -> (-z, y, x) so bar runs along +Z from 0 to L.</summary>
+    public const string FramePlusZStart = "plus-z-start";
+
+    /// <summary>True when <paramref name="frameConvention"/> is null (default canonical) or one of the known CAM frame constants.</summary>
+    public static bool IsKnownFrameConvention(string? frameConvention) =>
+        frameConvention is null
+        || string.Equals(frameConvention, FramePlusXStart, StringComparison.Ordinal)
+        || string.Equals(frameConvention, FramePlusXEnd, StringComparison.Ordinal)
+        || string.Equals(frameConvention, FramePlusZStart, StringComparison.Ordinal);
 }
 
 /// <summary>
@@ -44,13 +60,16 @@ public static class ExportProtocol
 /// stock files (see <see cref="PreviewMeshFormat"/>). It is last and defaulted so a request written
 /// before the preview existed still parses — and still means "no mesh", which is what a bench run
 /// wants.</para>
+/// <para><see cref="FrameConvention"/> selects the exported STEP coordinate convention (null or
+/// <see cref="ExportProtocol.FramePlusXStart"/> for the canonical bar frame).</para>
 /// </summary>
 public sealed record ExportRequest(
     string ProtocolVersion,
     string CorrelationId,
     string OutputDirectory,
     ExportStockDto[] Stocks,
-    bool EmitPreviewMesh = false);
+    bool EmitPreviewMesh = false,
+    string? FrameConvention = null);
 
 /// <summary>One stock to write: its stable index/job id, the stock length the plan assumed, and its placements.</summary>
 public sealed record ExportStockDto(int Index, string JobId, double StockLengthMm, ExportItemDto[] Items);

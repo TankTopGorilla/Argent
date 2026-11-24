@@ -505,11 +505,20 @@
             </Border>
 
             <StackPanel HorizontalAlignment="Right" Margin="0,20,0,0">
-                <Button Content="Run job"
-                        Command="{Binding RunCommand}"
-                        Style="{StaticResource PrimaryButton}"
-                        HorizontalAlignment="Right"
-                        Padding="26,9" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Nest &amp; export"
+                            Command="{Binding RunAndExportCommand}"
+                            Style="{StaticResource SmallButton}"
+                            FontSize="14"
+                            FontWeight="SemiBold"
+                            Padding="22,9"
+                            Margin="0,0,10,0"
+                            ToolTip="Run nesting and immediately export STEP files" />
+                    <Button Content="Run job"
+                            Command="{Binding RunCommand}"
+                            Style="{StaticResource PrimaryButton}"
+                            Padding="26,9" />
+                </StackPanel>
                 <TextBlock Text="{Binding ValidationMessage}"
                            Foreground="{StaticResource TextMutedBrush}"
                            FontSize="12"

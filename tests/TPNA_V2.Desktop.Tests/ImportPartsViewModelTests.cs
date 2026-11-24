@@ -71,7 +71,8 @@ public sealed class ImportPartsViewModelTests
         Func<string, PartRecognitionInfo>? recognizeOne = null,
         Func<string, PartPreviewOutcome>? previewOne = null,
         Func<string?>? pickFolder = null,
-        Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null)
+        Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null,
+        Func<CancellationToken, Task<AssemblySplitResponse?>>? splitAssembly = null)
     {
         Func<string, PartRecognitionInfo> rec = recognizeOne ?? (_ => Ready());
         Func<string, PartPreviewOutcome> prev = previewOne ?? (p => SamplePreview(Path.GetFileNameWithoutExtension(p)));
@@ -82,7 +83,8 @@ public sealed class ImportPartsViewModelTests
             (path, _) => Task.FromResult(prev(path)),
             uiContext: null,
             pickFolder: pickFolder,
-            importBomQuantities: importBomQuantities);
+            importBomQuantities: importBomQuantities,
+            splitAssembly: splitAssembly);
     }
 
     // ---------------------------------------------------------------- 1. selection order
@@ -608,6 +610,80 @@ public sealed class ImportPartsViewModelTests
         Assert.Equal(1, vm.Rows[3].Quantity); // failed row untouched
         Assert.Equal("Applied BOM to 2 of 3 parts", vm.BomStatusMessage);
         Assert.True(vm.HasBomStatus);
+    }
+
+    // ---------------------------------------------------------------- 11. Phase 7B assembly split
+
+    [Fact]
+    public async Task SplitAssemblyCommand_adds_extracted_parts_with_auto_quantities_and_updates_status()
+    {
+        using ImportPartsViewModel withoutDelegate = CreateVm(() => null);
+        Assert.False(withoutDelegate.CanSplitAssembly);
+        Assert.False(withoutDelegate.SplitAssemblyCommand.CanExecute(null));
+
+        var splitResponse = new AssemblySplitResponse(
+            AssemblySplitProtocol.ProtocolVersion,
+            "corr-1",
+            Succeeded: true,
+            TotalSolids: 6,
+            Parts: new[]
+            {
+                new SplitPartDto("Leg", @"C:\asm\frame_split\Leg.step", Quantity: 4, VolumeMm3: 1000, SurfaceAreaMm2: 500, LengthApproxMm: 800),
+                new SplitPartDto("Rail", @"C:\asm\frame_split\Rail.step", Quantity: 2, VolumeMm3: 2000, SurfaceAreaMm2: 900, LengthApproxMm: 1200),
+            },
+            FailureReason: null);
+
+        using ImportPartsViewModel vm = CreateVm(
+            () => null,
+            splitAssembly: _ => Task.FromResult<AssemblySplitResponse?>(splitResponse));
+
+        Assert.True(vm.CanSplitAssembly);
+        Assert.True(vm.SplitAssemblyCommand.CanExecute(null));
+
+        await vm.SplitAssemblyCommand.ExecuteAsync();
+
+        Assert.False(vm.IsSplittingAssembly);
+        Assert.True(vm.CanSplitAssembly);
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Equal("Leg", vm.Rows[0].Stem);
+        Assert.Equal(4, vm.Rows[0].Quantity);
+        Assert.True(vm.Rows[0].IsReady);
+        Assert.Equal("Rail", vm.Rows[1].Stem);
+        Assert.Equal(2, vm.Rows[1].Quantity);
+        Assert.True(vm.Rows[1].IsReady);
+        Assert.Equal(6, vm.TotalActivePieces);
+        Assert.True(vm.HasBomStatus);
+        Assert.Equal("Split assembly: 6 solids → 2 unique parts", vm.BomStatusMessage);
+    }
+
+    [Fact]
+    public async Task SplitAssemblyCommand_reports_failure_honestly_and_ignores_cancel()
+    {
+        AssemblySplitResponse? nextResponse = null;
+        using ImportPartsViewModel vm = CreateVm(
+            () => null,
+            splitAssembly: _ => Task.FromResult(nextResponse));
+
+        // User cancelled file dialog (null response): no rows added, no error banner.
+        await vm.SplitAssemblyCommand.ExecuteAsync();
+        Assert.Empty(vm.Rows);
+        Assert.False(vm.HasBomStatus);
+        Assert.False(vm.IsSplittingAssembly);
+
+        // Worker reported failure: honest failure reason surfaced in status message.
+        nextResponse = new AssemblySplitResponse(
+            AssemblySplitProtocol.ProtocolVersion,
+            "corr-2",
+            Succeeded: false,
+            TotalSolids: 0,
+            Parts: Array.Empty<SplitPartDto>(),
+            FailureReason: "no solids found in assembly");
+
+        await vm.SplitAssemblyCommand.ExecuteAsync();
+        Assert.Empty(vm.Rows);
+        Assert.True(vm.HasBomStatus);
+        Assert.Contains("no solids found in assembly", vm.BomStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.False(vm.IsSplittingAssembly);
     }
 
     private static void SetQuantity(PartImportRowViewModel row, string text)

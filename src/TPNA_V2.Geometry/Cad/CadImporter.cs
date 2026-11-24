@@ -178,7 +178,7 @@ public static class CadImporter
     /// parsed at all (<see cref="StepReadStatus"/>) and how many roots the transfer offers,
     /// which is exactly the "not parsed" vs "parsed but empty" distinction the caller needs.
     /// </summary>
-    private static Shape? ReadStepShape(string path, out string? failure)
+    internal static Shape? ReadStepShape(string path, out string? failure)
     {
         failure = null;
         using StepReadSession session = StepReadSession.Open(path);

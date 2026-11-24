@@ -42,7 +42,9 @@ public static class ExportService
         string workerPath,
         TimeSpan timeout,
         CancellationToken cancellationToken = default,
-        bool emitPreviewMesh = false)
+        bool emitPreviewMesh = false,
+        string? frameConvention = null,
+        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = null)
     {
         // A record from an earlier run must never be mistaken for this run's output: if the
         // exchange below dies, no export.json may be left behind claiming a result set.
@@ -53,7 +55,8 @@ public static class ExportService
         DeleteStalePreview(outputDirectory);
 
         ExportPlan plan = PlanDocument.Load(planPath);
-        ExportRequest request = BuildRequest(plan, outputDirectory, emitPreviewMesh);
+        ExportRequest request = BuildRequest(
+            plan, outputDirectory, emitPreviewMesh, frameConvention, selectedStocks);
 
         var exporter = new IsolatedExporter(new ExportOptions
         {
@@ -76,30 +79,41 @@ public static class ExportService
     /// placement names a definition with an absolute source path, so the lookups here are
     /// total; a missing one would be a reader bug, not user input.
     /// </summary>
-    internal static ExportRequest BuildRequest(ExportPlan plan, string outputDirectory, bool emitPreviewMesh = false)
+    internal static ExportRequest BuildRequest(
+        ExportPlan plan,
+        string outputDirectory,
+        bool emitPreviewMesh = false,
+        string? frameConvention = null,
+        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = null)
     {
         var byDefinition = plan.Definitions.ToDictionary(d => d.Id, StringComparer.Ordinal);
 
-        ExportStockDto[] stocks = plan.Jobs
-            .SelectMany(job => job.Stocks.Select(stock => new ExportStockDto(
-                stock.Index,
-                job.Id,
-                stock.StockLengthMm > 0 ? stock.StockLengthMm : plan.StockLengthMm,
-                stock.Placements.Select(p => new ExportItemDto(
-                    p.InstanceId,
-                    byDefinition[p.DefinitionId].SourcePath!,
-                    p.StartMm,
-                    p.LengthMm,
-                    p.IsReversed,
-                    p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0)).ToArray())))
-            .ToArray();
+        IEnumerable<ExportStockDto> query = plan.Jobs
+            .SelectMany(job => job.Stocks
+                .Where(stock => selectedStocks is null || selectedStocks.Contains((job.Id, stock.Index)))
+                .Select(stock => new ExportStockDto(
+                    stock.Index,
+                    job.Id,
+                    stock.StockLengthMm > 0 ? stock.StockLengthMm : plan.StockLengthMm,
+                    stock.Placements.Select(p => new ExportItemDto(
+                        p.InstanceId,
+                        byDefinition[p.DefinitionId].SourcePath!,
+                        p.StartMm,
+                        p.LengthMm,
+                        p.IsReversed,
+                        p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0)).ToArray())));
+
+        ExportStockDto[] stocks = query.ToArray();
+        if (selectedStocks is not null && stocks.Length == 0)
+            throw new InvalidOperationException("no stocks selected for export");
 
         return new ExportRequest(
             ExportProtocol.ProtocolVersion,
             Guid.NewGuid().ToString("N"),
             outputDirectory,
             stocks,
-            emitPreviewMesh);
+            emitPreviewMesh,
+            frameConvention);
     }
 
     /// <summary>

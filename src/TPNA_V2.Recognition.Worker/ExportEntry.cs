@@ -113,7 +113,8 @@ internal static class ExportEntry
 
                 ExportStockOutcome outcome = PartExporter.WriteStock(
                     stock.Index, stock.JobId, path, items, stock.StockLengthMm,
-                    emitMesh: request.EmitPreviewMesh);
+                    emitMesh: request.EmitPreviewMesh,
+                    frameConvention: request.FrameConvention);
                 results[s] = ToWire(outcome);
 
                 if (preview is not null && !outcome.MeshBodies.IsDefaultOrEmpty)

@@ -195,7 +195,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Header: + / Add folder / Import BOM top-left, title right -->
+        <!-- Header: + / Add folder / Import BOM / Split assembly top-left, title right -->
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -219,12 +219,20 @@
                         ToolTip="Apply quantities from a BOM file to matching parts"
                         Style="{StaticResource HeaderSecondaryButton}"
                         Margin="8,0,0,0" />
-                <TextBlock Text="Click quantity to edit · 0 skips · drop files or folders"
-                           FontSize="12"
-                           Foreground="{StaticResource TextMutedBrush}"
-                           VerticalAlignment="Center"
-                           Margin="12,0,0,0" />
+                <Button Content="Split assembly…"
+                        Command="{Binding SplitAssemblyCommand}"
+                        ToolTip="Split a multi-body weldment STEP/IGES assembly into individual parts with automatic quantities"
+                        Style="{StaticResource HeaderSecondaryButton}"
+                        Margin="8,0,0,0" />
             </StackPanel>
+
+            <TextBlock Grid.Column="1"
+                       Text="Click quantity to edit · 0 skips · drop files or folders"
+                       FontSize="12"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="12,0,12,0" />
 
             <TextBlock Grid.Column="2"
                        Text="Parts to nest"

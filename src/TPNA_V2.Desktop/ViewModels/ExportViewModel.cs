@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -14,7 +16,47 @@ namespace TPNA_V2.Desktop.ViewModels;
 /// <summary>One stock's outcome, ready to render.</summary>
 public sealed record ExportStockItem(int Index, string JobId, bool Written, string Status, string Detail)
 {
-    public string Title => $"Stock {Index} · {JobId}";
+    public string Title => string.Create(CultureInfo.InvariantCulture, $"Stock {Index} · {JobId}");
+}
+
+/// <summary>One CAM coordinate-frame convention offered on the Export screen.</summary>
+public sealed record FrameConventionOption(string Key, string DisplayName);
+
+/// <summary>One stock bar from the current plan that can be selected for STEP export.</summary>
+public sealed class SelectableStockExportItem : ObservableObject
+{
+    private bool _isSelected;
+
+    public SelectableStockExportItem(string jobId, int index, string title, string meta, bool isSelected = true)
+    {
+        JobId = jobId ?? throw new ArgumentNullException(nameof(jobId));
+        Index = index;
+        Title = title ?? string.Empty;
+        Meta = meta ?? string.Empty;
+        _isSelected = isSelected;
+    }
+
+    public event EventHandler? SelectionChanged;
+
+    public string JobId { get; }
+
+    public int Index { get; }
+
+    public string Title { get; }
+
+    public string Meta { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (SetProperty(ref _isSelected, value))
+            {
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -24,12 +66,21 @@ public sealed record ExportStockItem(int Index, string JobId, bool Written, stri
 /// </summary>
 public sealed class ExportViewModel : ObservableObject
 {
+    private static readonly FrameConventionOption[] AllFrameConventions =
+    {
+        new(ExportProtocol.FramePlusXStart, "Standard (+X axis, origin at bar start)"),
+        new(ExportProtocol.FramePlusXEnd, "Chuck origin (+X axis, origin at bar end)"),
+        new(ExportProtocol.FramePlusZStart, "Vertical CAM (+Z axis, origin at start)"),
+    };
+
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exporter;
+    private readonly Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, CancellationToken, Task<ExportRunResult>>? _configuredExporter;
     private readonly Action<string> _openFolder;
     private readonly Func<string?>? _pickFolder;
     private readonly PrototypeResult? _result;
 
     private string _outputDirectory;
+    private string _selectedFrameConvention = ExportProtocol.FramePlusXStart;
     private IReadOnlyList<ExportStockItem> _stocks = Array.Empty<ExportStockItem>();
     private string _banner = string.Empty;
     private bool _isWarning;
@@ -40,20 +91,62 @@ public sealed class ExportViewModel : ObservableObject
         string outputDirectory,
         PrototypeResult? result = null,
         Action<string>? openFolder = null,
-        Func<string?>? pickFolder = null)
+        Func<string?>? pickFolder = null,
+        Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, CancellationToken, Task<ExportRunResult>>? configuredExporter = null)
     {
         _exporter = exporter ?? throw new ArgumentNullException(nameof(exporter));
+        _configuredExporter = configuredExporter;
         _outputDirectory = outputDirectory ?? string.Empty;
         _result = result;
         _openFolder = openFolder ?? OpenWithShell;
         _pickFolder = pickFolder;
 
-        ExportCommand = new AsyncRelayCommand(ExportAsync, () => HasOutputDirectory);
+        SelectableStocks = new ObservableCollection<SelectableStockExportItem>();
+        if (result is not null)
+        {
+            foreach (JobReport job in result.Jobs)
+            {
+                foreach (StockRow stock in job.Stocks)
+                {
+                    double barLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : result.Settings.StockLengthMm;
+                    int partCount = stock.Placements.Length;
+                    string title = string.Create(CultureInfo.InvariantCulture, $"Stock {stock.Index} · {job.JobId}");
+                    string meta = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{job.CrossSection} · {barLength:0.#} mm · {partCount} {(partCount == 1 ? "part" : "parts")}");
+                    var item = new SelectableStockExportItem(job.JobId, stock.Index, title, meta, isSelected: true);
+                    item.SelectionChanged += OnStockSelectionChanged;
+                    SelectableStocks.Add(item);
+                }
+            }
+        }
+
+        ExportCommand = new AsyncRelayCommand(ExportAsync, () => CanExport);
         BrowseOutputCommand = new RelayCommand(BrowseOutput, () => _pickFolder is not null);
         OpenFolderCommand = new RelayCommand(
             () => OpenFolder(),
             () => HasOutputDirectory && Directory.Exists(OutputDirectory));
+        SelectAllStocksCommand = new RelayCommand(SelectAllStocks, () => HasSelectableStocks);
+        SelectNoStocksCommand = new RelayCommand(SelectNoStocks, () => HasSelectableStocks);
     }
+
+    public IReadOnlyList<FrameConventionOption> FrameConventionOptions => AllFrameConventions;
+
+    public string SelectedFrameConvention
+    {
+        get => _selectedFrameConvention;
+        set
+        {
+            string normalized = string.IsNullOrWhiteSpace(value)
+                ? ExportProtocol.FramePlusXStart
+                : value;
+            SetProperty(ref _selectedFrameConvention, normalized);
+        }
+    }
+
+    public ObservableCollection<SelectableStockExportItem> SelectableStocks { get; }
+
+    public bool HasSelectableStocks => SelectableStocks.Count > 0;
 
     public string OutputDirectory
     {
@@ -63,6 +156,7 @@ public sealed class ExportViewModel : ObservableObject
             if (SetProperty(ref _outputDirectory, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasOutputDirectory));
+                OnPropertyChanged(nameof(CanExport));
                 ExportCommand.RaiseCanExecuteChanged();
                 OpenFolderCommand.RaiseCanExecuteChanged();
             }
@@ -70,6 +164,9 @@ public sealed class ExportViewModel : ObservableObject
     }
 
     public bool HasOutputDirectory => !string.IsNullOrWhiteSpace(OutputDirectory);
+
+    public bool CanExport =>
+        HasOutputDirectory && (!HasSelectableStocks || SelectableStocks.Any(s => s.IsSelected));
 
     /// <summary>Per-stock outcomes of the last export; empty before the first attempt.</summary>
     public IReadOnlyList<ExportStockItem> Stocks
@@ -124,6 +221,10 @@ public sealed class ExportViewModel : ObservableObject
 
     public RelayCommand OpenFolderCommand { get; }
 
+    public RelayCommand SelectAllStocksCommand { get; }
+
+    public RelayCommand SelectNoStocksCommand { get; }
+
     /// <summary>
     /// Raised after an export exchange returned a response (a partial failure still raises it: the
     /// stocks that were written have a mesh). The shell uses it to reload the 3D preview.
@@ -132,7 +233,7 @@ public sealed class ExportViewModel : ObservableObject
 
     public async Task ExportAsync()
     {
-        if (!HasOutputDirectory)
+        if (!CanExport)
         {
             return;
         }
@@ -143,7 +244,10 @@ public sealed class ExportViewModel : ObservableObject
 
         try
         {
-            ExportRunResult run = await _exporter(OutputDirectory, CancellationToken.None).ConfigureAwait(true);
+            IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = BuildSelectedStocksFilter();
+            ExportRunResult run = _configuredExporter is not null
+                ? await _configuredExporter(OutputDirectory, SelectedFrameConvention, selectedStocks, CancellationToken.None).ConfigureAwait(true)
+                : await _exporter(OutputDirectory, CancellationToken.None).ConfigureAwait(true);
             Apply(run.Response);
             Exported?.Invoke(this, EventArgs.Empty);
         }
@@ -156,6 +260,47 @@ public sealed class ExportViewModel : ObservableObject
         {
             IsExporting = false;
         }
+    }
+
+    private IReadOnlySet<(string JobId, int StockIndex)>? BuildSelectedStocksFilter()
+    {
+        if (SelectableStocks.Count == 0 || SelectableStocks.All(s => s.IsSelected))
+        {
+            return null;
+        }
+
+        var selected = new HashSet<(string JobId, int StockIndex)>();
+        foreach (SelectableStockExportItem item in SelectableStocks)
+        {
+            if (item.IsSelected)
+            {
+                selected.Add((item.JobId, item.Index));
+            }
+        }
+
+        return selected;
+    }
+
+    private void SelectAllStocks()
+    {
+        foreach (SelectableStockExportItem item in SelectableStocks)
+        {
+            item.IsSelected = true;
+        }
+    }
+
+    private void SelectNoStocks()
+    {
+        foreach (SelectableStockExportItem item in SelectableStocks)
+        {
+            item.IsSelected = false;
+        }
+    }
+
+    private void OnStockSelectionChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(CanExport));
+        ExportCommand.RaiseCanExecuteChanged();
     }
 
     private void Apply(ExportResponse response)

@@ -18,7 +18,7 @@ public static class ExportCommand
 {
     private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--plan", "--out", "--worker", "--timeout", "--preview-mesh", "--help",
+        "--plan", "--out", "--worker", "--timeout", "--preview-mesh", "--frame", "--stock", "--help",
     };
 
     /// <summary>
@@ -55,7 +55,9 @@ public static class ExportCommand
                 out string outputDirectory,
                 out string? workerPath,
                 out TimeSpan timeout,
-                out bool previewMesh);
+                out bool previewMesh,
+                out string? frameConvention,
+                out IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks);
 
             ExportRunResult run = await ExportService.RunAsync(
                 planPath,
@@ -63,7 +65,9 @@ public static class ExportCommand
                 WorkerPathResolver.Resolve(workerPath),
                 timeout,
                 cancellationToken,
-                emitPreviewMesh: previewMesh).ConfigureAwait(false);
+                emitPreviewMesh: previewMesh,
+                frameConvention: frameConvention,
+                selectedStocks: selectedStocks).ConfigureAwait(false);
 
             int written = run.Response.Results.Count(r =>
                 string.Equals(r.Status, ExportProtocol.WrittenStatus, StringComparison.Ordinal));
@@ -87,15 +91,18 @@ public static class ExportCommand
         }
     }
 
-    private static void Parse(
+    internal static void Parse(
         string[] args,
         out string planPath,
         out string outputDirectory,
         out string? workerPath,
         out TimeSpan timeout,
-        out bool previewMesh)
+        out bool previewMesh,
+        out string? frameConvention,
+        out IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<(string JobId, int StockIndex)>? stocks = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -114,7 +121,16 @@ public static class ExportCommand
             if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                 throw new ArgumentException($"option '{key}' needs a value");
 
-            values[key] = args[++i];
+            string val = args[++i];
+            if (string.Equals(key, "--stock", StringComparison.OrdinalIgnoreCase))
+            {
+                stocks ??= new HashSet<(string JobId, int StockIndex)>();
+                stocks.Add(ParseStockSelector(val));
+            }
+            else
+            {
+                values[key] = val;
+            }
         }
 
         string Required(string name) =>
@@ -127,9 +143,48 @@ public static class ExportCommand
         workerPath = values.TryGetValue("--worker", out string? w) ? w : null;
         previewMesh = values.ContainsKey("--preview-mesh");
 
+        if (values.TryGetValue("--frame", out string? rawFrame))
+        {
+            frameConvention = NormalizeFrameConvention(rawFrame);
+        }
+        else
+        {
+            frameConvention = null;
+        }
+
+        selectedStocks = stocks;
+
         timeout = values.TryGetValue("--timeout", out string? t)
             ? TimeSpan.FromSeconds(double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture))
             : TimeSpan.FromMinutes(10);
+    }
+
+    private static string NormalizeFrameConvention(string rawFrame)
+    {
+        string lowered = rawFrame.Trim().ToLowerInvariant();
+        if (string.Equals(lowered, ExportProtocol.FramePlusXStart, StringComparison.Ordinal))
+            return ExportProtocol.FramePlusXStart;
+        if (string.Equals(lowered, ExportProtocol.FramePlusXEnd, StringComparison.Ordinal))
+            return ExportProtocol.FramePlusXEnd;
+        if (string.Equals(lowered, ExportProtocol.FramePlusZStart, StringComparison.Ordinal))
+            return ExportProtocol.FramePlusZStart;
+
+        throw new ArgumentException(
+            $"unknown --frame value '{rawFrame}' (expected '{ExportProtocol.FramePlusXStart}', '{ExportProtocol.FramePlusXEnd}', or '{ExportProtocol.FramePlusZStart}')");
+    }
+
+    private static (string JobId, int StockIndex) ParseStockSelector(string raw)
+    {
+        int colon = raw.LastIndexOf(':');
+        if (colon <= 0 || colon >= raw.Length - 1)
+            throw new ArgumentException($"invalid --stock selector '{raw}' (expected <jobId>:<index>)");
+
+        string jobId = raw[..colon];
+        string indexPart = raw[(colon + 1)..];
+        if (!int.TryParse(indexPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out int stockIndex) || stockIndex < 0)
+            throw new ArgumentException($"invalid stock index in --stock selector '{raw}' (expected non-negative integer)");
+
+        return (jobId, stockIndex);
     }
 
     internal static void PrintUsage()
@@ -143,6 +198,8 @@ public static class ExportCommand
               --worker <exe>           export worker (default: repo Release build)
               --timeout <seconds>      worker budget for the whole exchange (default 600)
               --preview-mesh           also write preview.json (the desktop's 3D display mesh)
+              --frame <convention>     CAM frame: plus-x-start (default), plus-x-end, plus-z-start
+              --stock <jobId>:<index>  export only selected stock(s); repeatable
 
             Exit codes: 0 every stock written, 1 a stock failed, 2 usage error or failed exchange.
             """);

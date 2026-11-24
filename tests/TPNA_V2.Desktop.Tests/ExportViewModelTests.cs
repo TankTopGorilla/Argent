@@ -97,6 +97,81 @@ public sealed class ExportViewModelTests
         Assert.Equal(@"C:\picked\export", vm.OutputDirectory);
     }
 
+    [Fact]
+    public void FrameConventionOptions_covers_all_three_conventions_and_defaults_to_plus_x_start()
+    {
+        ExportViewModel vm = Create(_ => Response(), @"C:\out");
+
+        Assert.Equal(ExportProtocol.FramePlusXStart, vm.SelectedFrameConvention);
+        Assert.Equal(3, vm.FrameConventionOptions.Count);
+        Assert.Equal(ExportProtocol.FramePlusXStart, vm.FrameConventionOptions[0].Key);
+        Assert.Equal(ExportProtocol.FramePlusXEnd, vm.FrameConventionOptions[1].Key);
+        Assert.Equal(ExportProtocol.FramePlusZStart, vm.FrameConventionOptions[2].Key);
+    }
+
+    [Fact]
+    public async Task Configured_exporter_receives_selected_frame_and_selective_stock_filter()
+    {
+        string? capturedFrame = null;
+        IReadOnlySet<(string JobId, int StockIndex)>? capturedStocks = null;
+
+        var vm = new ExportViewModel(
+            (_, _) => throw new InvalidOperationException("legacy exporter should not be called"),
+            @"C:\out",
+            ResultsFixture.Create(),
+            configuredExporter: (dir, frame, selectedStocks, _) =>
+            {
+                Assert.Equal(@"C:\out", dir);
+                capturedFrame = frame;
+                capturedStocks = selectedStocks;
+                return Task.FromResult(new ExportRunResult(
+                    Response(Written(1, "job-1", 5, @"C:\out\job-1_001.step")),
+                    @"C:\out\export.json"));
+            });
+
+        Assert.True(vm.HasSelectableStocks);
+        Assert.Equal(4, vm.SelectableStocks.Count);
+        Assert.All(vm.SelectableStocks, s => Assert.True(s.IsSelected));
+
+        // With all stocks checked, selectedStocks is passed as null (export all).
+        vm.SelectedFrameConvention = ExportProtocol.FramePlusZStart;
+        await vm.ExportCommand.ExecuteAsync();
+        Assert.Equal(ExportProtocol.FramePlusZStart, capturedFrame);
+        Assert.Null(capturedStocks);
+
+        // Unchecking stocks forwards only the checked subset with the chosen CAM frame.
+        vm.SelectNoStocksCommand.Execute(null);
+        vm.SelectableStocks[0].IsSelected = true;
+        vm.SelectableStocks[2].IsSelected = true;
+        vm.SelectedFrameConvention = ExportProtocol.FramePlusXEnd;
+
+        await vm.ExportCommand.ExecuteAsync();
+        Assert.Equal(ExportProtocol.FramePlusXEnd, capturedFrame);
+        Assert.NotNull(capturedStocks);
+        Assert.Equal(2, capturedStocks.Count);
+        Assert.Contains(("job-1", 1), capturedStocks);
+        Assert.Contains(("job-1", 3), capturedStocks);
+    }
+
+    [Fact]
+    public void SelectNoStocks_disables_ExportCommand_and_SelectAllStocks_reenables_it()
+    {
+        ExportViewModel vm = Create(_ => Response(), @"C:\out", ResultsFixture.Create());
+
+        Assert.True(vm.HasSelectableStocks);
+        Assert.True(vm.ExportCommand.CanExecute(null));
+
+        vm.SelectNoStocksCommand.Execute(null);
+        Assert.All(vm.SelectableStocks, s => Assert.False(s.IsSelected));
+        Assert.False(vm.CanExport);
+        Assert.False(vm.ExportCommand.CanExecute(null));
+
+        vm.SelectAllStocksCommand.Execute(null);
+        Assert.All(vm.SelectableStocks, s => Assert.True(s.IsSelected));
+        Assert.True(vm.CanExport);
+        Assert.True(vm.ExportCommand.CanExecute(null));
+    }
+
     private static ExportViewModel Create(
         Func<string, ExportResponse> respond,
         string outputDirectory,

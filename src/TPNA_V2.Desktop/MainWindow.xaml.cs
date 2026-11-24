@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -43,7 +44,8 @@ public partial class MainWindow : Window
             SynchronizationContext.Current,
             existingRows,
             pickFolder: PickFolder,
-            importBomQuantities: PickBomQuantities);
+            importBomQuantities: PickBomQuantities,
+            splitAssembly: SplitAssemblyAsync);
 
         var window = new ImportPartsWindow(viewModel)
         {
@@ -192,5 +194,52 @@ public partial class MainWindow : Window
         });
 
         return await previewer.PreviewAsync(filePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<AssemblySplitResponse?> SplitAssemblyAsync(CancellationToken cancellationToken)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select multi-body STEP or IGES assembly to split",
+            Multiselect = false,
+            Filter = "CAD assemblies (*.step;*.stp;*.iges;*.igs)|*.step;*.stp;*.iges;*.igs|" +
+                     "STEP files (*.step;*.stp)|*.step;*.stp|" +
+                     "IGES files (*.iges;*.igs)|*.iges;*.igs|" +
+                     "All files (*.*)|*.*",
+        };
+
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return null;
+        }
+
+        string file = dialog.FileName;
+        string outputDirectory = Path.Combine(
+            Path.GetDirectoryName(file)!,
+            Path.GetFileNameWithoutExtension(file) + "_split");
+
+        string workerPath;
+        try
+        {
+            workerPath = WorkerPathResolver.Resolve(null);
+        }
+        catch (Exception ex)
+        {
+            return new AssemblySplitResponse(
+                AssemblySplitProtocol.ProtocolVersion,
+                Guid.NewGuid().ToString("N"),
+                Succeeded: false,
+                TotalSolids: 0,
+                Parts: Array.Empty<SplitPartDto>(),
+                FailureReason: ex.Message);
+        }
+
+        var splitter = new IsolatedAssemblySplitter(new AssemblySplitOptions
+        {
+            WorkerPath = workerPath,
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        return await splitter.SplitAsync(file, outputDirectory, cancellationToken).ConfigureAwait(false);
     }
 }

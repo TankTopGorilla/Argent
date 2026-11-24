@@ -161,12 +161,16 @@ public sealed class SetupViewModel : ObservableObject
         SaveJobCommand = new RelayCommand(ExecuteSaveJob, () => !IsRunning && (_saveJob is not null || SaveJobRequested is not null));
         OpenJobCommand = new RelayCommand(ExecuteOpenJob, () => !IsRunning && (_openJob is not null || OpenJobRequested is not null));
         RunCommand = new RelayCommand(ExecuteRun, () => CanRun);
+        RunAndExportCommand = new RelayCommand(ExecuteRunAndExport, () => CanRun);
 
         RefreshRemnants();
     }
 
     /// <summary>Raised with a fully built <see cref="PrototypeOptions"/> when Run is pressed.</summary>
     public event EventHandler<PrototypeOptions>? RunRequested;
+
+    /// <summary>Raised with a fully built <see cref="PrototypeOptions"/> when Nest &amp; export is pressed.</summary>
+    public event EventHandler<PrototypeOptions>? RunAndExportRequested;
 
     /// <summary>Raised when the operator clicks "Save job…".</summary>
     public event EventHandler? SaveJobRequested;
@@ -468,6 +472,8 @@ public sealed class SetupViewModel : ObservableObject
     public RelayCommand OpenJobCommand { get; }
 
     public RelayCommand RunCommand { get; }
+
+    public RelayCommand RunAndExportCommand { get; }
 
     private void ImportParts()
     {
@@ -771,6 +777,17 @@ public sealed class SetupViewModel : ObservableObject
         // starts, so a crash or a cancel still leaves the setup the user typed.
         _persist?.Invoke(Snapshot());
         RunRequested?.Invoke(this, BuildOptions());
+    }
+
+    private void ExecuteRunAndExport()
+    {
+        if (!CanRun)
+        {
+            return;
+        }
+
+        _persist?.Invoke(Snapshot());
+        RunAndExportRequested?.Invoke(this, BuildOptions());
     }
 
     private void LoadRecentJob(object? parameter)
@@ -1219,6 +1236,7 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(ValidationMessage));
         OnPropertyChanged(nameof(CanRun));
         RunCommand.RaiseCanExecuteChanged();
+        RunAndExportCommand.RaiseCanExecuteChanged();
         SaveJobCommand.RaiseCanExecuteChanged();
         OpenJobCommand.RaiseCanExecuteChanged();
     }

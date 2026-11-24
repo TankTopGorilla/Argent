@@ -39,6 +39,12 @@ public static class ExportValidator
 
         ValidateOutputDirectory(request.OutputDirectory, violations);
 
+        if (!ExportProtocol.IsKnownFrameConvention(request.FrameConvention))
+        {
+            violations.Add(
+                $"unknown frame convention '{request.FrameConvention}' (expected '{ExportProtocol.FramePlusXStart}', '{ExportProtocol.FramePlusXEnd}', or '{ExportProtocol.FramePlusZStart}')");
+        }
+
         if (request.Stocks is null || request.Stocks.Length == 0)
         {
             violations.Add("request carries no stocks");

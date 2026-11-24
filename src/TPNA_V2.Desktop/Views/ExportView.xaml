@@ -44,6 +44,20 @@
                     </Trigger>
                 </Style.Triggers>
             </Style>
+            <Style x:Key="LinkButton" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="2,1" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -93,6 +107,78 @@
                                 Margin="8,0,0,0"
                                 Style="{StaticResource SecondaryButton}" />
                     </Grid>
+
+                    <TextBlock Text="CAM frame / axis"
+                               FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,14,0,0" />
+                    <ComboBox ItemsSource="{Binding FrameConventionOptions}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Key"
+                              SelectedValue="{Binding SelectedFrameConvention}"
+                              HorizontalAlignment="Left"
+                              Width="320"
+                              Height="32"
+                              Margin="0,6,0,0"
+                              Foreground="{StaticResource TextPrimaryBrush}"
+                              Background="{StaticResource PanelBrush}"
+                              BorderBrush="{StaticResource HairlineStrongBrush}" />
+
+                    <StackPanel Margin="0,16,0,0"
+                                Visibility="{Binding HasSelectableStocks, Converter={StaticResource BoolToVisibility}}">
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Stocks to export"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Select all"
+                                        Command="{Binding SelectAllStocksCommand}"
+                                        Style="{StaticResource LinkButton}"
+                                        Margin="0,0,12,0" />
+                                <Button Content="Select none"
+                                        Command="{Binding SelectNoStocksCommand}"
+                                        Style="{StaticResource LinkButton}" />
+                            </StackPanel>
+                        </Grid>
+                        <Border Background="{StaticResource PanelSunkenBrush}"
+                                BorderBrush="{StaticResource HairlineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,8">
+                            <ScrollViewer MaxHeight="160"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding SelectableStocks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IsSelected}"
+                                                      Margin="0,3"
+                                                      VerticalContentAlignment="Center"
+                                                      Foreground="{StaticResource TextPrimaryBrush}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Title}"
+                                                               FontSize="13"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                                    <TextBlock Text="{Binding Meta}"
+                                                               FontSize="12"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               VerticalAlignment="Center"
+                                                               Margin="10,0,0,0" />
+                                                </StackPanel>
+                                            </CheckBox>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                    </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <Button Content="Export STEP files"

@@ -28,6 +28,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     private readonly Func<IReadOnlyList<string>?> _pickFiles;
     private readonly Func<string?>? _pickFolder;
     private readonly Func<IReadOnlyDictionary<string, int>?>? _importBomQuantities;
+    private readonly Func<CancellationToken, Task<AssemblySplitResponse?>>? _splitAssembly;
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<PartRecognitionInfo>>> _recognizeParts;
     private readonly Func<string, CancellationToken, Task<PartPreviewOutcome>> _loadPreview;
     private readonly SynchronizationContext? _uiContext;
@@ -44,6 +45,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     private string _selectedProfileFilter = AllProfilesFilter;
     private int _assemblyMultiplier = 1;
     private string _bomStatusMessage = string.Empty;
+    private bool _isSplittingAssembly;
     private bool _disposed;
 
     public ImportPartsViewModel(
@@ -53,7 +55,8 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         SynchronizationContext? uiContext = null,
         IReadOnlyList<PartImportRowSnapshot>? initialRows = null,
         Func<string?>? pickFolder = null,
-        Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null)
+        Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null,
+        Func<CancellationToken, Task<AssemblySplitResponse?>>? splitAssembly = null)
     {
         _pickFiles = pickFiles ?? throw new ArgumentNullException(nameof(pickFiles));
         _recognizeParts = recognizeParts ?? throw new ArgumentNullException(nameof(recognizeParts));
@@ -61,6 +64,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         _uiContext = uiContext;
         _pickFolder = pickFolder;
         _importBomQuantities = importBomQuantities;
+        _splitAssembly = splitAssembly;
 
         Rows = new ObservableCollection<PartImportRowViewModel>();
         FilteredRows = new ObservableCollection<PartImportRowViewModel>();
@@ -79,6 +83,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         AddFilesCommand = new AsyncRelayCommand(AddFilesAsync);
         AddFolderCommand = new AsyncRelayCommand(AddFolderAsync, () => _pickFolder is not null);
         ImportBomCommand = new RelayCommand(ImportBom, () => _importBomQuantities is not null);
+        SplitAssemblyCommand = new AsyncRelayCommand(SplitAssemblyAsync, () => CanSplitAssembly);
         RemoveRowCommand = new RelayCommand(RemoveRow, parameter => ResolveRow(parameter) is not null);
         ConfirmCommand = new RelayCommand(Confirm, () => CanConfirm);
         CancelCommand = new RelayCommand(Cancel);
@@ -160,6 +165,21 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     }
 
     public bool HasBomStatus => !string.IsNullOrEmpty(_bomStatusMessage);
+
+    public bool IsSplittingAssembly
+    {
+        get => _isSplittingAssembly;
+        private set
+        {
+            if (SetProperty(ref _isSplittingAssembly, value))
+            {
+                OnPropertyChanged(nameof(CanSplitAssembly));
+                SplitAssemblyCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool CanSplitAssembly => _splitAssembly is not null && !IsSplittingAssembly;
 
     public PartImportRowViewModel? SelectedRow
     {
@@ -289,6 +309,8 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 
     public RelayCommand ImportBomCommand { get; }
 
+    public AsyncRelayCommand SplitAssemblyCommand { get; }
+
     public RelayCommand RemoveRowCommand { get; }
 
     public RelayCommand ConfirmCommand { get; }
@@ -352,61 +374,186 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         return AddPathsAsync(new[] { folder });
     }
 
-    private async Task AddExpandedPathsAsync(IReadOnlyList<string> paths)
+    private async Task SplitAssemblyAsync()
+    {
+        if (_disposed || _splitAssembly is null)
+        {
+            return;
+        }
+
+        IsSplittingAssembly = true;
+        AssemblySplitResponse? response = null;
+        string? splitError = null;
+
+        try
+        {
+            response = await _splitAssembly(_cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_disposed)
+            {
+                await RunOnUiAsync(() => IsSplittingAssembly = false).ConfigureAwait(false);
+            }
+
+            return;
+        }
+        catch (Exception ex)
+        {
+            splitError = $"{ex.GetType().Name}: {ex.Message}";
+        }
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (splitError is not null)
+        {
+            await RunOnUiAsync(() =>
+            {
+                IsSplittingAssembly = false;
+                BomStatusMessage = $"Assembly split failed: {splitError}";
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        if (response is null)
+        {
+            await RunOnUiAsync(() => IsSplittingAssembly = false).ConfigureAwait(false);
+            return;
+        }
+
+        if (!response.Succeeded)
+        {
+            string reason = string.IsNullOrWhiteSpace(response.FailureReason)
+                ? "Assembly split failed without a reason."
+                : response.FailureReason;
+            await RunOnUiAsync(() =>
+            {
+                IsSplittingAssembly = false;
+                BomStatusMessage = $"Assembly split failed: {reason}";
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        SplitPartDto[] parts = response.Parts ?? Array.Empty<SplitPartDto>();
+        var paths = new List<string>(parts.Length);
+        var initialQuantities = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (SplitPartDto part in parts)
+        {
+            if (part is null || string.IsNullOrWhiteSpace(part.OutputPath))
+            {
+                continue;
+            }
+
+            paths.Add(part.OutputPath);
+            initialQuantities[Path.GetFullPath(part.OutputPath)] = part.Quantity;
+        }
+
+        try
+        {
+            await RunOnUiAsync(() =>
+            {
+                BomStatusMessage = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Split assembly: {response.TotalSolids} {(response.TotalSolids == 1 ? "solid" : "solids")} → {parts.Length} unique {(parts.Length == 1 ? "part" : "parts")}");
+            }).ConfigureAwait(false);
+
+            if (paths.Count > 0)
+            {
+                await AddExpandedPathsAsync(paths, initialQuantities).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                await RunOnUiAsync(() => IsSplittingAssembly = false).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task AddExpandedPathsAsync(
+        IReadOnlyList<string> paths,
+        IReadOnlyDictionary<string, int>? initialQuantities = null)
     {
         var newlyAdded = new List<PartImportRowViewModel>();
-        PartImportRowViewModel? firstTouched = null;
 
-        foreach (string rawPath in paths)
+        await RunOnUiAsync(() =>
         {
-            if (string.IsNullOrWhiteSpace(rawPath))
+            if (_disposed)
             {
-                continue;
+                return;
             }
 
-            string fullPath = Path.GetFullPath(rawPath);
+            PartImportRowViewModel? firstTouched = null;
 
-            // Re-picking the exact same file is idempotent: focus the existing row.
-            PartImportRowViewModel? existingSamePath = Rows.FirstOrDefault(
-                r => string.Equals(r.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
-            if (existingSamePath is not null)
+            foreach (string rawPath in paths)
             {
-                firstTouched ??= existingSamePath;
-                continue;
-            }
+                if (string.IsNullOrWhiteSpace(rawPath))
+                {
+                    continue;
+                }
 
-            string stem = Path.GetFileNameWithoutExtension(fullPath);
-            var row = new PartImportRowViewModel(fullPath, stem);
-            row.Changed += OnRowChanged;
+                string fullPath = Path.GetFullPath(rawPath);
 
-            // Different path with the same stem collides with PartDirectory.Select's stem key:
-            // keep it visible with a named failure reason rather than silently dropping it.
-            bool stemCollision = Rows.Any(
-                r => !r.IsFailed && string.Equals(r.Stem, stem, StringComparison.OrdinalIgnoreCase));
-            if (stemCollision)
-            {
-                row.MarkFailed($"Duplicate part name '{stem}' — another file with this name is already in the list.");
+                // Re-picking the exact same file is idempotent: focus the existing row.
+                PartImportRowViewModel? existingSamePath = Rows.FirstOrDefault(
+                    r => string.Equals(r.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
+                if (existingSamePath is not null)
+                {
+                    if (initialQuantities is not null
+                        && !existingSamePath.IsFailed
+                        && initialQuantities.TryGetValue(fullPath, out int existingQty))
+                    {
+                        existingSamePath.SetQuantity(existingQty);
+                    }
+
+                    firstTouched ??= existingSamePath;
+                    continue;
+                }
+
+                string stem = Path.GetFileNameWithoutExtension(fullPath);
+                var row = new PartImportRowViewModel(fullPath, stem);
+
+                // Different path with the same stem collides with PartDirectory.Select's stem key:
+                // keep it visible with a named failure reason rather than silently dropping it.
+                bool stemCollision = Rows.Any(
+                    r => !r.IsFailed && string.Equals(r.Stem, stem, StringComparison.OrdinalIgnoreCase));
+                if (stemCollision)
+                {
+                    row.MarkFailed($"Duplicate part name '{stem}' — another file with this name is already in the list.");
+                    row.Changed += OnRowChanged;
+                    Rows.Add(row);
+                    firstTouched ??= row;
+                    continue;
+                }
+
+                if (initialQuantities is not null && initialQuantities.TryGetValue(fullPath, out int initialQty))
+                {
+                    row.SetQuantity(initialQty);
+                }
+
+                row.Changed += OnRowChanged;
                 Rows.Add(row);
+                newlyAdded.Add(row);
                 firstTouched ??= row;
-                continue;
             }
 
-            Rows.Add(row);
-            newlyAdded.Add(row);
-            firstTouched ??= row;
-        }
+            RefreshProfileFilters();
+            RebuildFilteredRows();
 
-        RefreshProfileFilters();
-        RebuildFilteredRows();
+            if (SelectedRow is null && firstTouched is not null)
+            {
+                SelectedRow = firstTouched;
+            }
 
-        if (SelectedRow is null && firstTouched is not null)
-        {
-            SelectedRow = firstTouched;
-        }
+            RefreshSummaryState();
+        }).ConfigureAwait(false);
 
-        RefreshSummaryState();
-
-        if (newlyAdded.Count == 0)
+        if (_disposed || newlyAdded.Count == 0)
         {
             return;
         }

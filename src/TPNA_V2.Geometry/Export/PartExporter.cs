@@ -152,7 +152,7 @@ public static class PartExporter
     /// </summary>
     public static ExportStockOutcome WriteStock(
         int index, string jobId, string path, IReadOnlyList<ExportPartInput> items, double stockLengthMm,
-        bool emitMesh = false)
+        bool emitMesh = false, string? frameConvention = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         if (items.Count == 0)
@@ -163,6 +163,13 @@ public static class PartExporter
         {
             return Fail(index, jobId,
                 FormattableString.Invariant($"stock length {stockLengthMm:F3} mm is not finite and positive"),
+                ImmutableArray<string>.Empty);
+        }
+
+        if (!ExportProtocol.IsKnownFrameConvention(frameConvention))
+        {
+            return Fail(index, jobId,
+                $"unknown frame convention '{frameConvention}' (expected '{ExportProtocol.FramePlusXStart}', '{ExportProtocol.FramePlusXEnd}', or '{ExportProtocol.FramePlusZStart}')",
                 ImmutableArray<string>.Empty);
         }
 
@@ -205,14 +212,42 @@ public static class PartExporter
             }
 
             Shape compound = ShapeFactory.CreateCompound(outcomes.Select(o => o.Shape!).ToArray());
+            Shape? transformedCompound = null;
             try
             {
-                // True station extents on the compound - a bounding box would follow untrimmed
+                Shape exportCompound = compound;
+                if (string.Equals(frameConvention, ExportProtocol.FramePlusXEnd, StringComparison.Ordinal))
+                {
+                    ShapeTransform shift = ShapeTransform.CreateTranslation(-stockLengthMm, 0, 0);
+                    transformedCompound = compound.Transformed(shift);
+                    exportCompound = transformedCompound;
+                }
+                else if (string.Equals(frameConvention, ExportProtocol.FramePlusZStart, StringComparison.Ordinal))
+                {
+                    // Proper rigid +90° rotation around -Y: (x, y, z) -> (-z, y, x), det = +1,
+                    // mapping the canonical +X stock bar onto +Z from 0 to L.
+                    var zFrame = new RigidTransform3D(
+                        0, 0, -1,
+                        0, 1, 0,
+                        1, 0, 0,
+                        0, 0, 0);
+                    ShapeTransform zTransform = ToShapeTransform(zFrame);
+                    if (!TransformMatchesFrame(zTransform, zFrame, out string frameFailure))
+                    {
+                        DeleteArtifacts(path);
+                        return Fail(index, jobId, frameFailure, MergeWarnings(outcomes));
+                    }
+
+                    transformedCompound = compound.Transformed(zTransform);
+                    exportCompound = transformedCompound;
+                }
+
+                // True station extents on the exported compound - a bounding box would follow untrimmed
                 // cut-face patches and report a longer stock than the solids actually occupy.
-                var (x0, x1) = SolidMeasurement.Stations(compound, (1, 0, 0));
-                var (y0, y1) = SolidMeasurement.Stations(compound, (0, 1, 0));
-                var (z0, z1) = SolidMeasurement.Stations(compound, (0, 0, 1));
-                int solids = compound.GetSubShapes(ShapeKind.Solid).Length;
+                var (x0, x1) = SolidMeasurement.Stations(exportCompound, (1, 0, 0));
+                var (y0, y1) = SolidMeasurement.Stations(exportCompound, (0, 1, 0));
+                var (z0, z1) = SolidMeasurement.Stations(exportCompound, (0, 0, 1));
+                int solids = exportCompound.GetSubShapes(ShapeKind.Solid).Length;
                 if (solids != items.Count)
                 {
                     DeleteArtifacts(path);
@@ -229,7 +264,7 @@ public static class PartExporter
                     DeleteArtifacts(path);
                     // OcctSharp returns the PATH (and creates missing directories); it does not
                     // report a status, so existence is the only proof of a write.
-                    ShapeExchange.WriteStep(compound, tempPath);
+                    ShapeExchange.WriteStep(exportCompound, tempPath);
                     if (!File.Exists(tempPath))
                     {
                         DeleteArtifacts(path);
@@ -272,9 +307,10 @@ public static class PartExporter
                         MergeWarnings(outcomes));
                 }
 
-                // ---- Display mesh for the desktop's 3D preview, built from the SAME centred solids
-                // that were just written and verified. A mesh failure is a warning, never a failed
-                // stock: the STEP deliverable is already on disk and correct.
+                // ---- Display mesh for the desktop's 3D preview, built from the canonical stock-frame
+                // placed solids (`outcomes`) so the 3D viewport always draws in canonical bar coordinates.
+                // A mesh failure is a warning, never a failed stock: the STEP deliverable is already on
+                // disk and correct.
                 ImmutableArray<PreviewBodyMesh> meshBodies = ImmutableArray<PreviewBodyMesh>.Empty;
                 string? meshFailure = null;
                 if (emitMesh)
@@ -288,6 +324,7 @@ public static class PartExporter
             }
             finally
             {
+                transformedCompound?.Dispose();
                 compound.Dispose();
             }
         }

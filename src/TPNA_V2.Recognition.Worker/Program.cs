@@ -67,6 +67,12 @@ internal static class Program
         if (previewPath is not null)
             return PartPreviewEntry.Run(previewPath, GetOption(args, "--response") ?? string.Empty);
 
+        // Assembly split mode: decompose a multi-body STEP/IGES assembly into deduplicated single-solid
+        // STEP files on the same child-process isolation discipline.
+        string? splitAssemblyPath = GetOption(args, "--split-assembly");
+        if (splitAssemblyPath is not null)
+            return AssemblySplitEntry.Run(splitAssemblyPath, GetOption(args, "--response") ?? string.Empty);
+
         long tReq = Phase2ADiag.Ts();
         string? requestPath = GetOption(args, "--request");
         string? responsePath = GetOption(args, "--response");

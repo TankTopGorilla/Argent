@@ -312,6 +312,105 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.Equal(6.25, afterResultsEdit.MaterialUnitPrice);
     }
 
+    [Fact]
+    public async Task RunAndExportCommand_runs_job_automatically_exports_and_navigates_to_export()
+    {
+        string partsDir = Path.Combine(_directory, "parts");
+        string outDir = Path.Combine(_directory, "out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(partsDir);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsDir,
+            OutputDirectory: outDir));
+
+        int runCalls = 0;
+        int exportCalls = 0;
+        string? exportedDir = null;
+        var navigatedToExport = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) =>
+            {
+                runCalls++;
+                return Task.FromResult(ResultsFixture.Create());
+            },
+            exportRun: (dir, _) =>
+            {
+                exportCalls++;
+                exportedDir = dir;
+                var response = new ExportResponse(
+                    ExportProtocol.ProtocolVersion,
+                    "corr-1",
+                    new[]
+                    {
+                        new ExportStockResultDto(
+                            1, "job-1", ExportProtocol.WrittenStatus, null, Path.Combine(dir, "job-1_001.step"),
+                            5, 5, 0, 6000, 0, 40, 0, 40, Array.Empty<string>()),
+                        new ExportStockResultDto(
+                            2, "job-1", ExportProtocol.WrittenStatus, null, Path.Combine(dir, "job-1_002.step"),
+                            5, 5, 0, 6000, 0, 40, 0, 40, Array.Empty<string>()),
+                    });
+                return Task.FromResult(new ExportRunResult(response, Path.Combine(dir, "export.json")));
+            },
+            settingsPath: settingsPath);
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Export)
+            {
+                navigatedToExport.TrySetResult(true);
+            }
+        };
+
+        Assert.True(shell.Setup.RunAndExportCommand.CanExecute(null));
+        shell.Setup.RunAndExportCommand.Execute(null);
+
+        Task finished = await Task.WhenAny(navigatedToExport.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(navigatedToExport.Task, finished);
+        Assert.Equal(1, runCalls);
+        Assert.Equal(1, exportCalls);
+        Assert.Equal(outDir, exportedDir);
+        Assert.Same(shell.Export, shell.Current);
+        Assert.True(shell.IsExportActive);
+        Assert.True(shell.Results.HasResult);
+        Assert.Equal(2, shell.Export.Stocks.Count);
+        Assert.Equal("All 2 stock bars written.", shell.Export.Banner);
+        Assert.False(shell.Export.IsWarning);
+    }
+
+    [Fact]
+    public async Task RunAndExport_does_not_export_when_nesting_run_fails()
+    {
+        string partsDir = Path.Combine(_directory, "parts");
+        string outDir = Path.Combine(_directory, "out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(partsDir);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsDir,
+            OutputDirectory: outDir));
+
+        int exportCalls = 0;
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => throw new InvalidOperationException("simulated nest failure"),
+            exportRun: (_, _) =>
+            {
+                exportCalls++;
+                throw new InvalidOperationException("should not export");
+            },
+            settingsPath: settingsPath);
+
+        await shell.StartRunAndExportAsync(shell.Setup.BuildOptions());
+
+        Assert.Equal(0, exportCalls);
+        Assert.NotSame(shell.Export, shell.Current);
+        var runVm = Assert.IsType<ViewModels.RunViewModel>(shell.Current);
+        Assert.True(runVm.HasError);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))
