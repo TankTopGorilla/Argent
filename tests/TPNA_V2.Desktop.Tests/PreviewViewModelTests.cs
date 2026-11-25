@@ -56,10 +56,11 @@ public sealed class PreviewViewModelTests
     {
         // The fixture's stock 1 shares one cut at the boundary before its second part, 1000 mm:
         // exactly the station the 2D bar's red mark sits at.
-        var payload = TempPayload.FromStocks(("job-1", 1, new[] { 2 }));
+        PrototypeResult result = ResultsFixture.Create();
+        using var payload = TempPayload.ForResult(result);
         var viewModel = new PreviewViewModel(
             () => PreviewMeshJson.Read(payload.Path),
-            () => ResultsFixture.Create());
+            () => result);
 
         viewModel.Refresh();
 
@@ -69,12 +70,14 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_marks_no_cut_on_a_stock_the_result_calls_cut_free()
     {
-        var payload = TempPayload.FromStocks(("job-1", 2, new[] { 2 }));
+        PrototypeResult result = ResultsFixture.Create();
+        using var payload = TempPayload.ForResult(result);
         var viewModel = new PreviewViewModel(
             () => PreviewMeshJson.Read(payload.Path),
-            () => ResultsFixture.Create());
+            () => result);
 
         viewModel.Refresh();
+        Assert.True(viewModel.SelectStock("job-1", 2));
 
         Assert.Empty(viewModel.Scene!.SharedCutsXmm);
     }
@@ -150,33 +153,67 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_accepts_a_payload_of_the_run_it_holds()
     {
-        var payload = TempPayload.FromStocks(("job-1", 1, new[] { 2 }), ("job-1", 2, new[] { 1 }));
+        PrototypeResult result = ResultsFixture.Create();
+        using var payload = TempPayload.ForResult(result);
         var viewModel = new PreviewViewModel(
             () => PreviewMeshJson.Read(payload.Path),
-            () => ResultsFixture.Create());
+            () => result);
 
         viewModel.Refresh();
 
         Assert.True(viewModel.HasScene);
-        Assert.Equal(2, viewModel.Stocks.Length);
+        Assert.Equal(ResultsFixture.StockCount, viewModel.Stocks.Length);
+    }
+
+    [Fact]
+    public void Matches_returns_false_when_same_stock_differs_in_count_instance_id_or_station()
+    {
+        PrototypeResult result = PreviewMeshSynthetic.CreateResult();
+        PreviewMeshFile exact = PreviewMeshSynthetic.CreateMesh();
+        Assert.True(PreviewViewModel.Matches(result, exact));
+
+        PreviewStockMesh s0 = exact.Stocks[0];
+
+        // 1. Different total stock count.
+        PreviewMeshFile extraStock = PreviewMeshFile.Create(
+            s0,
+            new PreviewStockMesh(s0.JobId, 2, "synthetic_002.step", s0.LengthMm, s0.Bodies));
+        Assert.False(PreviewViewModel.Matches(result, extraStock));
+
+        // 2. Same (JobId, Index), different placement count (2 instead of 3).
+        PreviewMeshFile fewerBodies = PreviewMeshFile.Create(
+            new PreviewStockMesh(s0.JobId, s0.Index, s0.File, s0.LengthMm, s0.Bodies[..2]));
+        Assert.False(PreviewViewModel.Matches(result, fewerBodies));
+
+        // 3. Same (JobId, Index) and count, different InstanceId.
+        PreviewBodyMesh[] renamedBodies = s0.Bodies.ToArray();
+        renamedBodies[1] = renamedBodies[1] with { InstanceId = "OTHER-PART#1" };
+        PreviewMeshFile renamed = PreviewMeshFile.Create(
+            new PreviewStockMesh(s0.JobId, s0.Index, s0.File, s0.LengthMm, renamedBodies));
+        Assert.False(PreviewViewModel.Matches(result, renamed));
+
+        // 4. Same (JobId, Index), count, and InstanceId, but shifted StartMm (> 0.5 mm).
+        PreviewBodyMesh[] shiftedBodies = s0.Bodies.ToArray();
+        shiftedBodies[1] = shiftedBodies[1] with { StartMm = shiftedBodies[1].StartMm + 4.0 };
+        PreviewMeshFile shifted = PreviewMeshFile.Create(
+            new PreviewStockMesh(s0.JobId, s0.Index, s0.File, s0.LengthMm, shiftedBodies));
+        Assert.False(PreviewViewModel.Matches(result, shifted));
     }
 
     [Fact]
     public async Task GeneratePreviewCommand_generates_mesh_and_reloads_scene()
     {
+        PrototypeResult result = ResultsFixture.Create();
         using var payload = TempPayload.Empty();
         int generateCalls = 0;
         var viewModel = new PreviewViewModel(
             () => PreviewMeshJson.Read(payload.Path),
-            () => ResultsFixture.Create(),
+            () => result,
             generatePreview: ct =>
             {
                 _ = ct;
                 generateCalls++;
-                PreviewMeshFile generated = PreviewMeshFile.Create(new[]
-                {
-                    new PreviewStockMesh("job-1", 1, "job-1_001.step", 6000, new[] { Tri("s1p1", "def-1", 2, 0, 1000) }),
-                });
+                PreviewMeshFile generated = BuildMeshForResult(result);
                 PreviewMeshJson.TryWriteAtomic(payload.Path, generated, out _, out string? error);
                 if (error is not null) throw new InvalidOperationException(error);
                 return Task.CompletedTask;
@@ -194,7 +231,47 @@ public sealed class PreviewViewModelTests
         Assert.False(viewModel.IsGeneratingPreview);
         Assert.True(viewModel.HasScene);
         Assert.Equal(string.Empty, viewModel.UnavailableMessage);
-        Assert.Single(viewModel.Bodies);
+        Assert.Equal(5, viewModel.Bodies.Length);
+    }
+
+    [Fact]
+    public async Task GeneratePreviewCommand_regenerates_scene_for_a_second_nest()
+    {
+        PrototypeResult currentResult = PreviewMeshSynthetic.CreateResult();
+        using var payload = TempPayload.Empty();
+        int generateCalls = 0;
+
+        var viewModel = new PreviewViewModel(
+            () => PreviewMeshJson.Read(payload.Path),
+            () => currentResult,
+            generatePreview: ct =>
+            {
+                _ = ct;
+                generateCalls++;
+                PreviewMeshFile generated = BuildMeshForResult(currentResult);
+                PreviewMeshJson.TryWriteAtomic(payload.Path, generated, out _, out string? error);
+                if (error is not null) throw new InvalidOperationException(error);
+                return Task.CompletedTask;
+            });
+
+        // Nest #1: generate and load.
+        await viewModel.GeneratePreviewCommand.ExecuteAsync();
+        Assert.Equal(1, generateCalls);
+        Assert.True(viewModel.HasScene);
+        Assert.Equal(PreviewMeshSynthetic.JobId, viewModel.Scene!.JobId);
+        Assert.Equal(3, viewModel.Bodies.Length);
+
+        // Nest #2: different result; old preview.json on disk is rejected until Regenerate runs.
+        currentResult = ResultsFixture.Create();
+        viewModel.Refresh();
+        Assert.False(viewModel.HasScene);
+        Assert.True(viewModel.CanGeneratePreview);
+
+        await viewModel.GeneratePreviewCommand.ExecuteAsync();
+        Assert.Equal(2, generateCalls);
+        Assert.True(viewModel.HasScene);
+        Assert.Equal("job-1", viewModel.Scene!.JobId);
+        Assert.Equal(5, viewModel.Bodies.Length);
     }
 
     [Fact]
@@ -313,6 +390,9 @@ public sealed class PreviewViewModelTests
         public static TempPayload FromBodies(params PreviewBodyMesh[] bodies) =>
             new(new[] { new PreviewStockMesh("job-1", 1, "job-1_001.step", 6000, bodies) });
 
+        public static TempPayload ForResult(PrototypeResult result) =>
+            new(BuildMeshForResult(result).Stocks);
+
         public void Dispose()
         {
             try
@@ -324,6 +404,28 @@ public sealed class PreviewViewModelTests
                 // A leftover temp folder is not worth failing a test over.
             }
         }
+    }
+
+    internal static PreviewMeshFile BuildMeshForResult(PrototypeResult result)
+    {
+        var stocks = new List<PreviewStockMesh>();
+        foreach (JobReport job in result.Jobs)
+        {
+            foreach (StockRow row in job.Stocks)
+            {
+                PreviewBodyMesh[] bodies = row.Placements
+                    .Select(p => Tri(p.InstanceId, p.DefinitionId, 2, p.StartMm, p.LengthMm))
+                    .ToArray();
+                stocks.Add(new PreviewStockMesh(
+                    job.JobId,
+                    row.Index,
+                    $"{job.JobId}_{row.Index:000}.step",
+                    row.StockLengthMm > 0 ? row.StockLengthMm : result.Settings.StockLengthMm,
+                    bodies));
+            }
+        }
+
+        return PreviewMeshFile.Create(stocks.ToArray());
     }
 
     /// <summary>A flat body of <paramref name="triangles"/> triangles spread along X and Y/Z.</summary>

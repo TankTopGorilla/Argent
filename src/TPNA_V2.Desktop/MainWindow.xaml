@@ -18,6 +18,7 @@
                 <!-- Merged here too, so the window chrome and the rail resolve their keys even
                      when this window is shown without App.xaml (as the tests do). -->
                 <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <DataTemplate DataType="{x:Type vm:SetupViewModel}">

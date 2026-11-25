@@ -40,6 +40,22 @@ public sealed class ShellViewModelTests : IDisposable
     }
 
     [Fact]
+    public void WriteRunOutputs_deletes_stale_preview_json_from_previous_nest()
+    {
+        string outDir = Path.Combine(_directory, "out-stale");
+        Directory.CreateDirectory(outDir);
+        string previewPath = Path.Combine(outDir, PreviewMeshFormat.FileName);
+        PreviewMeshJson.TryWriteAtomic(previewPath, PreviewMeshSynthetic.CreateMesh(), out _, out string? error);
+        Assert.Null(error);
+        Assert.True(File.Exists(previewPath));
+
+        ShellViewModel.WriteRunOutputs(ResultsFixture.Create(), outDir);
+
+        Assert.False(File.Exists(previewPath), "WriteRunOutputs must clear any previous nest's preview.json");
+        Assert.True(File.Exists(Path.Combine(outDir, "plan.json")));
+    }
+
+    [Fact]
     public async Task Completed_run_passes_output_directory_to_results_so_html_report_can_open()
     {
         string partsDir = Path.Combine(_directory, "parts");
@@ -92,22 +108,18 @@ public sealed class ShellViewModelTests : IDisposable
             PartsDirectory: partsDir,
             OutputDirectory: outDir));
 
+        PrototypeResult result = ResultsFixture.Create();
         int generateCalls = 0;
         var runCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var shell = new ShellViewModel(
             () => null,
-            runner: (_, _, _) => Task.FromResult(ResultsFixture.Create()),
+            runner: (_, _, _) => Task.FromResult(result),
             settingsPath: settingsPath,
             generatePreview: ct =>
             {
                 _ = ct;
                 generateCalls++;
-                PreviewBodyMesh sample = PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[0];
-                var mesh = PreviewMeshFile.Create(new[]
-                {
-                    new PreviewStockMesh("job-1", 1, "job-1_001.step", 6000, new[] { sample }),
-                    new PreviewStockMesh("job-1", 2, "job-1_002.step", 6000, new[] { sample }),
-                });
+                PreviewMeshFile mesh = PreviewViewModelTests.BuildMeshForResult(result);
                 PreviewMeshJson.TryWriteAtomic(
                     Path.Combine(outDir, PreviewMeshFormat.FileName),
                     mesh,
@@ -137,6 +149,73 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.True(shell.Preview.HasScene);
         Assert.Equal(2, shell.Preview.SelectedStock!.Index);
         Assert.Equal(2, shell.Preview.Scene!.Index);
+    }
+
+    [Fact]
+    public async Task ShowPreview_auto_generates_mesh_when_new_nest_has_no_preview_yet()
+    {
+        string partsDir = Path.Combine(_directory, "parts-auto");
+        string outDir = Path.Combine(_directory, "out-auto");
+        string settingsPath = Path.Combine(_directory, "settings-auto.json");
+        Directory.CreateDirectory(partsDir);
+        Directory.CreateDirectory(outDir);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsDir,
+            OutputDirectory: outDir));
+
+        PrototypeResult result = ResultsFixture.Create();
+        var runCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var previewLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int generateCalls = 0;
+
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (options, _, _) =>
+            {
+                ShellViewModel.WriteRunOutputs(result, options.OutputDirectory);
+                return Task.FromResult(result);
+            },
+            settingsPath: settingsPath,
+            generatePreview: ct =>
+            {
+                _ = ct;
+                generateCalls++;
+                PreviewMeshJson.TryWriteAtomic(
+                    Path.Combine(outDir, PreviewMeshFormat.FileName),
+                    PreviewViewModelTests.BuildMeshForResult(result),
+                    out _,
+                    out string? error);
+                if (error is not null) throw new InvalidOperationException(error);
+                return Task.CompletedTask;
+            });
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Results)
+            {
+                runCompleted.TrySetResult(true);
+            }
+        };
+        shell.Preview.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ViewModels.PreviewViewModel.HasScene) && shell.Preview.HasScene)
+            {
+                previewLoaded.TrySetResult(true);
+            }
+        };
+
+        shell.Setup.RunCommand.Execute(null);
+        Assert.Same(runCompleted.Task, await Task.WhenAny(runCompleted.Task, Task.Delay(TimeSpan.FromSeconds(5))));
+        Assert.False(shell.Preview.HasScene);
+
+        shell.ShowPreviewCommand.Execute(null);
+        Assert.Same(previewLoaded.Task, await Task.WhenAny(previewLoaded.Task, Task.Delay(TimeSpan.FromSeconds(5))));
+
+        Assert.Same(shell.Preview, shell.Current);
+        Assert.Equal(1, generateCalls);
+        Assert.True(shell.Preview.HasScene);
+        Assert.Equal(ResultsFixture.StockCount, shell.Preview.Stocks.Length);
     }
 
     [Fact]

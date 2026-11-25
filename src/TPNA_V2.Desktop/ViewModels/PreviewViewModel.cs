@@ -453,11 +453,11 @@ public sealed class PreviewViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            UnavailableMessage = "3D preview generation was cancelled.";
+            ClearScene("3D preview generation was cancelled.", 0);
         }
         catch (Exception ex)
         {
-            UnavailableMessage = "Could not generate 3D preview: " + ex.Message;
+            ClearScene("Could not generate 3D preview: " + ex.Message, 0);
         }
         finally
         {
@@ -680,25 +680,66 @@ public sealed class PreviewViewModel : ObservableObject
     }
 
     /// <summary>
-    /// True when every stock in the payload is a stock of <paramref name="result"/>. A payload and a
-    /// result that share no stock are two different runs, however similar they look.
+    /// True when the payload's stocks and placed bodies match <paramref name="result"/> exactly:
+    /// same total stock count, every <c>(JobId, Index)</c> present once, same placement count per
+    /// stock, and every placed body's <c>InstanceId</c> and <c>StartMm</c> within 0.5 mm. Two
+    /// different nests of the same profile will therefore never falsely match.
     /// </summary>
     internal static bool Matches(PrototypeResult result, PreviewMeshFile file)
     {
+        if (file.Stocks.Length != result.TotalStocks)
+        {
+            return false;
+        }
+
+        var seen = new HashSet<(string JobId, int Index)>();
         foreach (PreviewStockMesh stock in file.Stocks)
         {
-            bool found = false;
+            string stockJobId = stock.JobId ?? string.Empty;
+            if (!seen.Add((stockJobId, stock.Index)))
+            {
+                return false;
+            }
+
+            StockRow? match = null;
             foreach (JobReport job in result.Jobs)
             {
-                if (!string.Equals(job.JobId, stock.JobId, StringComparison.Ordinal)) continue;
+                if (!string.Equals(job.JobId, stockJobId, StringComparison.Ordinal)) continue;
 
                 foreach (StockRow row in job.Stocks)
                 {
-                    if (row.Index == stock.Index) found = true;
+                    if (row.Index == stock.Index)
+                    {
+                        match = row;
+                        break;
+                    }
                 }
+
+                if (match is not null) break;
             }
 
-            if (!found) return false;
+            if (match is null) return false;
+
+            PreviewBodyMesh[] bodies = stock.Bodies ?? Array.Empty<PreviewBodyMesh>();
+            if (bodies.Length != match.Placements.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                PreviewBodyMesh body = bodies[i];
+                PlacedRow placement = match.Placements[i];
+                if (!string.Equals(body.InstanceId, placement.InstanceId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (Math.Abs(body.StartMm - placement.StartMm) > 0.5)
+                {
+                    return false;
+                }
+            }
         }
 
         return true;

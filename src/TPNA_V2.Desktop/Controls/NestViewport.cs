@@ -103,7 +103,7 @@ public sealed class NestViewport : Grid
 
     public NestViewport()
     {
-        Background = Brushes.Transparent; // hit-testable: the viewport itself takes no input
+        Background = Palette.Brush("ViewportBackgroundBrush"); // hit-testable: the viewport itself takes no input
         ClipToBounds = true;
 
         _viewport.Camera = _camera;
@@ -111,6 +111,9 @@ public sealed class NestViewport : Grid
         _viewport.Children.Add(new ModelVisual3D { Content = _root });
         Children.Add(_viewport);
     }
+
+    /// <summary>The 3D scene graph root, exposed internally so unit tests can inspect lights and meshes.</summary>
+    internal Model3DGroup SceneRoot => _root;
 
     /// <summary>The stock on screen; null shows nothing (the view reports why instead).</summary>
     public PreviewSceneView? Scene
@@ -353,13 +356,7 @@ public sealed class NestViewport : Grid
         Point now = e.GetPosition(this);
         if (_dragMode == DragMode.Orbit)
         {
-            double yaw = _dragYaw + ((now.X - _dragOrigin.X) * 0.4);
-            double pitch = Math.Clamp(
-                _dragPitch + ((now.Y - _dragOrigin.Y) * 0.3), MinPitchDegrees, MaxPitchDegrees);
-
-            _yawDegrees = yaw;
-            _pitchDegrees = pitch;
-            UpdateCamera();
+            ApplyOrbitDrag(_dragYaw, _dragPitch, now.X - _dragOrigin.X, now.Y - _dragOrigin.Y);
             e.Handled = true;
             return;
         }
@@ -405,6 +402,21 @@ public sealed class NestViewport : Grid
     {
         base.OnLostMouseCapture(e);
         _dragMode = DragMode.None;
+    }
+
+    /// <summary>
+    /// Applies a mouse orbit drag delta from the current camera orientation: dragging right
+    /// (<paramref name="deltaX"/> &gt; 0) decreases yaw so the part rotates right on screen, and
+    /// dragging down (<paramref name="deltaY"/> &gt; 0) increases pitch to tilt the top toward the viewer.
+    /// </summary>
+    internal void ApplyOrbitDrag(double deltaX, double deltaY) =>
+        ApplyOrbitDrag(_yawDegrees, _pitchDegrees, deltaX, deltaY);
+
+    private void ApplyOrbitDrag(double startYaw, double startPitch, double deltaX, double deltaY)
+    {
+        _yawDegrees = startYaw - (deltaX * 0.4);
+        _pitchDegrees = Math.Clamp(startPitch + (deltaY * 0.3), MinPitchDegrees, MaxPitchDegrees);
+        UpdateCamera();
     }
 
     private void BeginOrbit(MouseButtonEventArgs e, MouseButton button)
@@ -477,13 +489,12 @@ public sealed class NestViewport : Grid
         double halfY = scene.HalfYMm + EnvelopeMarginMm;
         double halfZ = scene.HalfZMm + EnvelopeMarginMm;
 
-        // Lighting, not chrome: an ambient fill plus two directional keys. Their ALPHA is the
-        // intensity (0x66 ambient, 0xCC key, 0x55 fill), tuned against the materials rather than
-        // against the UI, so they are weights rather than palette colours and stay out of
-        // Palette.xaml. Changing them changes how the steel is lit, not what colour it is.
-        _root.Children.Add(new AmbientLight(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)));
-        _root.Children.Add(new DirectionalLight(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), new Vector3D(-0.3, -0.8, -1)));
-        _root.Children.Add(new DirectionalLight(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF), new Vector3D(0.8, 0.4, -0.2)));
+        // Studio 3-point CAD lighting + subtle rim bounce. WPF Media3D lights ignore the alpha
+        // channel completely, so intensity MUST be encoded in RGB values (never ARGB with 0xFF RGB).
+        _root.Children.Add(new AmbientLight(Color.FromRgb(0x34, 0x3B, 0x48)));
+        _root.Children.Add(new DirectionalLight(Color.FromRgb(0xD8, 0xDF, 0xEC), new Vector3D(-0.45, -0.75, -0.85)));
+        _root.Children.Add(new DirectionalLight(Color.FromRgb(0x5A, 0x6A, 0x82), new Vector3D(0.75, 0.55, -0.25)));
+        _root.Children.Add(new DirectionalLight(Color.FromRgb(0x30, 0x3C, 0x4E), new Vector3D(0.15, 0.35, 0.90)));
 
         // A single un-placed part preview (Frame="part") has no stock bar, no remnant, and no
         // neighbour seams — drawing a stock envelope or remnant over it would describe a bar that
@@ -523,10 +534,14 @@ public sealed class NestViewport : Grid
         string? selectedPartId = SelectedPartId;
         bool colorByPart = ColorByPart;
 
-        Material defaultMaterial = Solid(Palette.Color("NestedFillBrush"));
-        Material selectedMaterial = Solid(Palette.Color("SelectedPartBrush"));
+        Color defaultColor = Palette.Color("NestedFillBrush");
+        Color selectedColor = Palette.Color("SelectedPartBrush");
+        Material defaultMaterial = ShadedPart(defaultColor);
+        Material defaultBackMaterial = ShadedBack(defaultColor);
+        Material selectedMaterial = ShadedPart(selectedColor);
+        Material selectedBackMaterial = ShadedBack(selectedColor);
         var partOrder = new Dictionary<string, int>(StringComparer.Ordinal);
-        var distinctMaterials = new Dictionary<int, Material>();
+        var distinctMaterials = new Dictionary<int, (Material Front, Material Back)>();
 
         foreach (PreviewBodyView body in scene.Bodies)
         {
@@ -543,26 +558,33 @@ public sealed class NestViewport : Grid
             bool isSelected = matchesInstance || matchesPart;
 
             Material material;
+            Material backMaterial;
             if (isSelected)
             {
                 material = selectedMaterial;
+                backMaterial = selectedBackMaterial;
                 HighlightedBodyCount++;
             }
             else if (colorByPart)
             {
                 int argb = PreviewPalette.DistinctArgbAt(partIndex);
-                if (!distinctMaterials.TryGetValue(argb, out material!))
+                if (!distinctMaterials.TryGetValue(argb, out (Material Front, Material Back) pair))
                 {
-                    material = Solid(ColorFromArgb(argb));
-                    distinctMaterials[argb] = material;
+                    Color color = ColorFromArgb(argb);
+                    pair = (ShadedPart(color), ShadedBack(color));
+                    distinctMaterials[argb] = pair;
                 }
+
+                material = pair.Front;
+                backMaterial = pair.Back;
             }
             else
             {
                 material = defaultMaterial;
+                backMaterial = defaultBackMaterial;
             }
 
-            _root.Children.Add(new GeometryModel3D(BodyMesh(body), material) { BackMaterial = material });
+            _root.Children.Add(new GeometryModel3D(BuildBodyMesh(body), material) { BackMaterial = backMaterial });
             BodyCount++;
             TriangleCount += body.TriangleCount;
         }
@@ -629,22 +651,59 @@ public sealed class NestViewport : Grid
         }
     }
 
-    /// <summary>One frozen triangle mesh straight from the payload's floats.</summary>
-    private static MeshGeometry3D BodyMesh(PreviewBodyView body)
+    /// <summary>
+    /// One frozen flat-shaded triangle mesh built from the payload's floats: vertices are unshared
+    /// per triangle with explicit unit face normals so sharp 90° edges, miters, copes, and hollow
+    /// bores stay crisp instead of bleeding normals across adjacent faces.
+    /// </summary>
+    internal static MeshGeometry3D BuildBodyMesh(PreviewBodyView body)
     {
         float[] source = body.Positions;
-        var positions = new Point3DCollection(source.Length / 3);
-        for (int i = 0; i + 2 < source.Length; i += 3)
+        int[] sourceIndices = body.Indices;
+        int vertexCount = source.Length / 3;
+        int triangleCount = sourceIndices.Length / 3;
+
+        var positions = new Point3DCollection(triangleCount * 3);
+        var normals = new Vector3DCollection(triangleCount * 3);
+        var indices = new Int32Collection(triangleCount * 3);
+
+        int outIndex = 0;
+        for (int t = 0; t + 2 < sourceIndices.Length; t += 3)
         {
-            positions.Add(new Point3D(source[i], source[i + 1], source[i + 2]));
+            int i0 = sourceIndices[t];
+            int i1 = sourceIndices[t + 1];
+            int i2 = sourceIndices[t + 2];
+            if ((uint)i0 >= (uint)vertexCount || (uint)i1 >= (uint)vertexCount || (uint)i2 >= (uint)vertexCount)
+            {
+                continue;
+            }
+
+            var p0 = new Point3D(source[i0 * 3], source[(i0 * 3) + 1], source[(i0 * 3) + 2]);
+            var p1 = new Point3D(source[i1 * 3], source[(i1 * 3) + 1], source[(i1 * 3) + 2]);
+            var p2 = new Point3D(source[i2 * 3], source[(i2 * 3) + 1], source[(i2 * 3) + 2]);
+
+            Vector3D cross = Vector3D.CrossProduct(p1 - p0, p2 - p0);
+            double lengthSquared = cross.LengthSquared;
+            Vector3D normal = lengthSquared > 1e-18 && double.IsFinite(lengthSquared)
+                ? cross / Math.Sqrt(lengthSquared)
+                : new Vector3D(0, 0, 1);
+
+            positions.Add(p0);
+            positions.Add(p1);
+            positions.Add(p2);
+            normals.Add(normal);
+            normals.Add(normal);
+            normals.Add(normal);
+            indices.Add(outIndex++);
+            indices.Add(outIndex++);
+            indices.Add(outIndex++);
         }
 
         var mesh = new MeshGeometry3D
         {
             Positions = positions,
-            // No normals: WPF derives flat normals from an unshared triangle soup, which is what a
-            // machined tube should look like (a smoothed cope reads as a blob).
-            TriangleIndices = new Int32Collection(body.Indices),
+            Normals = normals,
+            TriangleIndices = indices,
         };
 
         mesh.Freeze();
@@ -688,6 +747,38 @@ public sealed class NestViewport : Grid
         var material = new DiffuseMaterial(brush);
         material.Freeze();
         return material;
+    }
+
+    /// <summary>
+    /// Machined steel part material: diffuse base colour plus a subtle white specular sheen so
+    /// corners, fillets, copes, and miter bevels read unmistakably 3D under the studio rig.
+    /// </summary>
+    private static Material ShadedPart(Color colour)
+    {
+        var diffuseBrush = new SolidColorBrush(colour);
+        diffuseBrush.Freeze();
+        var specularBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+        specularBrush.Freeze();
+
+        var group = new MaterialGroup();
+        group.Children.Add(new DiffuseMaterial(diffuseBrush));
+        group.Children.Add(new SpecularMaterial(specularBrush, specularPower: 42));
+        group.Freeze();
+        return group;
+    }
+
+    /// <summary>
+    /// Darker matte back-face material so the interior walls of hollow bores look visually deeper
+    /// and distinct from outer walls.
+    /// </summary>
+    private static Material ShadedBack(Color colour)
+    {
+        Color darker = Color.FromArgb(
+            colour.A,
+            (byte)(colour.R * 0.62),
+            (byte)(colour.G * 0.62),
+            (byte)(colour.B * 0.62));
+        return Solid(darker);
     }
 
     private static Color ColorFromArgb(int argb) => Color.FromArgb(

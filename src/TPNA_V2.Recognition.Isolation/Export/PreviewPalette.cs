@@ -21,10 +21,10 @@ namespace TPNA_V2.Recognition.Isolation.Export;
 public static class PreviewPalette
 {
     /// <summary>The single part fill — <c>NestedFillBrush</c> in the desktop palette.</summary>
-    public const int PartArgb = unchecked((int)0xFF1D63D8);
+    public const int PartArgb = unchecked((int)0xFF4B8DF8);
 
     /// <summary>The shared-cut signal — <c>CutMarkBrush</c> in the desktop palette.</summary>
-    public const int CutArgb = unchecked((int)0xFFD32F2F);
+    public const int CutArgb = unchecked((int)0xFFFF5252);
 
     /// <summary>
     /// The dark end of the part colour, used as the 3D seam between two parts: the equivalent of the
@@ -33,30 +33,31 @@ public static class PreviewPalette
     /// fill or a packed bar reads as one long member, which is why it is nearly black rather than a
     /// slightly darker blue.
     /// </summary>
-    public const int SeamArgb = unchecked((int)0xFF04102A);
+    public const int SeamArgb = unchecked((int)0xFF071226);
 
     /// <summary>The waste/remnant fill of the 2D capacity track — <c>WasteFillBrush</c>.</summary>
-    public const int WasteArgb = unchecked((int)0xFFE4EBF7);
+    public const int WasteArgb = unchecked((int)0xFF1F293D);
 
     /// <summary>The capacity track's hairline stroke — <c>TrackStrokeBrush</c>.</summary>
-    public const int TrackArgb = unchecked((int)0xFFB4C4DF);
+    public const int TrackArgb = unchecked((int)0xFF4A5D80);
 
     /// <summary>Number of part colours in the table. One, for the reason in the type summary.</summary>
     public const int PaletteSize = 1;
 
     /// <summary>
     /// Six deterministic part colours used when the 3D preview's "Color by part" toggle is enabled.
-    /// Entry 0 matches <see cref="PartArgb"/>; none clashes with the amber selection highlight or the
-    /// red shared-cut marker.
+    /// Tuned for legibility against the dark CAD viewport background: entry 0 matches
+    /// <see cref="PartArgb"/>; none clashes with the amber selection highlight or the red shared-cut
+    /// marker.
     /// </summary>
     private static readonly int[] DistinctPalette =
     {
-        PartArgb,                    // 0: steel blue (#1D63D8)
-        unchecked((int)0xFF0D9488),  // 1: deep teal
-        unchecked((int)0xFF7C3AED),  // 2: vivid violet
-        unchecked((int)0xFF0891B2),  // 3: cyan-blue
-        unchecked((int)0xFF65A30D),  // 4: olive-green
-        unchecked((int)0xFFC026D3),  // 5: magenta
+        PartArgb,                    // 0: CAD steel blue (#4B8DF8)
+        unchecked((int)0xFF2DD4BF),  // 1: luminous teal
+        unchecked((int)0xFFA78BFA),  // 2: vivid violet
+        unchecked((int)0xFF38BDF8),  // 3: sky cyan
+        unchecked((int)0xFFA3E635),  // 4: lime-olive
+        unchecked((int)0xFFE879F9),  // 5: orchid magenta
     };
 
     /// <summary>Number of entries in the per-part distinct palette.</summary>

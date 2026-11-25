@@ -17,20 +17,20 @@ public sealed class PreviewPaletteTests
     [Fact]
     public void Preview_palette_part_colour_is_the_2d_bar_fill()
     {
-        Assert.Equal(unchecked((int)0xFF1D63D8), PreviewPalette.PartArgb);
+        Assert.Equal(unchecked((int)0xFF4B8DF8), PreviewPalette.PartArgb);
         Assert.Equal(1, PreviewPalette.PaletteSize);
         Assert.Equal(0, PreviewPalette.ColourKeyFor("P3-40x40x4"));
         Assert.Equal(PreviewPalette.PartArgb, PreviewPalette.ArgbAt(0));
 
         var brush = Assert.IsType<SolidColorBrush>(StockBarItem.PartFill);
-        Assert.Equal(Color.FromArgb(0xFF, 0x1D, 0x63, 0xD8), brush.Color);
+        Assert.Equal(Color.FromArgb(0xFF, 0x4B, 0x8D, 0xF8), brush.Color);
         Assert.True(brush.IsFrozen, "the 2D bar brush must stay frozen");
     }
 
     [Fact]
     public void Preview_palette_cut_colour_is_the_2d_bars_red()
     {
-        Assert.Equal(unchecked((int)0xFFD32F2F), PreviewPalette.CutArgb);
+        Assert.Equal(unchecked((int)0xFFFF5252), PreviewPalette.CutArgb);
     }
 
     [Fact]

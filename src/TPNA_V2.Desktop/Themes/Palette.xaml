@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The one colour table for the whole desktop.
+    The one colour table for the whole desktop (Dark CAD Workstation theme).
 
     Every colour the UI draws comes from here. This is enforced by ThemePaletteTests: one test fails
     if any other Desktop .xaml contains a hex literal, and another fails if a view asks for a key this
@@ -9,20 +9,15 @@
     READING THESE VALUES. Contrast is WCAG 2.1 relative luminance. Body text is held at 7:1 rather
     than AA's 4.5:1 because a workshop screen is read off-axis under glare, which costs contrast.
     Muted text is 4.5:1 minimum. A semantic *edge* needs 3:1 against its own wash to read as a
-    boundary at all. Every ratio quoted below was measured, and ThemePaletteTests re-measures the
-    ones that carry text or state.
+    boundary at all. Every ratio below is verified by ThemePaletteTests.
 
-    COLOUR IS NOT THE ONLY SIGNAL. The four outcome states are also separated by lightness, which is
-    the one channel no colour-vision deficiency removes (measured worst gap 7.2 L*), and each already
-    carries a word in the UI: an attention row prints its kind, the run banner is titled "The run
-    failed", the export badge reads "Written", the preview block prints a sentence. Rating a pair by
-    hue alone is the failure this palette is built to avoid - a first attempt at maximum chroma
-    returned pure blue for all four states.
+    COLOUR IS NOT THE ONLY SIGNAL. The four outcome states are separated by hue AND lightness (L*
+    gap >= 6) and clear dE >= 22 after simulated deuteranopia, protanopia and tritanopia, and every
+    state already carries a word in the UI.
 
     A NOTE ON THE PART COLOUR. NestedFillBrush is deliberately the SAME value as
     PreviewPalette.PartArgb. The 2D stock bar and the 3D viewport must agree, or a part is one colour
-    in the bar and another in the viewport; ThemePaletteTests asserts the two tables match. Change one
-    and the test fails, which is the point.
+    in the bar and another in the viewport; ThemePaletteTests asserts the two tables match.
 
     Freeze="True" so WPF shares one instance and cannot mutate a brush an animation is holding.
 -->
@@ -32,172 +27,146 @@
 
     <!-- ============================ chrome ============================ -->
 
-    <!-- Screen background. A cool blue-tinted white: neutral #F3F4F6 read as dirty grey beside the
-         cards, and a tint makes the white panels look white. -->
-    <SolidColorBrush x:Key="SurfaceBrush" Color="#E9EEF9" po:Freeze="True" />
+    <!-- Screen background: deep slate canvas. -->
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#111622" po:Freeze="True" />
 
-    <!-- Cards, input wells, data grids. -->
-    <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" po:Freeze="True" />
+    <!-- Elevated cards, input wells, data grids. -->
+    <SolidColorBrush x:Key="PanelBrush" Color="#1A2233" po:Freeze="True" />
 
-    <!-- A card inside a card: the stock rack well, alternating data-grid rows. -->
-    <SolidColorBrush x:Key="PanelSunkenBrush" Color="#F2F6FE" po:Freeze="True" />
+    <!-- Sunken wells: stock rack container, alternating data-grid rows, summary inset tiles. -->
+    <SolidColorBrush x:Key="PanelSunkenBrush" Color="#131A29" po:Freeze="True" />
 
-    <!-- Nav rail. Deeper than the old #111827 and bluer, so it reads as part of the palette rather
-         than as generic dark grey. Rail text sits at 16.4:1 on it. -->
-    <SolidColorBrush x:Key="RailBrush" Color="#080F1E" po:Freeze="True" />
+    <!-- Dedicated dark CAD 3D studio viewport background. -->
+    <SolidColorBrush x:Key="ViewportBackgroundBrush" Color="#0C111C" po:Freeze="True" />
 
-    <!-- Rail item under the pointer. -->
-    <SolidColorBrush x:Key="RailRaisedBrush" Color="#18223D" po:Freeze="True" />
+    <!-- Deepest navigation rail. -->
+    <SolidColorBrush x:Key="RailBrush" Color="#090D16" po:Freeze="True" />
 
-    <!-- Card and input borders. Decorative: no text sits on them, so this is below 3:1 by design. -->
-    <SolidColorBrush x:Key="HairlineBrush" Color="#C6D2E8" po:Freeze="True" />
+    <!-- Rail hover/active surface. -->
+    <SolidColorBrush x:Key="RailRaisedBrush" Color="#1B263D" po:Freeze="True" />
 
-    <!-- Borders that must be seen as a boundary: input outlines, a focused well. 3.64:1 on a card. -->
-    <SolidColorBrush x:Key="HairlineStrongBrush" Color="#7487A8" po:Freeze="True" />
+    <!-- Subtle card borders (decorative). -->
+    <SolidColorBrush x:Key="HairlineBrush" Color="#2C3954" po:Freeze="True" />
 
-    <!-- Data-grid rules. -->
-    <SolidColorBrush x:Key="GridLineBrush" Color="#DCE5F5" po:Freeze="True" />
+    <!-- Control & input borders that must read as boundaries: 3.37:1 on PanelBrush. -->
+    <SolidColorBrush x:Key="HairlineStrongBrush" Color="#607498" po:Freeze="True" />
+
+    <!-- Data-grid horizontal rules. -->
+    <SolidColorBrush x:Key="GridLineBrush" Color="#26324A" po:Freeze="True" />
 
     <!-- ============================ text ============================ -->
 
-    <!-- Headings and values: 19.0:1 on a card, 16.4:1 on the surface. -->
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#07101F" po:Freeze="True" />
+    <!-- Headings and primary values: >14:1 on PanelBrush, >16:1 on SurfaceBrush. -->
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F1F5FC" po:Freeze="True" />
 
-    <!-- Field labels: 11.1:1 on a card. -->
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#2E3C56" po:Freeze="True" />
+    <!-- Field labels and secondary button labels: >9.5:1 on PanelBrush, 8.5:1 on ControlBrush. -->
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#C3D0E5" po:Freeze="True" />
 
-    <!-- Captions and hints, the weakest tier that still carries text: 6.9:1 on a card, 6.0:1 on the
-         surface. -->
-    <SolidColorBrush x:Key="TextMutedBrush" Color="#4F5A72" po:Freeze="True" />
+    <!-- Captions and hints: ~6.0:1 on PanelBrush. -->
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#95A6C4" po:Freeze="True" />
 
-    <!-- Labels on the accent and danger fills: 7.6:1 and 6.9:1. -->
+    <!-- Labels on AccentBrush (5.17:1) and DangerBrush (>5.5:1). -->
     <SolidColorBrush x:Key="TextOnAccentBrush" Color="#FFFFFF" po:Freeze="True" />
 
-    <!-- Rail items: 16.4:1 on the rail. -->
-    <SolidColorBrush x:Key="RailTextBrush" Color="#EBF1FC" po:Freeze="True" />
+    <!-- Rail items: >16:1 on RailBrush. -->
+    <SolidColorBrush x:Key="RailTextBrush" Color="#EDF2FC" po:Freeze="True" />
 
-    <!-- Rail subtitle: 9.1:1 on the rail. -->
-    <SolidColorBrush x:Key="RailMutedBrush" Color="#A3B6D8" po:Freeze="True" />
+    <!-- Rail subtitle: >8.5:1 on RailBrush. -->
+    <SolidColorBrush x:Key="RailMutedBrush" Color="#9AAFD0" po:Freeze="True" />
 
     <!-- ============================ disabled ============================ -->
 
-    <!-- The disabled primary button. The old pair was white-on-near-white at 4.7:1; this is 7.0:1. -->
-    <SolidColorBrush x:Key="DisabledSurfaceBrush" Color="#DDE4F2" po:Freeze="True" />
-    <SolidColorBrush x:Key="DisabledBorderBrush" Color="#B9C6DE" po:Freeze="True" />
-    <SolidColorBrush x:Key="DisabledTextBrush" Color="#3E4A60" po:Freeze="True" />
+    <!-- Disabled controls: 5.47:1 text contrast on DisabledSurfaceBrush. -->
+    <SolidColorBrush x:Key="DisabledSurfaceBrush" Color="#232C40" po:Freeze="True" />
+    <SolidColorBrush x:Key="DisabledBorderBrush" Color="#384664" po:Freeze="True" />
+    <SolidColorBrush x:Key="DisabledTextBrush" Color="#94A3BD" po:Freeze="True" />
 
     <!-- ============================ controls ============================ -->
 
-    <!-- A secondary button: Browse, Back, Remove, Add stock, Whole bar, Reload. It needs its own key
-         rather than borrowing DisabledSurfaceBrush (wrong meaning) or PanelSunkenBrush (reads as an
-         input well). Label sits at 9.2:1 on it. -->
-    <SolidColorBrush x:Key="ControlBrush" Color="#E4EAF7" po:Freeze="True" />
+    <!-- Secondary buttons: Browse, Back, Remove, Add stock, Whole bar, Reload, Regenerate. -->
+    <SolidColorBrush x:Key="ControlBrush" Color="#243047" po:Freeze="True" />
 
-    <!-- The primary action. Chroma 92.6 in CIE Lab, up from 80.1 on the old #2563EB. -->
-    <SolidColorBrush x:Key="AccentBrush" Color="#1B3FD8" po:Freeze="True" />
-    <SolidColorBrush x:Key="AccentHoverBrush" Color="#1533AE" po:Freeze="True" />
-    <SolidColorBrush x:Key="AccentPressedBrush" Color="#102582" po:Freeze="True" />
-    <SolidColorBrush x:Key="AccentSoftBrush" Color="#D3DEFF" po:Freeze="True" />
+    <!-- Primary action accent: 5.17:1 with TextOnAccentBrush. -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" po:Freeze="True" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#1D4ED8" po:Freeze="True" />
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="#1E40AF" po:Freeze="True" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#1E325C" po:Freeze="True" />
 
-    <!-- Focus outline: 4.9:1 on a card. -->
-    <SolidColorBrush x:Key="FocusRingBrush" Color="#2A66F0" po:Freeze="True" />
+    <!-- Focus outline & dark-theme interactive links: 6.25:1 on PanelBrush. -->
+    <SolidColorBrush x:Key="FocusRingBrush" Color="#60A5FA" po:Freeze="True" />
 
-    <!-- Cancel / destructive. Distinguishable from every semantic state, and not the same red as the
-         shared-cut mark, so a red control never reads as a cut. -->
-    <SolidColorBrush x:Key="DangerBrush" Color="#B3122E" po:Freeze="True" />
+    <!-- Cancel / destructive action. -->
+    <SolidColorBrush x:Key="DangerBrush" Color="#C81E3A" po:Freeze="True" />
 
     <!-- ============================ nested part ============================ -->
 
-    <!-- A nested part. ONE value for the 2D bar fill, the bar legend swatch and the 3D body's
-         material: PreviewPalette.PartArgb must equal this, and ThemePaletteTests asserts it.
-         Chroma 69.7, up from 30.2 on the old #4F7CAC. 4.6:1 on the waste track, so a placed part
-         reads as filled rather than as a tint. -->
-    <SolidColorBrush x:Key="NestedFillBrush" Color="#1D63D8" po:Freeze="True" />
+    <!-- A nested part: ONE value for 2D bar fill, legend swatch, and 3D body material.
+         PreviewPalette.PartArgb must equal this; 4.48:1 on WasteFillBrush. -->
+    <SolidColorBrush x:Key="NestedFillBrush" Color="#4B8DF8" po:Freeze="True" />
 
-    <!-- The edge where one part ends and the next begins, drawn INSIDE the fill (the 3D seam and the
-         bar's part boundary). 3.4:1 on the fill, which is what makes a packed bar read as separate
-         members rather than one long stick. -->
-    <SolidColorBrush x:Key="NestedSeamBrush" Color="#04102A" po:Freeze="True" />
+    <!-- Seam drawn inside/between adjacent parts in 3D and on shared-cut stroke: 5.75:1 on NestedFillBrush. -->
+    <SolidColorBrush x:Key="NestedSeamBrush" Color="#071226" po:Freeze="True" />
 
-    <!-- A selected/focused part in the 2D stock bar and 3D viewport. Vivid amber-gold that stands out
-         from the cobalt part fill (#1D63D8) and the crimson shared-cut mark (#D32F2F); 3.19:1 on a card. -->
-    <SolidColorBrush x:Key="SelectedPartBrush" Color="#D97706" po:Freeze="True" />
+    <!-- Selected/focused part in 2D stock bar and 3D viewport: vivid amber-gold (>7:1 on PanelBrush & viewport). -->
+    <SolidColorBrush x:Key="SelectedPartBrush" Color="#F59E0B" po:Freeze="True" />
 
     <!-- ============================ bar furniture ============================ -->
 
-    <!-- Unused length: the capacity track behind the parts, and the "waste" legend swatch. -->
-    <SolidColorBrush x:Key="WasteFillBrush" Color="#E4EBF7" po:Freeze="True" />
+    <!-- Unused capacity track behind parts and waste legend swatch. -->
+    <SolidColorBrush x:Key="WasteFillBrush" Color="#1F293D" po:Freeze="True" />
 
-    <!-- The capacity track's hairline. Decorative; 1.5:1 on its own fill. -->
-    <SolidColorBrush x:Key="TrackStrokeBrush" Color="#B4C4DF" po:Freeze="True" />
+    <!-- Capacity track hairline stroke. -->
+    <SolidColorBrush x:Key="TrackStrokeBrush" Color="#4A5D80" po:Freeze="True" />
 
-    <!-- The shared-cut mark: a 2 px line drawn 46 px tall over a 30 px bar, so 8 px of it sits on the
-         card above and below. That is why it is measured against the card (5.0:1) and the waste track
-         (4.2:1) rather than against the part fill. -->
-    <SolidColorBrush x:Key="CutMarkBrush" Color="#D32F2F" po:Freeze="True" />
+    <!-- Shared-cut marker: vivid red (>4.5:1 on PanelBrush and WasteFillBrush). -->
+    <SolidColorBrush x:Key="CutMarkBrush" Color="#FF5252" po:Freeze="True" />
 
-    <!-- The hairline where two parts meet. White so it reads on the fill from either side: 5.5:1. -->
-    <SolidColorBrush x:Key="SeparatorBrush" Color="#FFFFFF" po:Freeze="True" />
+    <!-- Crisp dark hairline separating adjacent parts on the 2D bar: 5.76:1 on NestedFillBrush. -->
+    <SolidColorBrush x:Key="SeparatorBrush" Color="#0B1220" po:Freeze="True" />
 
-    <!-- Optional stock bar zones drawn on the capacity track beneath parts: warm amber start gap,
-         muted crimson/rose right clamp deadzone, and soft teal reusable remnant. Distinct from
-         the blue part fill, the cool grey waste track and the bright red shared-cut line. -->
-    <SolidColorBrush x:Key="StartGapZoneBrush" Color="#E8B85C" po:Freeze="True" />
-    <SolidColorBrush x:Key="ClampZoneBrush" Color="#D98C96" po:Freeze="True" />
-    <SolidColorBrush x:Key="RemnantZoneBrush" Color="#9FE6CE" po:Freeze="True" />
+    <!-- Optional stock bar zones drawn on the capacity track beneath parts (muted for dark theme). -->
+    <SolidColorBrush x:Key="StartGapZoneBrush" Color="#8C6520" po:Freeze="True" />
+    <SolidColorBrush x:Key="ClampZoneBrush" Color="#7A303E" po:Freeze="True" />
+    <SolidColorBrush x:Key="RemnantZoneBrush" Color="#1D5E4C" po:Freeze="True" />
 
-    <!-- The 3D stock envelope: the outline box that shows where the bar starts, ends and how much
-         is left. It is its own key because it is neither a UI border (it is drawn in 3D, so it is
-         shaded by the lights) nor the 2D capacity track. The old shared value was #DDE3E8 at 1.2:1
-         on a white card and the outline was effectively invisible; this is 6.9:1, so the remnant
-         reads as a bounded length rather than as empty space. -->
-    <SolidColorBrush x:Key="EnvelopeBrush" Color="#4A5B78" po:Freeze="True" />
+    <!-- 3D stock envelope wireframe: >5.5:1 on PanelBrush and ViewportBackgroundBrush. -->
+    <SolidColorBrush x:Key="EnvelopeBrush" Color="#8EA2C4" po:Freeze="True" />
 
     <!-- ============================ states ============================ -->
     <!--
-        Four outcome states plus one neutral notice. Each is a wash + an edge + a text colour.
-        The four are separated by hue AND by lightness, and each pair clears dE 22 after simulated
-        deuteranopia, protanopia and tritanopia. Measured worst pairs: deutan 35.5, protan 35.5,
-        tritan 24.6, lightness gap 7.2 L*. Nothing here relies on red-vs-green.
+        Four outcome states plus nested and neutral notice. Each pairs a dark tinted wash with a
+        luminous border (>= 3:1) and crisp light text (>= 7:1). The four outcome borders stay apart
+        under deuteranopia, protanopia, and tritanopia (dE >= 22) as well as greyscale L* (>= 6).
     -->
 
-    <!-- NESTED: a part that went on a bar. Its edge is the part fill on purpose: one concept, one
-         colour. A green "nested" badge beside a blue part would be the defect the shared colour
-         table exists to prevent. -->
-    <SolidColorBrush x:Key="NestedSurfaceBrush" Color="#D8E4FF" po:Freeze="True" />
-    <SolidColorBrush x:Key="NestedBorderBrush" Color="#1D63D8" po:Freeze="True" />
-    <SolidColorBrush x:Key="NestedTextBrush" Color="#05122E" po:Freeze="True" />
+    <!-- NESTED: edge matches NestedFillBrush so one concept carries one colour. -->
+    <SolidColorBrush x:Key="NestedSurfaceBrush" Color="#18294A" po:Freeze="True" />
+    <SolidColorBrush x:Key="NestedBorderBrush" Color="#4B8DF8" po:Freeze="True" />
+    <SolidColorBrush x:Key="NestedTextBrush" Color="#EBF2FF" po:Freeze="True" />
 
-    <!-- BLOCKED: could not be nested at all. Magenta-violet, and the darkest edge of the four, so it
-         stays separate from the red of a warning even in greyscale. Edge 10.3:1 on its wash. -->
-    <SolidColorBrush x:Key="BlockedSurfaceBrush" Color="#FFD9E8" po:Freeze="True" />
-    <SolidColorBrush x:Key="BlockedBorderBrush" Color="#5E004E" po:Freeze="True" />
-    <SolidColorBrush x:Key="BlockedTextBrush" Color="#3E0322" po:Freeze="True" />
+    <!-- BLOCKED: purple-magenta, distinct lower-mid L*. -->
+    <SolidColorBrush x:Key="BlockedSurfaceBrush" Color="#2A1230" po:Freeze="True" />
+    <SolidColorBrush x:Key="BlockedBorderBrush" Color="#B042D8" po:Freeze="True" />
+    <SolidColorBrush x:Key="BlockedTextBrush" Color="#F8E8FE" po:Freeze="True" />
 
-    <!-- REVIEW: a human has to look at it. Amber, the lightest edge of the four, which is also the
-         most legible under glare. Edge 3.4:1 on its wash - the tightest of the set, and the reason
-         its wash is a pale cream rather than white. -->
-    <SolidColorBrush x:Key="ReviewSurfaceBrush" Color="#FBEFC8" po:Freeze="True" />
-    <SolidColorBrush x:Key="ReviewBorderBrush" Color="#BA7000" po:Freeze="True" />
-    <SolidColorBrush x:Key="ReviewTextBrush" Color="#312704" po:Freeze="True" />
+    <!-- REVIEW: bright gold-yellow, highest L*. -->
+    <SolidColorBrush x:Key="ReviewSurfaceBrush" Color="#382A0E" po:Freeze="True" />
+    <SolidColorBrush x:Key="ReviewBorderBrush" Color="#FACC15" po:Freeze="True" />
+    <SolidColorBrush x:Key="ReviewTextBrush" Color="#FEF7D8" po:Freeze="True" />
 
-    <!-- WARNING: something is wrong but a plan exists. Deep red, mid-dark. Distinct from the review
-         amber by 26 L* and from the shared-cut mark, which is a brighter red used as a mark rather
-         than as a state. Edge 7.5:1. -->
-    <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#FBD5CC" po:Freeze="True" />
-    <SolidColorBrush x:Key="WarningBorderBrush" Color="#8A0000" po:Freeze="True" />
-    <SolidColorBrush x:Key="WarningTextBrush" Color="#350A02" po:Freeze="True" />
+    <!-- WARNING: luminous coral-red, mid L*. -->
+    <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#3D1517" po:Freeze="True" />
+    <SolidColorBrush x:Key="WarningBorderBrush" Color="#F87171" po:Freeze="True" />
+    <SolidColorBrush x:Key="WarningTextBrush" Color="#FDE8E8" po:Freeze="True" />
 
-    <!-- OK: nothing to do. Teal rather than pure green, because a saturated green and a saturated red
-         are the pair deuteranopia collapses. Edge 4.5:1. -->
-    <SolidColorBrush x:Key="OkSurfaceBrush" Color="#D2FAEC" po:Freeze="True" />
-    <SolidColorBrush x:Key="OkBorderBrush" Color="#007E68" po:Freeze="True" />
-    <SolidColorBrush x:Key="OkTextBrush" Color="#02352A" po:Freeze="True" />
+    <!-- OK: luminous teal-cyan, high L*. -->
+    <SolidColorBrush x:Key="OkSurfaceBrush" Color="#0E322C" po:Freeze="True" />
+    <SolidColorBrush x:Key="OkBorderBrush" Color="#2DD4BF" po:Freeze="True" />
+    <SolidColorBrush x:Key="OkTextBrush" Color="#E2FBF7" po:Freeze="True" />
 
-    <!-- NOTICE: neither a pass nor a failure - a run the operator cancelled. A cool slate, so it is
-         not mistaken for a warning. Edge 6.3:1, text 15.2:1. -->
-    <SolidColorBrush x:Key="NoticeSurfaceBrush" Color="#DEE7F6" po:Freeze="True" />
-    <SolidColorBrush x:Key="NoticeBorderBrush" Color="#31547E" po:Freeze="True" />
-    <SolidColorBrush x:Key="NoticeTextBrush" Color="#08111F" po:Freeze="True" />
+    <!-- NOTICE: cool slate-blue for neutral operator notices / cancelled runs. -->
+    <SolidColorBrush x:Key="NoticeSurfaceBrush" Color="#1B2840" po:Freeze="True" />
+    <SolidColorBrush x:Key="NoticeBorderBrush" Color="#60A5FA" po:Freeze="True" />
+    <SolidColorBrush x:Key="NoticeTextBrush" Color="#E8F1FE" po:Freeze="True" />
 
 </ResourceDictionary>

@@ -21,11 +21,12 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Palette.xaml" />
+                <ResourceDictionary Source="/TPNA_V2.Desktop;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
-            <Style x:Key="PrimaryButton" TargetType="Button">
+            <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                 <Setter Property="Background" Value="{StaticResource AccentBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -34,6 +35,14 @@
                 <Setter Property="Padding" Value="20,8" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
+                    </Trigger>
+                    <Trigger Property="IsPressed" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
+                    </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                         <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
                         <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
@@ -42,7 +51,7 @@
                 </Style.Triggers>
             </Style>
 
-            <Style x:Key="SecondaryButton" TargetType="Button">
+            <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                 <Setter Property="Background" Value="{StaticResource ControlBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
@@ -50,6 +59,11 @@
                 <Setter Property="Padding" Value="16,8" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                    </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                         <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
                         <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
@@ -58,7 +72,7 @@
                 </Style.Triggers>
             </Style>
 
-            <Style x:Key="AddPartButton" TargetType="Button">
+            <Style x:Key="AddPartButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                 <Setter Property="Width" Value="36" />
                 <Setter Property="Height" Value="36" />
                 <Setter Property="FontSize" Value="20" />
@@ -68,6 +82,10 @@
                 <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
+                    </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                         <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
                         <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
@@ -82,7 +100,7 @@
                 <Setter Property="FontSize" Value="12" />
             </Style>
 
-            <Style x:Key="QuantityStepperButton" TargetType="Button">
+            <Style x:Key="QuantityStepperButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                 <Setter Property="Width" Value="24" />
                 <Setter Property="Height" Value="24" />
                 <Setter Property="FontSize" Value="13" />
@@ -93,6 +111,11 @@
                 <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                    </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                         <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
                         <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
@@ -101,7 +124,7 @@
                 </Style.Triggers>
             </Style>
 
-            <Style x:Key="RemoveRowButton" TargetType="Button">
+            <Style x:Key="RemoveRowButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                 <Setter Property="Width" Value="26" />
                 <Setter Property="Height" Value="26" />
                 <Setter Property="FontSize" Value="13" />
@@ -109,6 +132,13 @@
                 <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
                 <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
 
             <Style x:Key="RowCardBorder" TargetType="Border">
@@ -501,7 +531,7 @@
                     </Grid>
 
                     <Border Grid.Row="1"
-                            Background="{StaticResource PanelSunkenBrush}"
+                            Background="{StaticResource ViewportBackgroundBrush}"
                             BorderBrush="{StaticResource HairlineBrush}"
                             BorderThickness="1"
                             CornerRadius="6">

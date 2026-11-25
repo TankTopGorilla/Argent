@@ -44,6 +44,7 @@ public sealed class ThemePaletteTests
         "src/TPNA_V2.Desktop/Views/ExportView.xaml",
         "src/TPNA_V2.Desktop/Views/ImportPartsWindow.xaml",
         "src/TPNA_V2.Desktop/Controls/StockBar.xaml",
+        "src/TPNA_V2.Desktop/Themes/Controls.xaml",
     };
 
     // ------------------------------------------------------------------ T1
@@ -240,10 +241,12 @@ public sealed class ThemePaletteTests
             ("WarningTextBrush", "WarningSurfaceBrush", 7.0),
             ("NoticeBorderBrush", "NoticeSurfaceBrush", 3.0),
             ("NoticeTextBrush", "NoticeSurfaceBrush", 7.0),
-            // The 3D stock envelope is drawn inside the white viewport card, so it is the card it
-            // has to read against - the same reason the remnant is visible at all.
+            // The 3D stock envelope and selection highlight must read clearly on both PanelBrush and
+            // ViewportBackgroundBrush so the remnant outline and selected parts stand out cleanly.
             ("EnvelopeBrush", "PanelBrush", 3.0),
+            ("EnvelopeBrush", "ViewportBackgroundBrush", 3.0),
             ("SelectedPartBrush", "PanelBrush", 3.0),
+            ("SelectedPartBrush", "ViewportBackgroundBrush", 3.0),
             ("SeparatorBrush", "NestedFillBrush", 3.0),
         };
 

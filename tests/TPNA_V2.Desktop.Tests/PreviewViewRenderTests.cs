@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Controls;
 using TPNA_V2.Desktop.ViewModels;
@@ -447,6 +448,151 @@ public sealed class PreviewViewRenderTests
         Assert.Null(failure);
         Assert.Equal(220d, targetAfterNext, 3);
         Assert.Equal(1, highlightedAfterNext);
+    }
+
+    [Fact]
+    public void Nest_viewport_uses_rgb_scaled_non_white_ambient_light_and_studio_directional_rig()
+    {
+        Color? ambientColor = null;
+        int directionalCount = 0;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var scene = PreviewSceneBuilder.Build(PreviewMeshSynthetic.CreateMesh().Stocks[0], new[] { 300d });
+                var viewport = new NestViewport { Scene = scene };
+
+                foreach (Model3D model in viewport.SceneRoot.Children)
+                {
+                    if (model is AmbientLight ambient)
+                    {
+                        ambientColor = ambient.Color;
+                    }
+                    else if (model is DirectionalLight)
+                    {
+                        directionalCount++;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.NotNull(ambientColor);
+        Assert.True(
+            ambientColor!.Value.R < 128 && ambientColor.Value.G < 128 && ambientColor.Value.B < 128,
+            $"ambient light RGB must be attenuated (WPF Media3D ignores alpha), got {ambientColor.Value}");
+        Assert.True(directionalCount >= 3, $"expected 3-point studio directional rig, got {directionalCount}");
+    }
+
+    [Fact]
+    public void Nest_viewport_build_body_mesh_unshares_vertices_and_computes_finite_unit_normals()
+    {
+        int positionCount = 0;
+        int normalCount = 0;
+        bool allUnitAndFinite = false;
+        Vector3D firstNormal = default;
+        Vector3D secondNormal = default;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                // Two perpendicular triangles sharing vertices 0 & 1 (a 90° corner), plus a degenerate triangle.
+                float[] positions =
+                {
+                    0, 0, 0,
+                    10, 0, 0,
+                    0, 10, 0,
+                    0, 0, 10,
+                };
+                int[] indices =
+                {
+                    0, 1, 2, // +Z face
+                    0, 3, 1, // +Y face (shares edge 0-1)
+                    0, 0, 0, // degenerate
+                };
+                var body = new PreviewBodyView("P1#1", "P1", 0, 0, 10, positions, indices);
+                MeshGeometry3D mesh = NestViewport.BuildBodyMesh(body);
+
+                positionCount = mesh.Positions.Count;
+                normalCount = mesh.Normals.Count;
+                firstNormal = mesh.Normals[0];
+                secondNormal = mesh.Normals[3];
+
+                allUnitAndFinite = mesh.Normals.All(n =>
+                    double.IsFinite(n.X) && double.IsFinite(n.Y) && double.IsFinite(n.Z) &&
+                    Math.Abs(n.Length - 1.0) < 1e-6);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.Equal(9, positionCount); // 3 triangles * 3 unshared vertices
+        Assert.Equal(9, normalCount);
+        Assert.True(allUnitAndFinite, "every triangle vertex must have a finite unit normal");
+        Assert.Equal(1.0, firstNormal.Z, 5);
+        Assert.Equal(1.0, secondNormal.Y, 5);
+    }
+
+    [Fact]
+    public void Nest_viewport_horizontal_orbit_drag_right_decreases_yaw_and_pitch_stays_natural()
+    {
+        double initialYaw = 0;
+        double yawAfterRightDrag = 0;
+        double initialPitch = 0;
+        double pitchAfterDownDrag = 0;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var scene = PreviewSceneBuilder.Build(PreviewMeshSynthetic.CreateMesh().Stocks[0], Array.Empty<double>());
+                var viewport = new NestViewport { Scene = scene };
+                var host = new Border { Width = 900, Height = 560, Child = viewport };
+                host.Measure(new Size(900, 560));
+                host.Arrange(new Rect(0, 0, 900, 560));
+                host.UpdateLayout();
+
+                initialYaw = viewport.YawDegrees;
+                initialPitch = viewport.PitchDegrees;
+
+                viewport.ApplyOrbitDrag(deltaX: 50, deltaY: 0);
+                yawAfterRightDrag = viewport.YawDegrees;
+
+                viewport.ApplyOrbitDrag(deltaX: 0, deltaY: 30);
+                pitchAfterDownDrag = viewport.PitchDegrees;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.True(
+            yawAfterRightDrag < initialYaw,
+            $"dragging right (deltaX > 0) must decrease YawDegrees so the part turns right, got {initialYaw} -> {yawAfterRightDrag}");
+        Assert.Equal(initialYaw - 20.0, yawAfterRightDrag, 5);
+        Assert.True(
+            pitchAfterDownDrag > initialPitch,
+            $"dragging down (deltaY > 0) must increase PitchDegrees, got {initialPitch} -> {pitchAfterDownDrag}");
     }
 
     private static void Run(Thread thread)

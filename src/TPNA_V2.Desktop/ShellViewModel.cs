@@ -211,12 +211,18 @@ public sealed class ShellViewModel : ObservableObject
     /// <summary>
     /// Shows the 3D preview, reloading the payload first: the operator may have exported from the
     /// Export screen since the last look, and a stale picture is worse than an honest "unavailable".
+    /// When a completed run has no matching preview mesh yet, kicks off on-demand generation so
+    /// switching to 3D preview after a new nest shows the new nest automatically.
     /// </summary>
     private void ShowPreview()
     {
         Setup.IsRunning = false;
         Preview.Refresh();
         Current = Preview;
+        if (!Preview.HasScene && Preview.CanGeneratePreview)
+        {
+            _ = Preview.GeneratePreviewCommand.ExecuteAsync();
+        }
     }
 
     private async void OnInspectStockIn3DRequested(object? sender, (string JobId, int StockIndex) target)
@@ -271,6 +277,21 @@ public sealed class ShellViewModel : ObservableObject
         HtmlReportWriter.Write(result, outputDirectory);
         LabelsReportWriter.Write(result, outputDirectory);
         CsvReportWriter.WriteAll(result, outputDirectory);
+
+        // Remove any preview.json left behind by an earlier nest in this output folder so the 3D
+        // preview never displays geometry from a previous run.
+        try
+        {
+            string stalePreviewPath = Path.Combine(outputDirectory, PreviewMeshFormat.FileName);
+            if (File.Exists(stalePreviewPath))
+            {
+                File.Delete(stalePreviewPath);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup; PreviewViewModel.Matches also rejects mismatched payloads.
+        }
     }
 
     /// <summary>

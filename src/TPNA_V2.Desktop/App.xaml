@@ -10,6 +10,7 @@
                 <!-- The one colour table. Every other XAML merges this same file too, so a view
                      loads on its own in a test host with no Application. -->
                 <ResourceDictionary Source="Themes/Palette.xaml" />
+                <ResourceDictionary Source="Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

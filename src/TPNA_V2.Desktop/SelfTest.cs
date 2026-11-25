@@ -11,6 +11,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Controls;
+using TPNA_V2.Desktop.Themes;
 using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Desktop.Views;
 using TPNA_V2.Domain;
@@ -138,7 +139,7 @@ internal static class SelfTest
         {
             Width = Width,
             Height = Height,
-            Background = Brushes.White,
+            Background = Palette.Brush("SurfaceBrush"),
             Child = content,
         };
 
@@ -177,7 +178,7 @@ internal static class SelfTest
         {
             Text = "TPNA_V2 offscreen render self-test",
             FontSize = 28,
-            Foreground = Brushes.Black,
+            Foreground = Palette.Brush("TextPrimaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(48, 0, 0, 48),
