@@ -19,6 +19,7 @@ namespace TPNA_V2.Desktop.Tests;
 /// reaches the visual tree with one editor per stock row. A blank render, or a view model whose rows never
 /// become controls, is the failure this exists to catch.
 /// </summary>
+[Collection("WpfSta")]
 public sealed class SetupViewRenderTests
 {
     private const int Width = 1200;
@@ -103,6 +104,53 @@ public sealed class SetupViewRenderTests
         Assert.True(pngBytes > 1024, $"the render produced {pngBytes} bytes");
         Assert.True(nonWhitePixels > 0, "the render was blank");
         Assert.Equal(2, rowEditors);
+    }
+
+    [Fact]
+    public void Setup_view_renders_categorized_profile_stock_rows_and_is_not_blank()
+    {
+        int profileRowEditors = 0;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var vm = new SetupViewModel(() => null, new AppSettings(
+                    PartsDirectory: @"C:\parts",
+                    OutputDirectory: @"C:\out",
+                    MaterialKey: "s235"));
+                vm.ProfileRackRows.Add(new ProfileRackRowViewModel(StockProfileCategory.RectangularTube, "40x40x2", 6000, 4, "s235"));
+                vm.ProfileRackRows.Add(new ProfileRackRowViewModel(StockProfileCategory.RectangularTube, "40x60x2", 6000, 5, "ss304"));
+
+                var view = new SetupView { DataContext = vm };
+                var host = new Border
+                {
+                    Width = Width,
+                    Height = Height,
+                    Background = Brushes.White,
+                    Child = view,
+                };
+
+                host.Measure(new Size(Width, Height));
+                host.Arrange(new Rect(0, 0, Width, Height));
+                host.UpdateLayout();
+
+                profileRowEditors = Descendants<FrameworkElement>(view)
+                    .Count(e => string.Equals(e.Tag as string, "profile-rack-row", StringComparison.Ordinal));
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(failure);
+        Assert.Equal(2, profileRowEditors);
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root)

@@ -36,7 +36,8 @@ public sealed record JobDocument(
     bool PreviewMesh = false,
     NestObjective Objective = NestObjective.MinimizeStocks,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<ProfileStockRack> ProfileStockRacks = default)
+    ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
+    string MaterialKey = MaterialEstimator.DefaultMaterialKey)
 {
     /// <summary>The only schema version this build reads and writes.</summary>
     public const int CurrentVersion = 1;
@@ -63,7 +64,8 @@ public sealed record JobDocument(
         && CommonCuts == other.CommonCuts
         && PreviewMesh == other.PreviewMesh
         && Objective == other.Objective
-        && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan());
+        && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
+        && string.Equals(MaterialKey, other.MaterialKey, StringComparison.Ordinal);
 
     public override int GetHashCode()
     {
@@ -71,6 +73,7 @@ public sealed record JobDocument(
             Version, PartsDirectory, OutputDirectory, AssemblyMultiplier,
             StockLengthMm, Strategy, CommonCuts, PreviewMesh);
         hash = unchecked((hash * 31) + Objective.GetHashCode());
+        hash = unchecked((hash * 31) + StringComparer.Ordinal.GetHashCode(MaterialKey ?? string.Empty));
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         hash = unchecked((hash * 31) + StartGapMm.GetHashCode());
         hash = unchecked((hash * 31) + InterPartGapMm.GetHashCode());
@@ -236,6 +239,9 @@ public static class JobFileStore
             bool previewMesh = ReadOptionalBool(root, "previewMesh", defaultValue: false);
             NestObjective objective = ReadOptionalObjective(root, "objective", NestObjective.MinimizeStocks);
             ImmutableArray<ProfileStockRack> profileStockRacks = ReadProfileStockRacks(root);
+            string materialKey = ReadOptionalString(root, "materialKey", defaultValue: MaterialEstimator.DefaultMaterialKey);
+            if (string.IsNullOrWhiteSpace(materialKey))
+                materialKey = MaterialEstimator.DefaultMaterialKey;
 
             return new JobDocument(
                 Version: version,
@@ -254,7 +260,8 @@ public static class JobFileStore
                 CommonCuts: commonCuts,
                 PreviewMesh: previewMesh,
                 Objective: objective,
-                ProfileStockRacks: profileStockRacks);
+                ProfileStockRacks: profileStockRacks,
+                MaterialKey: materialKey);
         }
     }
 
@@ -496,7 +503,53 @@ public static class JobFileStore
                     FormattableString.Invariant($"profileStockRacks[{index}].stockBatches"));
             }
 
-            builder.Add(new ProfileStockRack(profileLabel, batches));
+            string? materialKey = null;
+            if (TryGetPropertyIgnoreCase(item, "materialKey", out JsonElement matElem)
+                && matElem.ValueKind != JsonValueKind.Null)
+            {
+                if (matElem.ValueKind != JsonValueKind.String)
+                {
+                    throw new InvalidDataException(FormattableString.Invariant(
+                        $"'profileStockRacks[{index}].materialKey' must be a string."));
+                }
+
+                string? rawMat = matElem.GetString();
+                materialKey = string.IsNullOrWhiteSpace(rawMat) ? null : rawMat.Trim();
+            }
+
+            StockProfileCategory? category = null;
+            if (TryGetPropertyIgnoreCase(item, "category", out JsonElement catElem)
+                && catElem.ValueKind != JsonValueKind.Null)
+            {
+                if (catElem.ValueKind == JsonValueKind.String)
+                {
+                    string? rawCat = catElem.GetString();
+                    if (!ProfileStockRack.TryParseCategory(rawCat, out StockProfileCategory parsedCat))
+                    {
+                        throw new InvalidDataException(FormattableString.Invariant(
+                            $"'profileStockRacks[{index}].category' has unsupported value '{rawCat}'."));
+                    }
+
+                    category = parsedCat;
+                }
+                else if (catElem.ValueKind == JsonValueKind.Number && catElem.TryGetInt32(out int catNum))
+                {
+                    if (!Enum.IsDefined((StockProfileCategory)catNum))
+                    {
+                        throw new InvalidDataException(FormattableString.Invariant(
+                            $"'profileStockRacks[{index}].category' has unsupported numeric value {catNum}."));
+                    }
+
+                    category = (StockProfileCategory)catNum;
+                }
+                else
+                {
+                    throw new InvalidDataException(FormattableString.Invariant(
+                        $"'profileStockRacks[{index}].category' must be a valid category string or integer."));
+                }
+            }
+
+            builder.Add(new ProfileStockRack(profileLabel, batches, materialKey, category));
             index++;
         }
 

@@ -8,6 +8,7 @@ using TPNA_V2.Desktop.ViewModels;
 
 namespace TPNA_V2.Desktop.Tests;
 
+[Collection("WpfSta")]
 public sealed class LocalizationTests : IDisposable
 {
     private readonly string _directory =

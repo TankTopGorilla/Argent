@@ -28,6 +28,7 @@ namespace TPNA_V2.Desktop.Tests;
 /// time and throws, but only for the view that is loaded; a view nobody opens in a test can carry a
 /// typo for months. Enumerating keys across every file is the only check that sees all of them.</para>
 /// </summary>
+[Collection("WpfSta")]
 public sealed class ThemePaletteTests
 {
     private const string PaletteRelativePath = "src/TPNA_V2.Desktop/Themes/Palette.xaml";

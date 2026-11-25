@@ -758,6 +758,52 @@ public sealed class ResultsViewModelTests
         Assert.Equal("↻ Flipped", vm.Stocks[0].Placements[1].Orientation);
     }
 
+    [Fact]
+    public void Per_job_material_displays_in_purchasing_lines_and_stock_card_headers_with_distinct_densities()
+    {
+        var stock1 = new StockRow(1, ImmutableArray.Create(new PlacedRow("p1", "d1", 3000, 0)), 3000, 0, 3000, 6000);
+        var stock2 = new StockRow(1, ImmutableArray.Create(new PlacedRow("p2", "d2", 2500, 0)), 2500, 0, 2500, 5000);
+
+        var steelJob = new JobReport(
+            "job-steel",
+            "RectangularTube 40x40x2",
+            ImmutableArray.Create(stock1),
+            ImmutableArray<UnplacedPart>.Empty,
+            0.5,
+            CrossSectionAreaMm2: 304.0,
+            MaterialKey: "s235");
+        var alumJob = new JobReport(
+            "job-alum",
+            "RectangularTube 60x40x2",
+            ImmutableArray.Create(stock2),
+            ImmutableArray<UnplacedPart>.Empty,
+            0.5,
+            CrossSectionAreaMm2: 384.0,
+            MaterialKey: "al6061");
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(steelJob, alumJob),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var vm = new ResultsViewModel(result);
+
+        Assert.Equal(2, vm.Stocks.Length);
+        Assert.Equal("Stock 1 · job-steel · S235 / Mild Steel", vm.Stocks[0].Title);
+        Assert.Equal("Stock 1 · job-alum · 6061 Aluminum", vm.Stocks[1].Title);
+
+        Assert.Equal(2, vm.PurchasingLines.Length);
+        PurchasingLineView steelLine = vm.PurchasingLines.Single(l => l.CrossSection == "RectangularTube 40x40x2");
+        PurchasingLineView alumLine = vm.PurchasingLines.Single(l => l.CrossSection == "RectangularTube 60x40x2");
+
+        Assert.Equal("S235 / Mild Steel", steelLine.Material);
+        Assert.Equal("14.32", steelLine.TotalWeightKg);
+        Assert.Equal("6061 Aluminum", alumLine.Material);
+        Assert.Equal("5.18", alumLine.TotalWeightKg);
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

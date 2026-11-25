@@ -21,6 +21,7 @@ namespace TPNA_V2.Desktop.Tests;
 /// Covers all seven brief §6 scenarios, plus unavailable preview handling, setup wiring, and
 /// offscreen rendering of the modal window in part-frame 3D mode.
 /// </summary>
+[Collection("WpfSta")]
 public sealed class ImportPartsViewModelTests
 {
     private static PartRecognitionInfo Ready(string profile = "RectangularTube 40x40x4", double lengthMm = 860) =>

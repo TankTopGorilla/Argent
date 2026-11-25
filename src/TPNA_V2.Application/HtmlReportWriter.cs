@@ -135,12 +135,13 @@ public static class HtmlReportWriter
         string sharedCuts = stock.CommonCutCount > 0
             ? $" · shared cuts {Int(stock.CommonCutCount)}"
             : string.Empty;
+        string jobMaterialSuffix = ResolveJobMaterialSuffix(job.MaterialKey);
 
         El(sb, $"<section class=\"stock\" id=\"stock-{Int(section)}\">");
         El(sb,
             $"<h2>Stock {Int(stock.Index)} — {F1(used)} / {Mm(stockLength)} mm used ({Pct(utilization)})" +
             $"{sharedCuts}" +
-            $" <span class=\"job\">job {Escape(job.JobId)} · {Escape(job.CrossSection)}</span></h2>");
+            $" <span class=\"job\">job {Escape(job.JobId)} · {Escape(job.CrossSection)}{jobMaterialSuffix}</span></h2>");
 
         El(sb, "<svg viewBox=\"0 0 1000 46\" preserveAspectRatio=\"none\" role=\"img\" " +
                $"aria-label=\"{Escape(aria)}\">");
@@ -322,18 +323,24 @@ public static class HtmlReportWriter
         }
         else
         {
+            bool showMaterial = estimate.PurchasingLines.Any(l => !string.IsNullOrWhiteSpace(l.MaterialDisplayName));
             El(sb, "<table class=\"cuts purchasing\">");
             El(sb, "<caption>Stock bars to purchase</caption>");
-            El(sb,
-                "<thead><tr><th>Cross-section</th><th>Stock length (mm)</th><th>Bars</th>" +
-                "<th>Total length (m)</th><th>Single bar (kg)</th><th>Total weight (kg)</th>" +
-                "<th>Estimated cost</th></tr></thead>");
+            El(sb, showMaterial
+                ? "<thead><tr><th>Cross-section</th><th>Material</th><th>Stock length (mm)</th><th>Bars</th>" +
+                  "<th>Total length (m)</th><th>Single bar (kg)</th><th>Total weight (kg)</th>" +
+                  "<th>Estimated cost</th></tr></thead>"
+                : "<thead><tr><th>Cross-section</th><th>Stock length (mm)</th><th>Bars</th>" +
+                  "<th>Total length (m)</th><th>Single bar (kg)</th><th>Total weight (kg)</th>" +
+                  "<th>Estimated cost</th></tr></thead>");
             El(sb, "<tbody>");
 
             foreach (PurchasingLine line in estimate.PurchasingLines)
             {
+                string materialCell = showMaterial ? $"<td>{Escape(line.MaterialDisplayName)}</td>" : string.Empty;
                 El(sb,
                     $"<tr><td>{Escape(line.CrossSection)}</td>" +
+                    materialCell +
                     $"<td>{Mm(line.StockLengthMm)}</td>" +
                     $"<td>{Int(line.BarCount)}</td>" +
                     $"<td>{F3(line.TotalLengthM)}</td>" +
@@ -417,6 +424,19 @@ public static class HtmlReportWriter
         }
 
         El(sb, "</section>");
+    }
+
+    private static string ResolveJobMaterialSuffix(string? materialKey)
+    {
+        if (string.IsNullOrWhiteSpace(materialKey))
+            return string.Empty;
+
+        MaterialPreset preset = MaterialEstimator.FindPreset(materialKey);
+        string name = string.Equals(preset.Key, "custom", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(materialKey.Trim(), "custom", StringComparison.OrdinalIgnoreCase)
+            ? materialKey.Trim()
+            : preset.DisplayName;
+        return $" · {Escape(name)}";
     }
 
     private static double OverallUtilization(PrototypeResult result)

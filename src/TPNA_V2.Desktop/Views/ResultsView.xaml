@@ -581,19 +581,21 @@
                             <StackPanel>
                                 <Grid Margin="0,0,0,6">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" MinWidth="140" />
-                                        <ColumnDefinition Width="90" />
-                                        <ColumnDefinition Width="55" />
-                                        <ColumnDefinition Width="75" />
+                                        <ColumnDefinition Width="*" MinWidth="135" />
+                                        <ColumnDefinition Width="145" />
                                         <ColumnDefinition Width="85" />
-                                        <ColumnDefinition Width="90" />
+                                        <ColumnDefinition Width="52" />
+                                        <ColumnDefinition Width="72" />
+                                        <ColumnDefinition Width="82" />
+                                        <ColumnDefinition Width="88" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Profile" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                    <TextBlock Grid.Column="1" Text="Bar Length" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                    <TextBlock Grid.Column="2" Text="Bars" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                    <TextBlock Grid.Column="3" Text="Total m" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                    <TextBlock Grid.Column="4" Text="Weight kg" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                    <TextBlock Grid.Column="5" Text="Est. Cost" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="0" Text="{Binding [Results.ColProfile], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding [Results.ColMaterial], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding [Results.ColBarLength], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="3" Text="{Binding [Results.ColBars], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="4" Text="{Binding [Results.ColTotalM], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="5" Text="{Binding [Results.ColWeightKg], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="6" Text="{Binding [Results.ColEstCost], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
                                 </Grid>
                                 <ItemsControl ItemsSource="{Binding PurchasingLines}">
                                     <ItemsControl.ItemTemplate>
@@ -603,40 +605,49 @@
                                                     Padding="0,6,0,4">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" MinWidth="140" />
-                                                        <ColumnDefinition Width="90" />
-                                                        <ColumnDefinition Width="55" />
-                                                        <ColumnDefinition Width="75" />
+                                                        <ColumnDefinition Width="*" MinWidth="135" />
+                                                        <ColumnDefinition Width="145" />
                                                         <ColumnDefinition Width="85" />
-                                                        <ColumnDefinition Width="90" />
+                                                        <ColumnDefinition Width="52" />
+                                                        <ColumnDefinition Width="72" />
+                                                        <ColumnDefinition Width="82" />
+                                                        <ColumnDefinition Width="88" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0"
                                                                Text="{Binding CrossSection}"
                                                                FontSize="12"
                                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                                TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center" />
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,8,0" />
                                                     <TextBlock Grid.Column="1"
+                                                               Text="{Binding Material}"
+                                                               FontSize="12"
+                                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,8,0" />
+                                                    <TextBlock Grid.Column="2"
                                                                Text="{Binding BarLength}"
                                                                FontSize="12"
                                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                                VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="2"
+                                                    <TextBlock Grid.Column="3"
                                                                Text="{Binding Bars}"
                                                                FontSize="12"
                                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                                VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="3"
+                                                    <TextBlock Grid.Column="4"
                                                                Text="{Binding TotalLengthM}"
                                                                FontSize="12"
                                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                                VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="4"
+                                                    <TextBlock Grid.Column="5"
                                                                Text="{Binding TotalWeightKg}"
                                                                FontSize="12"
                                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                                VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="5"
+                                                    <TextBlock Grid.Column="6"
                                                                Text="{Binding EstimatedCost}"
                                                                FontSize="12"
                                                                Foreground="{StaticResource TextPrimaryBrush}"

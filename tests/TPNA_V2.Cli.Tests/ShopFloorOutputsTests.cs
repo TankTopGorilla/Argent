@@ -207,6 +207,80 @@ public class ShopFloorOutputsTests
         Assert.All(estimate.PurchasingLines, l => Assert.True(l.TotalWeightKg > 0));
     }
 
+    [Fact]
+    public void MaterialEstimator_presets_include_all_workshop_materials_and_per_job_densities()
+    {
+        Assert.Equal(7, MaterialEstimator.Presets.Length);
+        Assert.Equal("S235 / Mild Steel", MaterialEstimator.FindPreset("s235").DisplayName);
+        Assert.Equal(7850.0, MaterialEstimator.FindPreset("s355").DensityKgPerM3);
+        Assert.Equal(7930.0, MaterialEstimator.FindPreset("ss304").DensityKgPerM3);
+        Assert.Equal(8000.0, MaterialEstimator.FindPreset("ss316").DensityKgPerM3);
+        Assert.Equal(2700.0, MaterialEstimator.FindPreset("al6061").DensityKgPerM3);
+        Assert.Equal("Galvanized Steel", MaterialEstimator.FindPreset("galv").DisplayName);
+        Assert.Equal("Custom", MaterialEstimator.FindPreset("custom").DisplayName);
+
+        // Two jobs with identical cross-section area (576 mm²) and 1x6000mm bar, but distinct per-job materials:
+        //   Job 1: s235 (7850 kg/m³) -> 0.000576 * 7850 * 6 = 27.1296 kg
+        //   Job 2: al6061 (2700 kg/m³) -> 0.000576 * 2700 * 6 = 9.3312 kg
+        var stock = new StockRow(1, ImmutableArray.Create(new PlacedRow("P#1", "P", 3000, 0)), 3000, 0, 3000, 6000);
+        var steelJob = new JobReport(
+            "J-STEEL", "RectangularTube 40x40x4", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 0.5, CrossSectionAreaMm2: 576.0, MaterialKey: "s235");
+        var alumJob = new JobReport(
+            "J-ALUM", "RectangularTube 40x40x4", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 0.5, CrossSectionAreaMm2: 576.0, MaterialKey: "al6061");
+
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(steelJob, alumJob),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        MaterialEstimate estimate = MaterialEstimator.Estimate(
+            result, new MaterialSpec("ss304", 7930.0, MaterialPricingMode.PerKg, 2.0));
+
+        // Purchasing lines group by (CrossSection, MaterialDisplayName, StockLengthMm) -> 2 distinct lines!
+        Assert.Equal(2, estimate.PurchasingLines.Length);
+        PurchasingLine alumLine = estimate.PurchasingLines.Single(l => l.MaterialDisplayName == "6061 Aluminum");
+        PurchasingLine steelLine = estimate.PurchasingLines.Single(l => l.MaterialDisplayName == "S235 / Mild Steel");
+
+        Assert.Equal(9.3312, alumLine.TotalWeightKg, 4);
+        Assert.Equal(27.1296, steelLine.TotalWeightKg, 4);
+        Assert.Equal(9.3312 + 27.1296, estimate.TotalPurchasedWeightKg, 4);
+
+        string dir = Directory.CreateTempSubdirectory("tpna-mat-reports-").FullName;
+        try
+        {
+            string htmlPath = HtmlReportWriter.Write(result, dir, CutAngleDisplayMode.NormalVsAxis, estimate);
+            string html = File.ReadAllText(htmlPath);
+            Assert.Contains("<th>Material</th>", html);
+            Assert.Contains("<td>6061 Aluminum</td>", html);
+            Assert.Contains("<td>S235 / Mild Steel</td>", html);
+
+            string csvPath = CsvReportWriter.WritePurchasing(estimate, Path.Combine(dir, "purchasing.csv"));
+            string csv = File.ReadAllText(csvPath, Encoding.UTF8);
+            Assert.Contains("CrossSection,Material,StockLengthMm", csv);
+            Assert.Contains("RectangularTube 40x40x4,6061 Aluminum,6000", csv);
+            Assert.Contains("RectangularTube 40x40x4,S235 / Mild Steel,6000", csv);
+
+            // Legacy hand-constructed PurchasingLine with null MaterialDisplayName omits Material column.
+            var legacyEstimate = new MaterialEstimate(
+                estimate.Spec,
+                ImmutableArray.Create(new PurchasingLine("RectangularTube 40x40x4", 6000, 1, 6.0, 27.13, 27.13, 54.26)),
+                6.0, 27.13, 20.0, 5.0, 2.13, 54.26, 4.26);
+            string legacyCsvPath = CsvReportWriter.WritePurchasing(legacyEstimate, Path.Combine(dir, "legacy.csv"));
+            string[] legacyLines = File.ReadAllLines(legacyCsvPath, Encoding.UTF8);
+            Assert.Equal(
+                "CrossSection,StockLengthMm,BarCount,TotalLengthM,SingleBarWeightKg,TotalWeightKg,EstimatedCost",
+                legacyLines[0]);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // =========================================================================
     // 3. LabelsReportWriter
     // =========================================================================
@@ -344,10 +418,10 @@ public class ShopFloorOutputsTests
             string[] purchLines = File.ReadAllLines(purchasingPath!, Encoding.UTF8);
             Assert.Equal(2, purchLines.Length);
             Assert.Equal(
-                "CrossSection,StockLengthMm,BarCount,TotalLengthM,SingleBarWeightKg,TotalWeightKg,EstimatedCost",
+                "CrossSection,Material,StockLengthMm,BarCount,TotalLengthM,SingleBarWeightKg,TotalWeightKg,EstimatedCost",
                 purchLines[0]);
             Assert.Equal(
-                "RectangularTube 40x40x4,6000,1,6.000,27.130,27.130,54.26",
+                "RectangularTube 40x40x4,S235 / Mild Steel,6000,1,6.000,27.130,27.130,54.26",
                 purchLines[1]);
         }
         finally

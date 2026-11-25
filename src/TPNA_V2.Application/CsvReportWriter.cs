@@ -84,20 +84,41 @@ public static class CsvReportWriter
 
         EnsureParentDirectory(path);
 
+        bool includeMaterial = !estimate.PurchasingLines.IsDefaultOrEmpty
+            && estimate.PurchasingLines.Any(l => !string.IsNullOrWhiteSpace(l.MaterialDisplayName));
+
         var sb = new StringBuilder(1024);
-        sb.Append("CrossSection,StockLengthMm,BarCount,TotalLengthM,SingleBarWeightKg,TotalWeightKg,EstimatedCost\r\n");
+        sb.Append(includeMaterial
+            ? "CrossSection,Material,StockLengthMm,BarCount,TotalLengthM,SingleBarWeightKg,TotalWeightKg,EstimatedCost\r\n"
+            : "CrossSection,StockLengthMm,BarCount,TotalLengthM,SingleBarWeightKg,TotalWeightKg,EstimatedCost\r\n");
 
         foreach (PurchasingLine line in estimate.PurchasingLines)
         {
-            AppendRow(
-                sb,
-                line.CrossSection,
-                line.StockLengthMm.ToString("0.###", CultureInfo.InvariantCulture),
-                line.BarCount.ToString(CultureInfo.InvariantCulture),
-                line.TotalLengthM.ToString("F3", CultureInfo.InvariantCulture),
-                line.SingleBarWeightKg.ToString("F3", CultureInfo.InvariantCulture),
-                line.TotalWeightKg.ToString("F3", CultureInfo.InvariantCulture),
-                line.EstimatedCost.ToString("F2", CultureInfo.InvariantCulture));
+            if (includeMaterial)
+            {
+                AppendRow(
+                    sb,
+                    line.CrossSection,
+                    line.MaterialDisplayName ?? string.Empty,
+                    line.StockLengthMm.ToString("0.###", CultureInfo.InvariantCulture),
+                    line.BarCount.ToString(CultureInfo.InvariantCulture),
+                    line.TotalLengthM.ToString("F3", CultureInfo.InvariantCulture),
+                    line.SingleBarWeightKg.ToString("F3", CultureInfo.InvariantCulture),
+                    line.TotalWeightKg.ToString("F3", CultureInfo.InvariantCulture),
+                    line.EstimatedCost.ToString("F2", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                AppendRow(
+                    sb,
+                    line.CrossSection,
+                    line.StockLengthMm.ToString("0.###", CultureInfo.InvariantCulture),
+                    line.BarCount.ToString(CultureInfo.InvariantCulture),
+                    line.TotalLengthM.ToString("F3", CultureInfo.InvariantCulture),
+                    line.SingleBarWeightKg.ToString("F3", CultureInfo.InvariantCulture),
+                    line.TotalWeightKg.ToString("F3", CultureInfo.InvariantCulture),
+                    line.EstimatedCost.ToString("F2", CultureInfo.InvariantCulture));
+            }
         }
 
         File.WriteAllText(path, sb.ToString(), Utf8WithBom);

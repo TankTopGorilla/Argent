@@ -30,4 +30,5 @@ public sealed record PrototypeOptions(
     ImmutableArray<string> PartFiles = default,
     NestObjective Objective = NestObjective.MinimizeStocks,
     ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
-    CutAngleDisplayMode CutAngleDisplay = CutAngleDisplayMode.NormalVsAxis);
+    CutAngleDisplayMode CutAngleDisplay = CutAngleDisplayMode.NormalVsAxis,
+    string? DefaultMaterialKey = null);

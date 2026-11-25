@@ -441,6 +441,159 @@ public sealed class SetupViewModelTests
     }
 
     [Fact]
+    public void ProfileRackRowViewModel_syncs_structured_category_dimensions_and_material_with_profile_label()
+    {
+        var row = new ProfileRackRowViewModel(
+            StockProfileCategory.RectangularTube,
+            "40x60x2",
+            6000,
+            5,
+            materialKey: "ss304");
+
+        Assert.Equal(StockProfileCategory.RectangularTube, row.Category);
+        Assert.Equal("40x60x2", row.DimensionsSpec);
+        Assert.Equal("RectangularTube 60x40x2", row.ProfileLabel);
+        Assert.Equal("ss304", row.MaterialKey);
+        Assert.False(row.IsUnlimited);
+        Assert.Equal(5, row.FiniteCount);
+        Assert.Equal(5, row.Count);
+
+        int changeCount = 0;
+        row.Changed += (_, _) => changeCount++;
+
+        row.Category = StockProfileCategory.RoundPipe;
+        row.DimensionsSpec = "Ø32x2";
+        Assert.Equal("RoundPipe 32x2", row.ProfileLabel);
+
+        row.MaterialKey = "al6061";
+        Assert.Equal("al6061", row.MaterialKey);
+        Assert.True(changeCount >= 3);
+
+        // Setting ProfileLabel directly parses back into Category + DimensionsSpec.
+        row.ProfileLabel = "Channel 80x45x7.789w5.5";
+        Assert.Equal(StockProfileCategory.Channel, row.Category);
+        Assert.Equal("80x45x7.789w5.5", row.DimensionsSpec);
+
+        row.ProfileLabel = "Angle 110x110x9";
+        Assert.Equal(StockProfileCategory.Angle, row.Category);
+        Assert.Equal("110x110x9", row.DimensionsSpec);
+    }
+
+    [Fact]
+    public void DefaultMaterialKey_and_categorized_stock_rows_validate_group_and_persist_through_settings_and_job_document()
+    {
+        var saved = new List<AppSettings>();
+        var vm = new SetupViewModel(
+            () => null,
+            new AppSettings(PartsDirectory: @"C:\parts", OutputDirectory: @"C:\out", MaterialKey: "s355"),
+            persist: saved.Add);
+
+        Assert.Equal("s355", vm.DefaultMaterialKey);
+        Assert.Equal(7, vm.MaterialPresets.Length);
+        Assert.Equal(4, vm.ProfileCategoryOptions.Count);
+
+        vm.DefaultMaterialKey = "ss304";
+        Assert.Equal("ss304", vm.DefaultMaterialKey);
+        Assert.Equal(7930.0, vm.MaterialSpec.DensityKgPerM3);
+        Assert.Equal("ss304", vm.BuildOptions().DefaultMaterialKey);
+
+        // Two rows using rotated dimension specs "40x60x2" and "60x40x2" normalize to the SAME canonical profile.
+        vm.ProfileRackRows.Add(new ProfileRackRowViewModel(StockProfileCategory.RectangularTube, "40x60x2", 6000, 5, "al6061"));
+        vm.ProfileRackRows.Add(new ProfileRackRowViewModel(StockProfileCategory.RectangularTube, "60x40x2", 3000, 2, "al6061"));
+        Assert.True(vm.IsValid);
+
+        // Duplicate length across "40x60x2" and "60x40x2" must be caught by validation.
+        vm.ProfileRackRows[1].LengthMm = 6000;
+        Assert.False(vm.IsValid);
+        vm.ProfileRackRows[1].LengthMm = 3000;
+        Assert.True(vm.IsValid);
+
+        PrototypeOptions opts = vm.BuildOptions();
+        ProfileStockRack grouped = Assert.Single(opts.ProfileStockRacks);
+        Assert.Equal("RectangularTube 60x40x2", grouped.ProfileLabel);
+        Assert.Equal(StockProfileCategory.RectangularTube, grouped.Category);
+        Assert.Equal("al6061", grouped.MaterialKey);
+        Assert.Equal(2, grouped.StockBatches.Length);
+
+        // Round-trip through AppSettings snapshot and JobDocument.
+        vm.RunCommand.Execute(null);
+        AppSettings snapshot = Assert.Single(saved);
+        Assert.Equal("ss304", snapshot.MaterialKey);
+        Assert.Equal("al6061", Assert.Single(snapshot.ProfileStockRacks).MaterialKey);
+        Assert.Equal(StockProfileCategory.RectangularTube, Assert.Single(snapshot.ProfileStockRacks).Category);
+
+        var fromSettings = new SetupViewModel(() => null, snapshot);
+        Assert.Equal("ss304", fromSettings.DefaultMaterialKey);
+        Assert.Equal(2, fromSettings.ProfileRackRows.Count);
+        Assert.All(fromSettings.ProfileRackRows, r =>
+        {
+            Assert.Equal(StockProfileCategory.RectangularTube, r.Category);
+            Assert.Equal("al6061", r.MaterialKey);
+        });
+
+        JobDocument doc = vm.ToJobDocument();
+        Assert.Equal("ss304", doc.MaterialKey);
+        var fromDoc = Create();
+        fromDoc.ApplyJobDocument(doc);
+        Assert.Equal("ss304", fromDoc.DefaultMaterialKey);
+        Assert.Equal(2, fromDoc.ProfileRackRows.Count);
+        Assert.Equal("al6061", fromDoc.ProfileRackRows[0].MaterialKey);
+        Assert.Equal(StockProfileCategory.RectangularTube, fromDoc.ProfileRackRows[0].Category);
+    }
+
+    [Fact]
+    public void PopulateProfileRackFromImportedCommand_adds_missing_unique_recognized_profiles_with_default_material()
+    {
+        IReadOnlyList<SelectedPart> selected = PartDirectory.Select(
+            new[] { @"C:\cad\A.step", @"C:\cad\B.step", @"C:\cad\C.step", @"C:\cad\D.step" },
+            ImmutableArray.Create(
+                new PartQuantity("A", 2),
+                new PartQuantity("B", 1),
+                new PartQuantity("C", 3),
+                new PartQuantity("D", 1)));
+        var imported = new ImportPartsResult(
+            selected,
+            ImmutableArray.Create(
+                new PartImportRowSnapshot(@"C:\cad\A.step", "A", PartRowStatus.Ready, "RectangularTube 40x40x2", 500, null, 2),
+                new PartImportRowSnapshot(@"C:\cad\B.step", "B", PartRowStatus.Ready, "RectangularTube 40x40x2", 800, null, 1),
+                new PartImportRowSnapshot(@"C:\cad\C.step", "C", PartRowStatus.Ready, "RectangularTube 60x40x2", 1200, null, 3),
+                new PartImportRowSnapshot(@"C:\cad\D.step", "D", PartRowStatus.Failed, "RoundPipe 32x2", null, "bad solid", 1)));
+
+        var vm = new SetupViewModel(
+            () => null,
+            new AppSettings(PartsDirectory: @"C:\parts", OutputDirectory: @"C:\out"),
+            importParts: _ => imported);
+
+        Assert.False(vm.PopulateProfileRackFromImportedCommand.CanExecute(null));
+
+        vm.DefaultMaterialKey = "ss304";
+        vm.ImportPartsCommand.Execute(null);
+        Assert.True(vm.PopulateProfileRackFromImportedCommand.CanExecute(null));
+
+        // Pre-add 40x40x2 manually so Populate only adds the missing 60x40x2 profile.
+        vm.ProfileRackRows.Add(new ProfileRackRowViewModel(StockProfileCategory.RectangularTube, "40x40x2", 6000, 4, "s235"));
+
+        vm.PopulateProfileRackFromImportedCommand.Execute(null);
+
+        Assert.Equal(2, vm.ProfileRackRows.Count);
+        Assert.Equal("RectangularTube 40x40x2", vm.ProfileRackRows[0].ProfileLabel);
+        Assert.Equal(4, vm.ProfileRackRows[0].FiniteCount);
+
+        ProfileRackRowViewModel added = vm.ProfileRackRows[1];
+        Assert.Equal(StockProfileCategory.RectangularTube, added.Category);
+        Assert.Equal("60x40x2", added.DimensionsSpec);
+        Assert.Equal("RectangularTube 60x40x2", added.ProfileLabel);
+        Assert.Equal(6000, added.LengthMm);
+        Assert.False(added.IsUnlimited);
+        Assert.Equal(1, added.FiniteCount);
+        Assert.Equal("ss304", added.MaterialKey);
+
+        // Executing again is idempotent (no duplicate rows added).
+        vm.PopulateProfileRackFromImportedCommand.Execute(null);
+        Assert.Equal(2, vm.ProfileRackRows.Count);
+    }
+
+    [Fact]
     public void LoadRemnantsIntoRackCommand_merges_saved_remnants_and_clear_empties_store()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "tpna-setup-rem-" + Guid.NewGuid().ToString("N"));

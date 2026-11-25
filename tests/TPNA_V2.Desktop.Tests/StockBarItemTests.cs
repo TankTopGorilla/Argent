@@ -7,6 +7,7 @@ using TPNA_V2.Desktop.Controls;
 
 namespace TPNA_V2.Desktop.Tests;
 
+[Collection("WpfSta")]
 public sealed class StockBarItemTests
 {
     [Fact]

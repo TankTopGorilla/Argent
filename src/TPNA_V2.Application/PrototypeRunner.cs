@@ -252,7 +252,8 @@ public static class PrototypeRunner
                 })
                 .ToList();
 
-            JobSettings jobSettings = ResolveJobSettings(settings, label, options.ProfileStockRacks);
+            (JobSettings jobSettings, string? jobMaterialKey) = ResolveJobSettings(
+                settings, label, options.ProfileStockRacks, options.DefaultMaterialKey);
             Job job = Job.Create(jobId, group.Identity, jobSettings, requests);
             progress?.Report(new RunProgress("nesting", job.Id.Value));
             var nestingOptions = new NestingOptions { Strategy = strategy, Objective = options.Objective };
@@ -277,7 +278,7 @@ public static class PrototypeRunner
                 warnings.Add(warning);
 
             ImmutableArray<StrategySummary> comparisons = BuildStrategyComparisons(job, nestingOptions);
-            jobs.Add(ToReport(job, label, outcome, comparisons));
+            jobs.Add(ToReport(job, label, outcome, comparisons, jobMaterialKey));
         }
 
         progress?.Report(new RunProgress("writing", options.OutputDirectory));
@@ -379,33 +380,60 @@ public static class PrototypeRunner
     internal static JobSettings ResolveJobSettings(
         JobSettings baseSettings,
         string profileLabel,
-        ImmutableArray<ProfileStockRack> profileStockRacks)
+        ImmutableArray<ProfileStockRack> profileStockRacks) =>
+        ResolveJobSettings(baseSettings, profileLabel, profileStockRacks, defaultMaterialKey: null).Settings;
+
+    internal static (JobSettings Settings, string? MaterialKey) ResolveJobSettings(
+        JobSettings baseSettings,
+        string profileLabel,
+        ImmutableArray<ProfileStockRack> profileStockRacks,
+        string? defaultMaterialKey)
     {
         ArgumentNullException.ThrowIfNull(baseSettings);
 
+        string? fallbackMaterial = string.IsNullOrWhiteSpace(defaultMaterialKey)
+            ? null
+            : defaultMaterialKey.Trim();
+
         if (profileStockRacks.IsDefaultOrEmpty || string.IsNullOrWhiteSpace(profileLabel))
-            return baseSettings;
+            return (baseSettings, fallbackMaterial);
+
+        var mergedBatches = new List<StockBatch>();
+        string? matchedMaterial = null;
+        bool anyMatched = false;
 
         foreach (ProfileStockRack rack in profileStockRacks)
         {
-            if (rack is not null
-                && string.Equals(rack.ProfileLabel, profileLabel, StringComparison.OrdinalIgnoreCase)
-                && !rack.StockBatches.IsDefaultOrEmpty)
-            {
-                var profileInventory = new StockInventory(rack.StockBatches);
-                return new JobSettings(
-                    stockLengthMm: profileInventory.LongestMm,
-                    startGapMm: baseSettings.StartGapMm,
-                    interPartGapMm: baseSettings.InterPartGapMm,
-                    rightClampDeadzoneMm: baseSettings.RightClampDeadzoneMm,
-                    allowCommonCuts: baseSettings.AllowCommonCuts,
-                    kerfMm: baseSettings.KerfMm,
-                    inventory: profileInventory,
-                    remnantThresholdMm: baseSettings.RemnantThresholdMm);
-            }
+            if (rack is null || !rack.Matches(profileLabel))
+                continue;
+
+            anyMatched = true;
+            if (matchedMaterial is null && !string.IsNullOrWhiteSpace(rack.MaterialKey))
+                matchedMaterial = rack.MaterialKey.Trim();
+
+            if (!rack.StockBatches.IsDefaultOrEmpty)
+                mergedBatches.AddRange(rack.StockBatches);
         }
 
-        return baseSettings;
+        if (!anyMatched)
+            return (baseSettings, fallbackMaterial);
+
+        string? resolvedMaterial = matchedMaterial ?? fallbackMaterial;
+        if (mergedBatches.Count == 0)
+            return (baseSettings, resolvedMaterial);
+
+        var profileInventory = new StockInventory(mergedBatches);
+        var resolvedSettings = new JobSettings(
+            stockLengthMm: profileInventory.LongestMm,
+            startGapMm: baseSettings.StartGapMm,
+            interPartGapMm: baseSettings.InterPartGapMm,
+            rightClampDeadzoneMm: baseSettings.RightClampDeadzoneMm,
+            allowCommonCuts: baseSettings.AllowCommonCuts,
+            kerfMm: baseSettings.KerfMm,
+            inventory: profileInventory,
+            remnantThresholdMm: baseSettings.RemnantThresholdMm);
+
+        return (resolvedSettings, resolvedMaterial);
     }
 
     internal static ImmutableArray<StrategySummary> BuildStrategyComparisons(
@@ -479,7 +507,8 @@ public static class PrototypeRunner
         Job job,
         string label,
         NestOutcome outcome,
-        ImmutableArray<StrategySummary> strategyComparisons = default)
+        ImmutableArray<StrategySummary> strategyComparisons = default,
+        string? materialKey = null)
     {
         // One lookup for every fact a placement row needs: the definition the instance belongs
         // to (provenance for export), the planned length the nester used, and the two ends +
@@ -581,7 +610,8 @@ public static class PrototypeRunner
             utilization,
             outcome.Result.ConsumedByLength,
             strategyComparisons,
-            CrossSectionAreaMm2: crossSectionAreaMm2);
+            CrossSectionAreaMm2: crossSectionAreaMm2,
+            MaterialKey: materialKey);
     }
 
     /// <summary>

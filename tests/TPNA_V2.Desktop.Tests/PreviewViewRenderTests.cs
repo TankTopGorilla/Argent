@@ -23,6 +23,7 @@ namespace TPNA_V2.Desktop.Tests;
 /// viewport. If the <c>Scene</c> binding is removed, a well-tested view model still passes and this
 /// fails — which is exactly the HD-1 failure mode.
 /// </summary>
+[Collection("WpfSta")]
 public sealed class PreviewViewRenderTests
 {
     private const int Width = 1200;

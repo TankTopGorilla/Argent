@@ -23,7 +23,7 @@ public sealed record MaterialSpec(
     double UnitPrice = 0,
     string CurrencySymbol = "$");
 
-/// <summary>Aggregated purchasing requirement for one (cross-section, stock length) bar SKU.</summary>
+/// <summary>Aggregated purchasing requirement for one (cross-section, material, stock length) bar SKU.</summary>
 public sealed record PurchasingLine(
     string CrossSection,
     double StockLengthMm,
@@ -31,7 +31,8 @@ public sealed record PurchasingLine(
     double TotalLengthM,
     double SingleBarWeightKg,
     double TotalWeightKg,
-    double EstimatedCost);
+    double EstimatedCost,
+    string? MaterialDisplayName = null);
 
 /// <summary>Complete weight, scrap, and purchasing cost breakdown for a nested plan.</summary>
 public sealed record MaterialEstimate(
@@ -57,8 +58,11 @@ public static partial class MaterialEstimator
     /// <summary>Built-in material density presets shown in UI and reports.</summary>
     public static ImmutableArray<MaterialPreset> Presets { get; } = ImmutableArray.Create(
         new MaterialPreset("s235", "S235 / Mild Steel", 7850.0),
+        new MaterialPreset("s355", "S355 Structural Steel", 7850.0),
         new MaterialPreset("ss304", "304 Stainless Steel", 7930.0),
+        new MaterialPreset("ss316", "316 Stainless Steel", 8000.0),
         new MaterialPreset("al6061", "6061 Aluminum", 2700.0),
+        new MaterialPreset("galv", "Galvanized Steel", 7850.0),
         new MaterialPreset("custom", "Custom", DefaultDensityKgPerM3));
 
     /// <summary>Returns the matching preset by key (case-insensitive), or the <c>custom</c> preset.</summary>
@@ -184,7 +188,8 @@ public static partial class MaterialEstimator
                 nameof(spec), spec.PricingMode, "Unknown material pricing mode.");
         }
 
-        var groups = new Dictionary<(string CrossSection, double StockLengthMm), LineAccumulator>();
+        string defaultMaterialName = FindPreset(spec.MaterialKey).DisplayName;
+        var groups = new Dictionary<(string CrossSection, string MaterialDisplayName, double StockLengthMm), LineAccumulator>();
         double netPartWeightKg = 0;
         double remnantWeightKg = 0;
         double scrapWeightKg = 0;
@@ -192,8 +197,21 @@ public static partial class MaterialEstimator
 
         foreach (JobReport job in result.Jobs)
         {
+            double densityKgPerM3 = spec.DensityKgPerM3;
+            string materialDisplayName = defaultMaterialName;
+
+            if (!string.IsNullOrWhiteSpace(job.MaterialKey))
+            {
+                MaterialPreset jobPreset = FindPreset(job.MaterialKey);
+                if (!string.Equals(jobPreset.Key, "custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    densityKgPerM3 = jobPreset.DensityKgPerM3;
+                    materialDisplayName = jobPreset.DisplayName;
+                }
+            }
+
             double areaMm2 = ResolveAreaMm2(job);
-            double kgPerMeter = areaMm2 * 1e-6 * spec.DensityKgPerM3;
+            double kgPerMeter = areaMm2 * 1e-6 * densityKgPerM3;
 
             foreach (StockRow stock in job.Stocks)
             {
@@ -222,7 +240,7 @@ public static partial class MaterialEstimator
                 scrapWeightKg += (scrapMm / 1000.0) * kgPerMeter;
                 totalScrapLengthM += scrapMm / 1000.0;
 
-                var key = (job.CrossSection, stockLengthMm);
+                var key = (job.CrossSection, materialDisplayName, stockLengthMm);
                 if (!groups.TryGetValue(key, out LineAccumulator? acc))
                 {
                     acc = new LineAccumulator();
@@ -240,8 +258,9 @@ public static partial class MaterialEstimator
         double totalPurchasedWeightKg = 0;
         double totalCost = 0;
 
-        foreach (KeyValuePair<(string CrossSection, double StockLengthMm), LineAccumulator> entry in groups
+        foreach (KeyValuePair<(string CrossSection, string MaterialDisplayName, double StockLengthMm), LineAccumulator> entry in groups
                      .OrderBy(kv => kv.Key.CrossSection, StringComparer.Ordinal)
+                     .ThenBy(kv => kv.Key.MaterialDisplayName, StringComparer.Ordinal)
                      .ThenBy(kv => kv.Key.StockLengthMm))
         {
             LineAccumulator acc = entry.Value;
@@ -257,7 +276,8 @@ public static partial class MaterialEstimator
                 TotalLengthM: acc.TotalLengthM,
                 SingleBarWeightKg: singleBarWeightKg,
                 TotalWeightKg: acc.TotalWeightKg,
-                EstimatedCost: estimatedCost));
+                EstimatedCost: estimatedCost,
+                MaterialDisplayName: entry.Key.MaterialDisplayName));
 
             totalPurchasedLengthM += acc.TotalLengthM;
             totalPurchasedWeightKg += acc.TotalWeightKg;

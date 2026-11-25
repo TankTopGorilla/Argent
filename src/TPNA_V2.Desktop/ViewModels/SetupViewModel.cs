@@ -17,6 +17,9 @@ namespace TPNA_V2.Desktop.ViewModels;
 /// <summary>One optimization objective choice shown in Setup.</summary>
 public sealed record ObjectiveOption(NestObjective Value, string DisplayName);
 
+/// <summary>One stock profile category choice shown in Setup.</summary>
+public sealed record ProfileCategoryOption(StockProfileCategory Value, string DisplayName);
+
 /// <summary>
 /// Job setup screen. Every numeric field is validated exactly like the job settings contract
 /// so the UI cannot submit a configuration the domain would reject. File pickers are delegates, which
@@ -36,6 +39,12 @@ public sealed class SetupViewModel : ObservableObject
     private static readonly ImmutableArray<ObjectiveOption> AllObjectiveOptions = ImmutableArray.Create(
         new ObjectiveOption(NestObjective.MinimizeStocks, "Minimize bars used"),
         new ObjectiveOption(NestObjective.MaximizeLongestRemnant, "Maximize single longest remnant"));
+
+    private static readonly ImmutableArray<ProfileCategoryOption> AllProfileCategoryOptions = ImmutableArray.Create(
+        new ProfileCategoryOption(StockProfileCategory.RectangularTube, "Rect / Square Tube"),
+        new ProfileCategoryOption(StockProfileCategory.RoundPipe, "Round Pipe"),
+        new ProfileCategoryOption(StockProfileCategory.Channel, "C-Channel (UNP)"),
+        new ProfileCategoryOption(StockProfileCategory.Angle, "L-Angle"));
 
     private readonly Func<string?> _pickFolder;
     private readonly Action<AppSettings>? _persist;
@@ -158,6 +167,9 @@ public sealed class SetupViewModel : ObservableObject
         RemoveStockRowCommand = new RelayCommand(RemoveStockRow, parameter => parameter is StockRowViewModel);
         AddProfileRackRowCommand = new RelayCommand(AddProfileRackRow);
         RemoveProfileRackRowCommand = new RelayCommand(RemoveProfileRackRow, parameter => parameter is ProfileRackRowViewModel);
+        PopulateProfileRackFromImportedCommand = new RelayCommand(
+            PopulateProfileRackFromImported,
+            () => CanPopulateProfileRackFromImported);
         LoadRemnantsIntoRackCommand = new RelayCommand(LoadRemnantsIntoRack, () => HasSavedRemnants);
         ClearSavedRemnantsCommand = new RelayCommand(ClearSavedRemnants, () => HasSavedRemnants);
         LoadRecentJobCommand = new RelayCommand(LoadRecentJob, parameter => parameter is RecentJob);
@@ -421,6 +433,39 @@ public sealed class SetupViewModel : ObservableObject
 
     public IReadOnlyList<ObjectiveOption> ObjectiveOptions => AllObjectiveOptions;
 
+    /// <summary>Built-in workshop material presets selectable for the default rack and per-profile rows.</summary>
+    public ImmutableArray<MaterialPreset> MaterialPresets => MaterialEstimator.Presets;
+
+    /// <summary>Structural profile families selectable in the categorized stock inventory editor.</summary>
+    public IReadOnlyList<ProfileCategoryOption> ProfileCategoryOptions => AllProfileCategoryOptions;
+
+    /// <summary>Default stock material preset key applied to profiles without a categorized material override.</summary>
+    public string DefaultMaterialKey
+    {
+        get => _materialKey;
+        set
+        {
+            string requested = string.IsNullOrWhiteSpace(value)
+                ? MaterialEstimator.DefaultMaterialKey
+                : value.Trim();
+            MaterialPreset preset = MaterialEstimator.FindPreset(requested);
+            string nextKey = string.Equals(preset.Key, "custom", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(requested, "custom", StringComparison.OrdinalIgnoreCase)
+                    ? requested
+                    : preset.Key;
+
+            if (SetProperty(ref _materialKey, nextKey))
+            {
+                if (!string.Equals(preset.Key, "custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    _materialDensityKgPerM3 = preset.DensityKgPerM3;
+                }
+
+                OnPropertyChanged(nameof(MaterialSpec));
+            }
+        }
+    }
+
     public string StrategyDescription => StrategyCatalog.DescriptionForKey(Strategy);
 
     /// <summary>Null when every numeric/strategy field satisfies the job settings contract.</summary>
@@ -460,6 +505,9 @@ public sealed class SetupViewModel : ObservableObject
 
     /// <summary>Removes the per-profile override row passed as the command parameter.</summary>
     public RelayCommand RemoveProfileRackRowCommand { get; }
+
+    /// <summary>Adds one categorized stock row for every unique recognized profile in imported parts not yet listed.</summary>
+    public RelayCommand PopulateProfileRackFromImportedCommand { get; }
 
     /// <summary>Merges saved remnants from the persistent store into <see cref="StockRows"/>.</summary>
     public RelayCommand LoadRemnantsIntoRackCommand { get; }
@@ -568,7 +616,12 @@ public sealed class SetupViewModel : ObservableObject
 
             foreach (StockBatch batch in rack.StockBatches)
             {
-                rows.Add(new ProfileRackRowViewModel(rack.ProfileLabel, batch.LengthMm, batch.Count));
+                rows.Add(new ProfileRackRowViewModel(
+                    rack.ProfileLabel,
+                    batch.LengthMm,
+                    batch.Count,
+                    materialKey: rack.MaterialKey,
+                    category: rack.Category));
             }
         }
 
@@ -648,11 +701,63 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(StockLengthMm));
     }
 
+    private bool CanPopulateProfileRackFromImported =>
+        _importedParts is not null
+        && !_importedParts.Rows.IsDefaultOrEmpty
+        && _importedParts.Rows.Any(r =>
+            r.Status == PartRowStatus.Ready && !string.IsNullOrWhiteSpace(r.ProfileLabel));
+
     private void AddProfileRackRow()
     {
         double length = LongestLengthMm > 0 ? LongestLengthMm : 6000;
-        var row = new ProfileRackRowViewModel(SuggestProfileLabel(), length, int.MaxValue);
+        var row = new ProfileRackRowViewModel(
+            SuggestProfileLabel(),
+            length,
+            int.MaxValue,
+            materialKey: DefaultMaterialKey);
         _profileRackRows.Add(row);
+    }
+
+    private void PopulateProfileRackFromImported()
+    {
+        if (!CanPopulateProfileRackFromImported || _importedParts is null)
+        {
+            return;
+        }
+
+        var existingKeys = new HashSet<string>(
+            _profileRackRows
+                .Where(r => !string.IsNullOrWhiteSpace(r.ProfileLabel))
+                .Select(r => ProfileStockRack.CanonicalGroupKey(r.Category, r.ProfileLabel)),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (PartImportRowSnapshot importedRow in _importedParts.Rows)
+        {
+            if (importedRow.Status != PartRowStatus.Ready || string.IsNullOrWhiteSpace(importedRow.ProfileLabel))
+            {
+                continue;
+            }
+
+            string candidate = importedRow.ProfileLabel.Trim();
+            string candidateKey = ProfileStockRack.CanonicalGroupKey(category: null, candidate);
+            bool alreadyCovered = existingKeys.Contains(candidateKey)
+                || _profileRackRows.Any(existing =>
+                    !string.IsNullOrWhiteSpace(existing.ProfileLabel)
+                    && new ProfileStockRack(existing.ProfileLabel, default, existing.MaterialKey, existing.Category)
+                        .Matches(candidate));
+
+            if (alreadyCovered)
+            {
+                continue;
+            }
+
+            existingKeys.Add(candidateKey);
+            _profileRackRows.Add(new ProfileRackRowViewModel(
+                candidate,
+                lengthMm: 6000,
+                count: 1,
+                materialKey: DefaultMaterialKey));
+        }
     }
 
     private void RemoveProfileRackRow(object? parameter)
@@ -871,6 +976,8 @@ public sealed class SetupViewModel : ObservableObject
         _currencySymbol = string.IsNullOrEmpty(materialSpec.CurrencySymbol)
             ? "$"
             : materialSpec.CurrencySymbol;
+        OnPropertyChanged(nameof(DefaultMaterialKey));
+        OnPropertyChanged(nameof(MaterialSpec));
         _persist?.Invoke(Snapshot());
     }
 
@@ -934,7 +1041,8 @@ public sealed class SetupViewModel : ObservableObject
         CommonCuts: AllowCommonCuts,
         PreviewMesh: PreviewMesh,
         Objective: Objective,
-        ProfileStockRacks: BuildProfileStockRacks());
+        ProfileStockRacks: BuildProfileStockRacks(),
+        MaterialKey: _materialKey);
 
     /// <summary>Loads a saved <see cref="JobDocument"/> into Setup, replacing current fields and parts.</summary>
     public void ApplyJobDocument(JobDocument document)
@@ -952,6 +1060,15 @@ public sealed class SetupViewModel : ObservableObject
         _objective = document.Objective;
         _allowCommonCuts = document.CommonCuts;
         _previewMesh = document.PreviewMesh;
+        _materialKey = string.IsNullOrWhiteSpace(document.MaterialKey)
+            ? MaterialEstimator.DefaultMaterialKey
+            : document.MaterialKey.Trim();
+        MaterialPreset docPreset = MaterialEstimator.FindPreset(_materialKey);
+        if (!string.Equals(docPreset.Key, "custom", StringComparison.OrdinalIgnoreCase))
+        {
+            _materialDensityKgPerM3 = docPreset.DensityKgPerM3;
+        }
+
         _importedParts = RestoreImportedParts(document.Parts, document.AssemblyMultiplier);
 
         _stockRows.Clear();
@@ -988,6 +1105,8 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(Objective));
         OnPropertyChanged(nameof(AllowCommonCuts));
         OnPropertyChanged(nameof(PreviewMesh));
+        OnPropertyChanged(nameof(DefaultMaterialKey));
+        OnPropertyChanged(nameof(MaterialSpec));
         OnPropertyChanged(nameof(HasProfileRackRows));
         RaiseRunStateChanged();
     }
@@ -1073,7 +1192,8 @@ public sealed class SetupViewModel : ObservableObject
         Quantities: _importedParts is not null ? _importedParts.Quantities : default,
         PartFiles: _importedParts is not null ? _importedParts.PartFiles : default,
         Objective: Objective,
-        ProfileStockRacks: BuildProfileStockRacks());
+        ProfileStockRacks: BuildProfileStockRacks(),
+        DefaultMaterialKey: DefaultMaterialKey);
 
     /// <summary>
     /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length. That
@@ -1095,10 +1215,18 @@ public sealed class SetupViewModel : ObservableObject
 
         return _profileRackRows
             .Where(row => !string.IsNullOrWhiteSpace(row.ProfileLabel))
-            .GroupBy(row => row.ProfileLabel.Trim(), StringComparer.OrdinalIgnoreCase)
-            .Select(group => new ProfileStockRack(
-                group.Key,
-                group.Select(row => row.ToBatch()).ToImmutableArray()))
+            .GroupBy(
+                row => ProfileStockRack.CanonicalGroupKey(row.Category, row.ProfileLabel),
+                StringComparer.OrdinalIgnoreCase)
+            .Select(group =>
+            {
+                ProfileRackRowViewModel first = group.First();
+                return new ProfileStockRack(
+                    first.ProfileLabel.Trim(),
+                    group.Select(row => row.ToBatch()).ToImmutableArray(),
+                    MaterialKey: first.MaterialKey,
+                    Category: first.Category);
+            })
             .ToImmutableArray();
     }
 
@@ -1224,7 +1352,9 @@ public sealed class SetupViewModel : ObservableObject
         }
 
         foreach (IGrouping<string, ProfileRackRowViewModel> profileGroup in _profileRackRows
-                     .GroupBy(row => row.ProfileLabel.Trim(), StringComparer.OrdinalIgnoreCase))
+                     .GroupBy(
+                         row => ProfileStockRack.CanonicalGroupKey(row.Category, row.ProfileLabel),
+                         StringComparer.OrdinalIgnoreCase))
         {
             foreach (IGrouping<double, ProfileRackRowViewModel> duplicate in profileGroup.GroupBy(row => row.LengthMm))
             {
@@ -1256,5 +1386,6 @@ public sealed class SetupViewModel : ObservableObject
         RunAndExportCommand.RaiseCanExecuteChanged();
         SaveJobCommand.RaiseCanExecuteChanged();
         OpenJobCommand.RaiseCanExecuteChanged();
+        PopulateProfileRackFromImportedCommand.RaiseCanExecuteChanged();
     }
 }

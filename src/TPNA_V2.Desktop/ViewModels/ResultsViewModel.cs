@@ -40,7 +40,8 @@ public sealed record PurchasingLineView(
     string TotalLengthM,
     string SingleBarWeightKg,
     string TotalWeightKg,
-    string EstimatedCost);
+    string EstimatedCost,
+    string Material = "");
 
 /// <summary>One stock with its bar segments, zone coordinates, remnant note, and ordered placements.</summary>
 public sealed class StockResultView : ObservableObject
@@ -533,7 +534,8 @@ public sealed class ResultsViewModel : ObservableObject
                     TotalLengthM: line.TotalLengthM.ToString("F2", CultureInfo.InvariantCulture),
                     SingleBarWeightKg: line.SingleBarWeightKg.ToString("F2", CultureInfo.InvariantCulture),
                     TotalWeightKg: line.TotalWeightKg.ToString("F2", CultureInfo.InvariantCulture),
-                    EstimatedCost: FormatCurrency(line.EstimatedCost)));
+                    EstimatedCost: FormatCurrency(line.EstimatedCost),
+                    Material: line.MaterialDisplayName ?? string.Empty));
             }
 
             _purchasingLines = lines.ToImmutable();
@@ -777,10 +779,15 @@ public sealed class ResultsViewModel : ObservableObject
                     ? Math.Max(0, rightEdgeX - remnantWidth)
                     : 0;
 
+                string? materialName = ResolveJobMaterialName(job.MaterialKey);
+                string stockTitle = materialName is null
+                    ? $"Stock {stock.Index} · {job.JobId}"
+                    : $"Stock {stock.Index} · {job.JobId} · {materialName}";
+
                 stocks.Add(new StockResultView(
                     stock.Index,
                     job.JobId,
-                    $"Stock {stock.Index} · {job.JobId}",
+                    stockTitle,
                     meta,
                     FormatRemnantSummary(stock, result.Settings),
                     StockBarItem.FromSegments(segments),
@@ -795,6 +802,21 @@ public sealed class ResultsViewModel : ObservableObject
         }
 
         return stocks.ToImmutable();
+    }
+
+    private static string? ResolveJobMaterialName(string? materialKey)
+    {
+        if (string.IsNullOrWhiteSpace(materialKey))
+        {
+            return null;
+        }
+
+        string trimmed = materialKey.Trim();
+        MaterialPreset preset = MaterialEstimator.FindPreset(trimmed);
+        return string.Equals(preset.Key, "custom", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(trimmed, "custom", StringComparison.OrdinalIgnoreCase)
+                ? trimmed
+                : preset.DisplayName;
     }
 
     private static ImmutableArray<PlacementLine> BuildPlacements(
