@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:TPNA_V2.Desktop.Controls"
+             xmlns:loc="clr-namespace:TPNA_V2.Desktop.Localization"
              Background="{DynamicResource SurfaceBrush}">
     <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
          <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
@@ -55,7 +56,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="3D preview"
+            <TextBlock Text="{Binding [Preview.Title], Source={x:Static loc:Loc.Current}}"
                        FontSize="26"
                        FontWeight="SemiBold"
                        Foreground="{StaticResource TextPrimaryBrush}" />
@@ -78,7 +79,7 @@
                        Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center" />
             <TextBlock Grid.Column="1"
-                       Text="Drag to orbit · right/middle-drag to pan · wheel to zoom"
+                       Text="{Binding [Preview.ControlsHint], Source={x:Static loc:Loc.Current}}"
                        FontSize="12"
                        Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center" />
@@ -122,13 +123,13 @@
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
                                    Margin="0,8,0,0" />
-                        <Button Content="Generate 3D preview"
+                        <Button Content="{Binding [Preview.Generate], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding GeneratePreviewCommand}"
                                 Style="{StaticResource PrimaryButton}"
                                 HorizontalAlignment="Center"
                                 Margin="0,16,0,0"
                                 Visibility="{Binding CanGeneratePreview, Converter={StaticResource BoolToVisibility}}" />
-                        <TextBlock Text="Generating 3D mesh…"
+                        <TextBlock Text="{Binding [Preview.Generating], Source={x:Static loc:Loc.Current}}"
                                    FontSize="13"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimaryBrush}"
@@ -143,7 +144,7 @@
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
-                    <TextBlock Text="Stock"
+                    <TextBlock Text="{Binding [Preview.Stock], Source={x:Static loc:Loc.Current}}"
                                FontSize="13"
                                FontWeight="SemiBold"
                                Foreground="{StaticResource TextSecondaryBrush}"
@@ -163,40 +164,40 @@
                                Margin="0,6,0,0" />
 
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <Button Content="Whole bar"
+                        <Button Content="{Binding [Preview.WholeBar], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ResetViewCommand}"
                                 ToolTip="Frame the whole bar, remnant included."
                                 Style="{StaticResource SecondaryButton}" />
-                        <Button Content="Zoom to parts"
+                        <Button Content="{Binding [Preview.ZoomToParts], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ZoomToPartsCommand}"
                                 Margin="6,0,0,0"
                                 ToolTip="Frame the first part, where a cope or a bore is actually legible."
                                 Style="{StaticResource SecondaryButton}" />
-                        <Button Content="Reload"
+                        <Button Content="{Binding [Preview.Reload], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ReloadCommand}"
                                 Margin="6,0,0,0"
                                 Style="{StaticResource SecondaryButton}" />
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button Content="Prev part"
+                        <Button Content="{Binding [Preview.PrevPart], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding PreviousPartCommand}"
                                 ToolTip="Focus the previous placed part on this bar."
                                 Style="{StaticResource SecondaryButton}" />
-                        <Button Content="Next part"
+                        <Button Content="{Binding [Preview.NextPart], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding NextPartCommand}"
                                 Margin="6,0,0,0"
                                 ToolTip="Focus the next placed part on this bar."
                                 Style="{StaticResource SecondaryButton}" />
                     </StackPanel>
 
-                    <CheckBox Content="Color by part"
+                    <CheckBox Content="{Binding [Preview.ColorByPart], Source={x:Static loc:Loc.Current}}"
                               IsChecked="{Binding ColorByPart}"
                               FontSize="12"
                               Foreground="{StaticResource TextSecondaryBrush}"
                               Margin="0,10,0,0" />
 
-                    <TextBlock Text="Placed parts"
+                    <TextBlock Text="{Binding [Preview.PlacedParts], Source={x:Static loc:Loc.Current}}"
                                FontSize="13"
                                FontWeight="SemiBold"
                                Foreground="{StaticResource TextSecondaryBrush}"
@@ -227,7 +228,7 @@
                     </ListBox>
 
                     <!-- Legend: part id → the swatch the bodies draw in (the 2D bars' palette). -->
-                    <TextBlock Text="Parts"
+                    <TextBlock Text="{Binding [Preview.Parts], Source={x:Static loc:Loc.Current}}"
                                FontSize="13"
                                FontWeight="SemiBold"
                                Foreground="{StaticResource TextSecondaryBrush}"

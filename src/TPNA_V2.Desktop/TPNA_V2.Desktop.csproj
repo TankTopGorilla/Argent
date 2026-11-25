@@ -10,6 +10,12 @@
     <Nullable>enable</Nullable>
     <RootNamespace>TPNA_V2.Desktop</RootNamespace>
     <AssemblyName>TPNA_V2.Desktop</AssemblyName>
+    <Version>0.6.0</Version>
+    <AssemblyVersion>0.6.0.0</AssemblyVersion>
+    <FileVersion>0.6.0.0</FileVersion>
+    <Product>TPNA_V2</Product>
+    <Description>True-geometry tube and profile nesting</Description>
+    <ApplicationIcon>Assets\tpna.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>TPNA_V2.Desktop.Program</StartupObject>
   </PropertyGroup>

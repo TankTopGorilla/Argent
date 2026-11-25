@@ -56,7 +56,8 @@ public sealed record AppSettings(
     double MaterialDensityKgPerM3 = 7850,
     MaterialPricingMode PricingMode = MaterialPricingMode.PerKg,
     double MaterialUnitPrice = 0,
-    string CurrencySymbol = "$")
+    string CurrencySymbol = "$",
+    string Language = "en")
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -110,6 +111,7 @@ public sealed record AppSettings(
         && PricingMode == other.PricingMode
         && MaterialUnitPrice.Equals(other.MaterialUnitPrice)
         && CurrencySymbol == other.CurrencySymbol
+        && Language == other.Language
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
@@ -121,7 +123,7 @@ public sealed record AppSettings(
             PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier, Objective);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         hash = unchecked((hash * 31) + HashCode.Combine(
-            CutAngleDisplay, MaterialKey, MaterialDensityKgPerM3, PricingMode, MaterialUnitPrice, CurrencySymbol));
+            CutAngleDisplay, MaterialKey, MaterialDensityKgPerM3, PricingMode, MaterialUnitPrice, CurrencySymbol, Language));
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {
             hash = unchecked((hash * 31) + batch.GetHashCode());
@@ -201,6 +203,8 @@ public static class AppSettingsStore
                 settings = settings with { MaterialKey = MaterialEstimator.DefaultMaterialKey };
             if (settings.CurrencySymbol is null)
                 settings = settings with { CurrencySymbol = "$" };
+            if (string.IsNullOrWhiteSpace(settings.Language))
+                settings = settings with { Language = "en" };
 
             return settings;
         }

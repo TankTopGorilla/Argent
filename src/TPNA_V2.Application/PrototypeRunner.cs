@@ -195,6 +195,7 @@ public static class PrototypeRunner
         // was dead - the warnings simply vanished from report.md. AddMirrorWarnings is the seam a
         // test can reach without a recognition worker.
         AddMirrorWarnings(warnings, mirrorCandidates);
+        AddDimensionSanityWarnings(warnings, jobDefinitions.Select(j => j.Definition));
 
         progress?.Report(new RunProgress("grouping", $"{jobDefinitions.Count} definitions"));
 
@@ -299,6 +300,29 @@ public static class PrototypeRunner
 
         foreach (string warning in EndCutMirrorWarnings.For(candidates))
             warnings.Add(warning);
+    }
+
+    /// <summary>
+    /// Appends non-blocking dimensional sanity warnings (suspiciously short/long lengths or tiny
+    /// cross-sections) for placement-ready definitions so they surface in <c>report.md</c>,
+    /// <c>report.html</c>, and the desktop Results attention list.
+    /// </summary>
+    internal static void AddDimensionSanityWarnings(
+        ImmutableArray<string>.Builder warnings, IEnumerable<ImportedPartDefinition> definitions)
+    {
+        ArgumentNullException.ThrowIfNull(warnings);
+        ArgumentNullException.ThrowIfNull(definitions);
+
+        foreach (ImportedPartDefinition definition in definitions)
+        {
+            double? minSectionExtentMm = DimensionSanityGuard.MinSectionExtentOf(
+                definition.Profile.Effective.Dimensions);
+            SanityCheckResult sanity = DimensionSanityGuard.Check(definition.LengthMm, minSectionExtentMm);
+            foreach (string warning in sanity.Warnings)
+            {
+                warnings.Add($"dimension sanity ({definition.Id.Value}): {warning}");
+            }
+        }
     }
 
     /// <summary>

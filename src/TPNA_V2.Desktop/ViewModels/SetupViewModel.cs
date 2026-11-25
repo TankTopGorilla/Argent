@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.Localization;
 using TPNA_V2.Desktop.Models;
 using TPNA_V2.Desktop.Mvvm;
 using TPNA_V2.Domain;
@@ -62,6 +63,7 @@ public sealed class SetupViewModel : ObservableObject
     private MaterialPricingMode _pricingMode;
     private double _materialUnitPrice;
     private string _currencySymbol;
+    private string _language;
     private RecentJob[] _recentJobs;
     private RecentJob[] _recentJobItems;
     private ImmutableArray<RemnantStockItem> _savedRemnants = ImmutableArray<RemnantStockItem>.Empty;
@@ -122,6 +124,7 @@ public sealed class SetupViewModel : ObservableObject
         _currencySymbol = string.IsNullOrEmpty(defaults.CurrencySymbol)
             ? "$"
             : defaults.CurrencySymbol;
+        _language = Loc.Normalize(defaults.Language);
         _recentJobs = defaults.RecentJobs ?? Array.Empty<RecentJob>();
         _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
         _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
@@ -871,6 +874,19 @@ public sealed class SetupViewModel : ObservableObject
         _persist?.Invoke(Snapshot());
     }
 
+    /// <summary>Saved UI language preference (<c>"en"</c> or <c>"tr"</c>).</summary>
+    public string Language => _language;
+
+    /// <summary>Updates remembered UI language preference and persists it to settings.</summary>
+    public void SetLanguage(string language)
+    {
+        string normalized = Loc.Normalize(language);
+        if (SetProperty(ref _language, normalized, nameof(Language)))
+        {
+            _persist?.Invoke(Snapshot());
+        }
+    }
+
     /// <summary>The settings file view of the fields, carrying the history the session loaded.</summary>
     private AppSettings Snapshot() => new(
         PartsDirectory: PartsDirectory,
@@ -894,7 +910,8 @@ public sealed class SetupViewModel : ObservableObject
         MaterialDensityKgPerM3: _materialDensityKgPerM3,
         PricingMode: _pricingMode,
         MaterialUnitPrice: _materialUnitPrice,
-        CurrencySymbol: _currencySymbol)
+        CurrencySymbol: _currencySymbol,
+        Language: _language)
     {
         RecentJobs = _recentJobs,
     };

@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:TPNA_V2.Desktop.Controls"
-        Title="Parts to nest"
+        xmlns:loc="clr-namespace:TPNA_V2.Desktop.Localization"
+        Title="{Binding [Import.Title], Source={x:Static loc:Loc.Current}}"
         Width="980"
         Height="640"
         MinWidth="760"
@@ -209,17 +210,17 @@
                         AutomationProperties.Name="Add part files"
                         ToolTip="Add STEP or IGES part files (multi-select)"
                         Style="{StaticResource AddPartButton}" />
-                <Button Content="Add folder…"
+                <Button Content="{Binding [Import.AddFolder], Source={x:Static loc:Loc.Current}}"
                         Command="{Binding AddFolderCommand}"
                         ToolTip="Scan a folder recursively for STEP and IGES parts"
                         Style="{StaticResource HeaderSecondaryButton}"
                         Margin="8,0,0,0" />
-                <Button Content="Import BOM…"
+                <Button Content="{Binding [Import.ImportBom], Source={x:Static loc:Loc.Current}}"
                         Command="{Binding ImportBomCommand}"
                         ToolTip="Apply quantities from a BOM file to matching parts"
                         Style="{StaticResource HeaderSecondaryButton}"
                         Margin="8,0,0,0" />
-                <Button Content="Split assembly…"
+                <Button Content="{Binding [Import.SplitAssembly], Source={x:Static loc:Loc.Current}}"
                         Command="{Binding SplitAssemblyCommand}"
                         ToolTip="Split a multi-body weldment STEP/IGES assembly into individual parts with automatic quantities"
                         Style="{StaticResource HeaderSecondaryButton}"
@@ -227,7 +228,7 @@
             </StackPanel>
 
             <TextBlock Grid.Column="1"
-                       Text="Click quantity to edit · 0 skips · drop files or folders"
+                       Text="{Binding [Import.QuickHint], Source={x:Static loc:Loc.Current}}"
                        FontSize="12"
                        Foreground="{StaticResource TextMutedBrush}"
                        VerticalAlignment="Center"
@@ -235,7 +236,7 @@
                        Margin="12,0,12,0" />
 
             <TextBlock Grid.Column="2"
-                       Text="Parts to nest"
+                       Text="{Binding [Import.Title], Source={x:Static loc:Loc.Current}}"
                        FontSize="20"
                        FontWeight="SemiBold"
                        Foreground="{StaticResource TextPrimaryBrush}"
@@ -274,7 +275,7 @@
                                  CaretBrush="{StaticResource TextPrimaryBrush}"
                                  BorderBrush="{StaticResource HairlineStrongBrush}"
                                  ToolTip="Filter parts by name or profile" />
-                        <TextBlock Text="Search parts…"
+                        <TextBlock Text="{Binding [Import.SearchParts], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    VerticalAlignment="Center"
@@ -344,6 +345,7 @@
                             <Border Style="{StaticResource RowCardBorder}" Margin="2">
                                 <Grid>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -435,6 +437,22 @@
                                                        Style="{StaticResource RowBadgeText}" />
                                         </Border>
                                     </Grid>
+
+                                    <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+                                            Background="{StaticResource ReviewSurfaceBrush}"
+                                            BorderBrush="{StaticResource ReviewBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="7,4"
+                                            Margin="0,6,0,0"
+                                            ToolTip="{Binding WarningMessage}"
+                                            Visibility="{Binding HasWarning, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="{Binding WarningMessage}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource ReviewTextBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </Border>
                                 </Grid>
                             </Border>
                         </DataTemplate>
@@ -474,7 +492,7 @@
                                        Margin="0,2,0,0" />
                         </StackPanel>
                         <Button Grid.Column="1"
-                                Content="Reset view"
+                                Content="{Binding [Import.ResetView], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ResetPreviewCommand}"
                                 Padding="12,5"
                                 FontSize="12"
@@ -505,7 +523,7 @@
                     </Border>
 
                     <TextBlock Grid.Row="2"
-                               Text="Drag to orbit · right/middle-drag to pan · wheel to zoom"
+                               Text="{Binding [Preview.ControlsHint], Source={x:Static loc:Loc.Current}}"
                                FontSize="11"
                                Foreground="{StaticResource TextMutedBrush}"
                                HorizontalAlignment="Right"
@@ -539,7 +557,7 @@
                         Orientation="Horizontal"
                         VerticalAlignment="Center"
                         Margin="0,0,16,0">
-                <TextBlock Text="Assemblies ×"
+                <TextBlock Text="{Binding [Import.AssembliesTimes], Source={x:Static loc:Loc.Current}}"
                            FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center"
@@ -557,12 +575,12 @@
             </StackPanel>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal">
-                <Button Content="Cancel"
+                <Button Content="{Binding [Import.Cancel], Source={x:Static loc:Loc.Current}}"
                         Command="{Binding CancelCommand}"
                         IsCancel="True"
                         Style="{StaticResource SecondaryButton}"
                         Margin="0,0,10,0" />
-                <Button Content="OK"
+                <Button Content="{Binding [Import.Ok], Source={x:Static loc:Loc.Current}}"
                         Command="{Binding ConfirmCommand}"
                         Style="{StaticResource PrimaryButton}" />
             </StackPanel>

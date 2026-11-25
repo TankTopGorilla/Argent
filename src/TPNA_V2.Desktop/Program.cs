@@ -20,6 +20,11 @@ internal static class Program
         // App.xaml now carries the merged palette, so the generated InitializeComponent() has to run
         // or Application.Resources would be empty and every window-level StaticResource would throw.
         app.InitializeComponent();
-        return app.Run(new MainWindow());
+        string? initialJobPath = args.Length > 0
+            && !args[0].StartsWith("--", StringComparison.Ordinal)
+            && System.IO.File.Exists(args[0])
+            ? args[0]
+            : null;
+        return app.Run(new MainWindow(initialJobPath));
     }
 }

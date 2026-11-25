@@ -29,7 +29,8 @@ public sealed record PartImportRowSnapshot(
     string ProfileLabel,
     double? LengthMm,
     string? FailureReason,
-    int Quantity);
+    int Quantity,
+    string? WarningMessage = null);
 
 /// <summary>
 /// Confirmed output of the Import Parts dialog: <see cref="SelectedParts"/> is the direct output of

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using TPNA_V2.Domain;
 using TPNA_V2.Geometry.Mapping;
@@ -13,7 +14,8 @@ public sealed record PartRecognitionInfo(
     bool Succeeded,
     string ProfileLabel,
     double? LengthMm,
-    string? FailureReason);
+    string? FailureReason,
+    ImmutableArray<string> Warnings = default);
 
 /// <summary>
 /// Inspects one or more picked CAD files through the isolated recognition worker and evaluates the
@@ -113,7 +115,11 @@ public static class PartInspectionService
         string label = PrototypeRunner.CrossSectionLabel(
             definition.Profile.Effective.Shape,
             definition.Profile.Effective.Dimensions);
-        BindingDecision decision = BindingDecision.Evaluate(PrototypeRunner.FactsOf(definition));
+        BindingFacts facts = PrototypeRunner.FactsOf(definition);
+        BindingDecision decision = BindingDecision.Evaluate(facts);
+        SanityCheckResult sanity = DimensionSanityGuard.Check(
+            definition.LengthMm,
+            DimensionSanityGuard.MinSectionExtentOf(definition.Profile.Effective.Dimensions));
 
         if (!decision.PlacementReady)
         {
@@ -124,9 +130,10 @@ public static class PartInspectionService
                 false,
                 label,
                 definition.LengthMm,
-                string.IsNullOrWhiteSpace(reason) ? "part is not placement-ready" : reason);
+                string.IsNullOrWhiteSpace(reason) ? "part is not placement-ready" : reason,
+                sanity.Warnings);
         }
 
-        return new PartRecognitionInfo(true, label, definition.LengthMm, null);
+        return new PartRecognitionInfo(true, label, definition.LengthMm, null, sanity.Warnings);
     }
 }

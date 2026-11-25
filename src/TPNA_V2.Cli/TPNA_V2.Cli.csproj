@@ -10,6 +10,11 @@
     <Nullable>enable</Nullable>
     <RootNamespace>TPNA_V2.Cli</RootNamespace>
     <AssemblyName>TPNA_V2.Cli</AssemblyName>
+    <Version>0.6.0</Version>
+    <AssemblyVersion>0.6.0.0</AssemblyVersion>
+    <FileVersion>0.6.0.0</FileVersion>
+    <Product>TPNA_V2</Product>
+    <Description>True-geometry tube and profile nesting</Description>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 

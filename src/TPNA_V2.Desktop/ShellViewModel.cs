@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.Localization;
 using TPNA_V2.Desktop.Models;
 using TPNA_V2.Desktop.Mvvm;
 using TPNA_V2.Desktop.ViewModels;
@@ -46,6 +47,7 @@ public sealed class ShellViewModel : ObservableObject
         _remnantsStorePath = remnantsStorePath;
 
         AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
+        Loc.Current.Language = settings.Language;
         Setup = new SetupViewModel(
             pickFolder,
             settings,
@@ -65,6 +67,7 @@ public sealed class ShellViewModel : ObservableObject
         ShowResultsCommand = new RelayCommand(() => Current = Results, CanNavigate);
         ShowPreviewCommand = new RelayCommand(ShowPreview, CanNavigate);
         ShowExportCommand = new RelayCommand(() => Current = Export, CanNavigate);
+        ToggleLanguageCommand = new RelayCommand(ToggleLanguage);
     }
 
     public SetupViewModel Setup { get; }
@@ -126,7 +129,19 @@ public sealed class ShellViewModel : ObservableObject
 
     public RelayCommand ShowExportCommand { get; }
 
+    public RelayCommand ToggleLanguageCommand { get; }
+
+    public string Language => Setup.Language;
+
     private bool CanNavigate() => !(Current is RunViewModel { IsRunning: true });
+
+    private void ToggleLanguage()
+    {
+        string next = Loc.Normalize(Setup.Language) == Loc.English ? Loc.Turkish : Loc.English;
+        Setup.SetLanguage(next);
+        Loc.Current.Language = next;
+        OnPropertyChanged(nameof(Language));
+    }
 
     private async void OnRunRequested(object? sender, PrototypeOptions options)
     {

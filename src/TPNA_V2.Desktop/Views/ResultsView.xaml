@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:TPNA_V2.Desktop.Controls"
+             xmlns:loc="clr-namespace:TPNA_V2.Desktop.Localization"
              Background="{DynamicResource SurfaceBrush}">
     <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
          <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
@@ -38,7 +39,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Results"
+                <TextBlock Text="{Binding [Results.Title], Source={x:Static loc:Loc.Current}}"
                            FontSize="26"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}"
@@ -49,25 +50,25 @@
                            VerticalAlignment="Center"
                            Margin="16,4,0,0"
                            Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}">
-                    <Button Content="Return remnants to rack"
+                    <Button Content="{Binding [Results.ReturnRemnants], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding SaveRemnantsCommand}"
                             Style="{StaticResource SecondaryButton}"
                             Height="32"
                             Padding="14,0"
                             Margin="8,0,0,6" />
-                    <Button Content="Open HTML report"
+                    <Button Content="{Binding [Results.OpenHtmlReport], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding OpenHtmlReportCommand}"
                             Style="{StaticResource SecondaryButton}"
                             Height="32"
                             Padding="14,0"
                             Margin="8,0,0,6" />
-                    <Button Content="Print labels"
+                    <Button Content="{Binding [Results.PrintLabels], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding OpenLabelsCommand}"
                             Style="{StaticResource SecondaryButton}"
                             Height="32"
                             Padding="14,0"
                             Margin="8,0,0,6" />
-                    <Button Content="Export CSV"
+                    <Button Content="{Binding [Results.ExportCsv], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding ExportCsvCommand}"
                             Style="{StaticResource SecondaryButton}"
                             Height="32"
@@ -150,7 +151,7 @@
                                    Height="12"
                                    Fill="{StaticResource NestedFillBrush}"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="part"
+                        <TextBlock Text="{Binding [Results.LegendPart], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -163,7 +164,7 @@
                                    Stroke="{StaticResource TrackStrokeBrush}"
                                    StrokeThickness="1"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="waste"
+                        <TextBlock Text="{Binding [Results.LegendWaste], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -174,7 +175,7 @@
                             <Rectangle Fill="{StaticResource WasteFillBrush}" Stroke="{StaticResource TrackStrokeBrush}" StrokeThickness="1" />
                             <Rectangle Width="2" Fill="{StaticResource CutMarkBrush}" HorizontalAlignment="Center" />
                         </Grid>
-                        <TextBlock Text="shared cut"
+                        <TextBlock Text="{Binding [Results.LegendSharedCut], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -187,7 +188,7 @@
                                    Stroke="{StaticResource TrackStrokeBrush}"
                                    StrokeThickness="1"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="start gap"
+                        <TextBlock Text="{Binding [Results.LegendStartGap], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -200,7 +201,7 @@
                                    Stroke="{StaticResource TrackStrokeBrush}"
                                    StrokeThickness="1"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="right clamp"
+                        <TextBlock Text="{Binding [Results.LegendRightClamp], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -213,7 +214,7 @@
                                    Stroke="{StaticResource TrackStrokeBrush}"
                                    StrokeThickness="1"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="reusable remnant"
+                        <TextBlock Text="{Binding [Results.LegendRemnant], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -223,7 +224,7 @@
 
                 <WrapPanel Orientation="Horizontal" Margin="0,2,0,12">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,4">
-                        <TextBlock Text="Cut angles"
+                        <TextBlock Text="{Binding [Results.CutAngles], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource TextSecondaryBrush}"
@@ -258,7 +259,7 @@
                         Margin="0,0,0,16"
                         Visibility="{Binding HasStrategyComparisons, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
-                        <TextBlock Text="Strategy comparison"
+                        <TextBlock Text="{Binding [Results.StrategyComparison], Source={x:Static loc:Loc.Current}}"
                                    FontSize="15"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimaryBrush}"
@@ -365,7 +366,7 @@
                         Padding="20,14"
                         Margin="0,0,0,16">
                     <StackPanel>
-                        <TextBlock Text="Material &amp; Purchasing Summary"
+                        <TextBlock Text="{Binding [Results.MaterialSummary], Source={x:Static loc:Loc.Current}}"
                                    FontSize="15"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimaryBrush}"
@@ -373,7 +374,7 @@
 
                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
-                                <TextBlock Text="Material"
+                                <TextBlock Text="{Binding [Results.Material], Source={x:Static loc:Loc.Current}}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
@@ -391,7 +392,7 @@
                                           BorderBrush="{StaticResource HairlineStrongBrush}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
-                                <TextBlock Text="Density (kg/m³)"
+                                <TextBlock Text="{Binding [Results.Density], Source={x:Static loc:Loc.Current}}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
@@ -408,7 +409,7 @@
                                          CaretBrush="{StaticResource TextPrimaryBrush}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
-                                <TextBlock Text="Pricing"
+                                <TextBlock Text="{Binding [Results.Pricing], Source={x:Static loc:Loc.Current}}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
@@ -426,7 +427,7 @@
                                           BorderBrush="{StaticResource HairlineStrongBrush}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
-                                <TextBlock Text="Unit price"
+                                <TextBlock Text="{Binding [Results.UnitPrice], Source={x:Static loc:Loc.Current}}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
@@ -443,7 +444,7 @@
                                          CaretBrush="{StaticResource TextPrimaryBrush}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
-                                <TextBlock Text="Currency"
+                                <TextBlock Text="{Binding [Results.Currency], Source={x:Static loc:Loc.Current}}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
@@ -473,7 +474,7 @@
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock Text="Purchased"
+                                    <TextBlock Text="{Binding [Results.Purchased], Source={x:Static loc:Loc.Current}}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
@@ -490,7 +491,7 @@
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock Text="Net parts"
+                                    <TextBlock Text="{Binding [Results.NetParts], Source={x:Static loc:Loc.Current}}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
@@ -507,7 +508,7 @@
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock Text="Remnants"
+                                    <TextBlock Text="{Binding [Results.Remnants], Source={x:Static loc:Loc.Current}}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
@@ -524,7 +525,7 @@
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock Text="Scrap"
+                                    <TextBlock Text="{Binding [Results.Scrap], Source={x:Static loc:Loc.Current}}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
@@ -541,7 +542,7 @@
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock Text="Est. total cost"
+                                    <TextBlock Text="{Binding [Results.EstTotalCost], Source={x:Static loc:Loc.Current}}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
@@ -557,7 +558,7 @@
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock Text="Scrap cost"
+                                    <TextBlock Text="{Binding [Results.ScrapCost], Source={x:Static loc:Loc.Current}}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,2,0,0" />
@@ -677,7 +678,7 @@
                                                    Foreground="{StaticResource TextMutedBrush}"
                                                    VerticalAlignment="Center" />
                                         <Button Grid.Column="2"
-                                                Content="Inspect in 3D"
+                                                Content="{Binding [Results.InspectIn3D], Source={x:Static loc:Loc.Current}}"
                                                 Command="{Binding InspectStockIn3DCommand}"
                                                 Style="{StaticResource SecondaryButton}"
                                                 FontSize="12"
@@ -760,7 +761,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                <TextBlock Text="Needs attention"
+                <TextBlock Text="{Binding [Results.NeedsAttention], Source={x:Static loc:Loc.Current}}"
                            FontSize="16"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}"

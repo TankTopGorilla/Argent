@@ -21,6 +21,7 @@ public sealed class PartImportRowViewModel : ObservableObject
     private string _profileLabel;
     private double? _lengthMm;
     private string? _failureReason;
+    private string? _warningMessage;
     private int _quantity;
     private bool _isEditingQuantity;
     private string _quantityDraft;
@@ -51,6 +52,7 @@ public sealed class PartImportRowViewModel : ObservableObject
             _profileLabel = snapshot.ProfileLabel,
             _lengthMm = snapshot.LengthMm,
             _failureReason = snapshot.FailureReason,
+            _warningMessage = snapshot.WarningMessage,
             _quantity = Math.Clamp(snapshot.Quantity, 0, MaxQuantity),
         };
         row._quantityDraft = row._quantity.ToString(CultureInfo.InvariantCulture);
@@ -86,6 +88,10 @@ public sealed class PartImportRowViewModel : ObservableObject
     public double? LengthMm => _lengthMm;
 
     public string? FailureReason => _failureReason;
+
+    public string? WarningMessage => _warningMessage;
+
+    public bool HasWarning => !IsFailed && !string.IsNullOrEmpty(_warningMessage);
 
     public int Quantity => _quantity;
 
@@ -147,6 +153,10 @@ public sealed class PartImportRowViewModel : ObservableObject
     public void ApplyRecognition(PartRecognitionInfo info)
     {
         ArgumentNullException.ThrowIfNull(info);
+
+        _warningMessage = !info.Warnings.IsDefaultOrEmpty
+            ? string.Join(" ", info.Warnings)
+            : null;
 
         if (info.Succeeded)
         {
@@ -258,7 +268,8 @@ public sealed class PartImportRowViewModel : ObservableObject
         _profileLabel,
         _lengthMm,
         _failureReason,
-        _quantity);
+        _quantity,
+        _warningMessage);
 
     private void RaiseAllStateChanged()
     {
@@ -271,6 +282,8 @@ public sealed class PartImportRowViewModel : ObservableObject
         OnPropertyChanged(nameof(ProfileLabel));
         OnPropertyChanged(nameof(LengthMm));
         OnPropertyChanged(nameof(FailureReason));
+        OnPropertyChanged(nameof(WarningMessage));
+        OnPropertyChanged(nameof(HasWarning));
         OnPropertyChanged(nameof(Quantity));
         OnPropertyChanged(nameof(QuantityDraft));
         OnPropertyChanged(nameof(IsEditingQuantity));

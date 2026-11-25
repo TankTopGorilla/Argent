@@ -20,12 +20,29 @@ namespace TPNA_V2.Desktop;
 public partial class MainWindow : Window
 {
     public MainWindow()
+        : this(initialJobPath: null)
+    {
+    }
+
+    public MainWindow(string? initialJobPath)
     {
         InitializeComponent();
         var shell = new ShellViewModel(PickFolder, importParts: ShowImportDialog);
         shell.Setup.SaveJobRequested += (_, _) => SaveJobFile(shell.Setup);
         shell.Setup.OpenJobRequested += (_, _) => OpenJobFile(shell.Setup);
         shell.Setup.RefreshJobFileCommands();
+        if (!string.IsNullOrWhiteSpace(initialJobPath) && System.IO.File.Exists(initialJobPath))
+        {
+            try
+            {
+                shell.Setup.ApplyJobDocument(JobFileStore.Load(initialJobPath));
+            }
+            catch (Exception)
+            {
+                // Keep window usable even if a double-clicked job file is corrupt.
+            }
+        }
+
         DataContext = shell;
     }
 
