@@ -57,7 +57,25 @@ public static class StockFrameBuilder
         double stationMinMm,
         double startMm,
         bool reversed = false,
-        double stationMaxMm = 0)
+        double stationMaxMm = 0) =>
+        Build(axis, sectionU, sectionV, thinDirectionAngleDeg, stationMinMm, startMm,
+            reversed, stationMaxMm, rollDegrees: 0);
+
+    /// <summary>
+    /// Builds the stock-frame rigid transform applying a right-handed axial roll of
+    /// <paramref name="rollDegrees"/> about stock <c>+X</c> followed by optional 180° axial
+    /// reversal about stock <c>+Z</c> (<paramref name="reversed"/>). Always proper (<c>det = +1</c>).
+    /// </summary>
+    public static RigidTransform3D Build(
+        (double X, double Y, double Z) axis,
+        (double X, double Y, double Z) sectionU,
+        (double X, double Y, double Z) sectionV,
+        double thinDirectionAngleDeg,
+        double stationMinMm,
+        double startMm,
+        bool reversed,
+        double stationMaxMm,
+        double rollDegrees)
     {
         RequireUnit(axis, nameof(axis));
         RequireUnit(sectionU, nameof(sectionU));
@@ -69,6 +87,7 @@ public static class StockFrameBuilder
         RequireFinite(stationMinMm, nameof(stationMinMm));
         RequireFinite(startMm, nameof(startMm));
         RequireFinite(stationMaxMm, nameof(stationMaxMm));
+        RequireFinite(rollDegrees, nameof(rollDegrees));
 
         double radians = thinDirectionAngleDeg * Math.PI / 180.0;
         double cos = Math.Cos(radians);
@@ -87,11 +106,39 @@ public static class StockFrameBuilder
                 nameof(thinDirectionAngleDeg));
         thin = (thin.X / thinLength, thin.Y / thinLength, thin.Z / thinLength);
 
-        // Rows of the rotation: X = ±part axis, Z = thin measured direction, Y = Z × X.
-        // Y = Z × X makes the triple (X, Y, Z) right-handed (det = +1) for both orientations.
-        (double X, double Y, double Z) x = reversed ? (-axis.X, -axis.Y, -axis.Z) : axis;
-        (double X, double Y, double Z) z = thin;
-        (double X, double Y, double Z) y = Cross(z, x);
+        // Unreversed / unrolled canonical basis: X0 = axis, Z0 = thin, Y0 = Z0 × X0 (det = +1).
+        (double X, double Y, double Z) x0 = axis;
+        (double X, double Y, double Z) z0 = thin;
+        (double X, double Y, double Z) y0 = Cross(z0, x0);
+
+        // Apply right-handed axial roll about +X (rotating +Y toward +Z).
+        double rollNorm = ((rollDegrees % 360.0) + 360.0) % 360.0;
+        (double X, double Y, double Z) yRolled;
+        (double X, double Y, double Z) zRolled;
+        if (Math.Abs(rollNorm) > 1e-12 && Math.Abs(rollNorm - 360.0) > 1e-12)
+        {
+            double rollRad = rollNorm * Math.PI / 180.0;
+            double cr = Math.Cos(rollRad);
+            double sr = Math.Sin(rollRad);
+            yRolled = (
+                cr * y0.X - sr * z0.X,
+                cr * y0.Y - sr * z0.Y,
+                cr * y0.Z - sr * z0.Z);
+            zRolled = (
+                sr * y0.X + cr * z0.X,
+                sr * y0.Y + cr * z0.Y,
+                sr * y0.Z + cr * z0.Z);
+        }
+        else
+        {
+            yRolled = y0;
+            zRolled = z0;
+        }
+
+        // Apply optional 180° Z-flip after roll: X -> -X, Y -> -Y, Z preserved (det = +1).
+        (double X, double Y, double Z) x = reversed ? (-x0.X, -x0.Y, -x0.Z) : x0;
+        (double X, double Y, double Z) y = reversed ? (-yRolled.X, -yRolled.Y, -yRolled.Z) : yRolled;
+        (double X, double Y, double Z) z = zRolled;
 
         // Unreversed: x_stock = axis·p + (startMm - stationMinMm) -> stationMinMm maps to startMm.
         // Reversed:   x_stock = -axis·p + (startMm + stationMaxMm) -> stationMaxMm maps to startMm

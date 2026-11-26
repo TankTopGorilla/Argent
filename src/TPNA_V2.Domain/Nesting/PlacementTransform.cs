@@ -31,4 +31,38 @@ public static class PlacementTransform
                   0, 0, 1,
                   startXMm + lengthMm, 0, 0)
             : StockFrame(startXMm);
+
+    /// <summary>
+    /// Nominal stock-frame transform applying a right-handed axial roll of
+    /// <paramref name="rollDegrees"/> about <c>+X</c> followed by optional 180° turn-around about
+    /// <c>+Z</c> (<paramref name="isReversed"/>), keeping <c>det = +1</c> and translation
+    /// <c>Tx = isReversed ? startXMm + lengthMm : startXMm</c>.
+    /// </summary>
+    public static RigidTransform3D StockFrame(
+        double startXMm,
+        double lengthMm,
+        bool isReversed,
+        double rollDegrees)
+    {
+        if (!double.IsFinite(rollDegrees))
+            throw new ArgumentException("Roll angle must be finite.", nameof(rollDegrees));
+
+        double normalized = ((rollDegrees % 360.0) + 360.0) % 360.0;
+        if (Math.Abs(normalized) <= 1e-12 || Math.Abs(normalized - 360.0) <= 1e-12)
+            return StockFrame(startXMm, lengthMm, isReversed);
+
+        double radians = normalized * Math.PI / 180.0;
+        double cos = Math.Cos(radians);
+        double sin = Math.Sin(radians);
+
+        return isReversed
+            ? new(-1, 0, 0,
+                   0, -cos, sin,
+                   0, sin, cos,
+                   startXMm + lengthMm, 0, 0)
+            : new(1, 0, 0,
+                  0, cos, -sin,
+                  0, sin, cos,
+                  startXMm, 0, 0);
+    }
 }

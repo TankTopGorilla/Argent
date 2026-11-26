@@ -26,7 +26,7 @@ public static class Nester
         ValidateObjective(options.Objective);
 
         var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
-        bool allowFlip = job.CrossSection.Shape != SectionShape.Angle;
+        IReadOnlyList<PartAxialOrientation> allowedOrientations = EndProfileMath.AllowedOrientations(job.CrossSection);
         var ends = job.Instances.ToDictionary(
             i => i.Id,
             i =>
@@ -37,7 +37,7 @@ public static class Nester
                     Right: def.RightEnd,
                     LeftProfile: def.LeftProfile,
                     RightProfile: def.RightProfile,
-                    AllowFlip: allowFlip);
+                    AllowedOrientations: allowedOrientations);
             });
         var lengths = new Dictionary<PartInstanceId, double>();
         var missing = new SortedSet<string>(StringComparer.Ordinal);
@@ -102,7 +102,7 @@ public static class Nester
 
     private readonly record struct PlanSlot(
         int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm,
-        CommonCutPair? CommonCut, bool IsReversed = false);
+        CommonCutPair? CommonCut, bool IsReversed = false, double RollDegrees = 0);
 
     /// <summary>One open bar: its fit state plus the length of the bar it was cut from.</summary>
     private readonly record struct AllocatedTube(TubePlan Plan, double StockLengthMm);
@@ -111,7 +111,7 @@ public static class Nester
         Job job,
         List<(PartInstance Instance, double Length)> order,
         FitMode mode,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, bool AllowFlip)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
     {
         var tubes = new List<AllocatedTube>();
         var placements = new List<PlanSlot>();
@@ -163,11 +163,14 @@ public static class Nester
             placements.Add(new PlanSlot(chosen, instance.Id, chosenStart, length, null));
         }
 
-        if (job.Settings.AllowCommonCuts)
+        if (placements.Count > 0)
         {
             var indexById = placements
                 .Select((p, i) => (p.InstanceId, Index: i))
                 .ToDictionary(x => x.InstanceId, x => x.Index);
+            var sequencerEnds = ends.ToDictionary(
+                kvp => kvp.Key,
+                kvp => (kvp.Value.Left, kvp.Value.Right, kvp.Value.LeftProfile, kvp.Value.RightProfile));
 
             for (int t = 0; t < tubes.Count; t++)
             {
@@ -175,24 +178,35 @@ public static class Nester
                     .Where(p => p.TubeIndex == t)
                     .OrderBy(p => p.StartMm)
                     .ToList();
-                if (stockSlots.Count < 2) continue;
+                if (stockSlots.Count == 0) continue;
 
-                var input = stockSlots
-                    .Select(p => new MergeSlot(p.InstanceId, p.StartMm, p.LengthMm))
+                MergeSlot[] arrival = stockSlots
+                    .Select(p => new MergeSlot(p.InstanceId, p.StartMm, p.LengthMm, null, p.IsReversed, 0, p.RollDegrees))
                     .ToArray();
 
-                ImmutableArray<MergeSlot> merged = CommonCutMerger.Merge(
-                    input, ends, job.Settings.KerfMm, job.Settings.StartGapMm);
+                ImmutableArray<BarSequencer.SequencedBarSlot> sequenced = BarSequencer.Sequence(
+                    arrival, tubes[t].StockLengthMm, job.Settings, job.CrossSection, sequencerEnds);
 
-                for (int i = 0; i < stockSlots.Count; i++)
+                MergeSlot[] mergeInput = sequenced
+                    .Select(s => new MergeSlot(s.InstanceId, s.StartMm, s.LengthMm, null, s.IsReversed, 0, s.RollDegrees))
+                    .ToArray();
+
+                ImmutableArray<MergeSlot> finalSlots = job.Settings.AllowCommonCuts && mergeInput.Length >= 2
+                    ? CommonCutMerger.Merge(mergeInput, ends, job.Settings.KerfMm, job.Settings.StartGapMm)
+                    : mergeInput.ToImmutableArray();
+
+                for (int i = 0; i < finalSlots.Length; i++)
                 {
-                    int index = indexById[stockSlots[i].InstanceId];
-                    placements[index] = stockSlots[i] with
-                    {
-                        StartMm = merged[i].StartMm,
-                        CommonCut = merged[i].CommonCut,
-                        IsReversed = merged[i].IsReversed,
-                    };
+                    MergeSlot updated = finalSlots[i];
+                    int index = indexById[updated.InstanceId];
+                    placements[index] = new PlanSlot(
+                        t,
+                        updated.InstanceId,
+                        updated.StartMm,
+                        updated.LengthMm,
+                        updated.CommonCut,
+                        updated.IsReversed,
+                        updated.RollDegrees);
                 }
             }
         }
@@ -286,7 +300,7 @@ public static class Nester
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
         IReadOnlyDictionary<PartInstanceId, double> lengths,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, bool AllowFlip)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
     {
         NestOutcome best = RunJob(job, descending, FitMode.FirstFit, ends);
         (int Unplaced, int Stocks, double Primary, double Secondary) bestScore =
@@ -317,7 +331,7 @@ public static class Nester
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
         IReadOnlyDictionary<PartInstanceId, double> lengths,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, bool AllowFlip)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
     {
         // Attempt 0 is the deterministic best-fit plan, so the randomized variant can
         // never be worse than the strategy it extends.
@@ -453,10 +467,11 @@ public static class Nester
             List<Placement> stockPlacements = slots
                 .Select(p => new Placement(
                     p.InstanceId,
-                    PlacementTransform.StockFrame(p.StartMm, p.LengthMm, p.IsReversed),
+                    PlacementTransform.StockFrame(p.StartMm, p.LengthMm, p.IsReversed, p.RollDegrees),
                     p.CommonCut,
                     p.StartMm,
-                    p.IsReversed))
+                    p.IsReversed,
+                    p.RollDegrees))
                 .ToList();
 
             // What the bar actually gives up: the part solids plus the real separation between

@@ -71,12 +71,14 @@ public static class NestPlanValidator
 
                 double length = definition.LengthMm!.Value;
                 double start = placement.StartXMm;
-                EndProfile effectiveLeftProfile = placement.IsReversed
-                    ? EndProfileMath.ReverseAxial(definition.RightProfile)
-                    : definition.LeftProfile;
-                EndProfile effectiveRightProfile = placement.IsReversed
-                    ? EndProfileMath.ReverseAxial(definition.LeftProfile)
-                    : definition.RightProfile;
+                (_, _, EndProfile effectiveLeftProfile, EndProfile effectiveRightProfile) =
+                    EndProfileMath.TransformEnds(
+                        definition.LeftEnd,
+                        definition.RightEnd,
+                        definition.LeftProfile,
+                        definition.RightProfile,
+                        placement.IsReversed,
+                        placement.RollDegrees);
 
                 double leftMaterial = start + EndProfileMath.LeftStockClearance(effectiveLeftProfile);
                 if (leftMaterial < job.Settings.StartGapMm - LengthMath.EpsilonMm)

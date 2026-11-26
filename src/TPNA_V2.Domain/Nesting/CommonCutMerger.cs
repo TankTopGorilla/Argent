@@ -4,8 +4,9 @@ namespace TPNA_V2.Domain;
 
 /// <summary>
 /// One placement entering or leaving the merge pass. Input links are null; the output carries the
-/// shared-cut link of each boundary on its right-hand placement, plus whether the placement was
-/// flipped 180° about stock +Z to mate a miter-to-miter shared cut and the resulting profile advance.
+/// shared-cut link of each boundary on its right-hand placement, whether the placement was rolled
+/// about <c>+X</c> (<see cref="RollDegrees"/>) and/or flipped 180° about stock <c>+Z</c>
+/// (<see cref="IsReversed"/>), and the resulting profile advance.
 /// </summary>
 public readonly record struct MergeSlot(
     PartInstanceId InstanceId,
@@ -13,7 +14,8 @@ public readonly record struct MergeSlot(
     double LengthMm,
     CommonCutPair? CommonCut = null,
     bool IsReversed = false,
-    double ProfileAdvanceMm = 0);
+    double ProfileAdvanceMm = 0,
+    double RollDegrees = 0);
 
 /// <summary>
 /// Deterministic common-cut pass over one stock's ordered placements. A boundary is merged when
@@ -91,6 +93,35 @@ public static class CommonCutMerger
     {
         ArgumentNullException.ThrowIfNull(ordered);
         ArgumentNullException.ThrowIfNull(ends);
+
+        var orientedEnds = ends.ToDictionary(
+            kvp => kvp.Key,
+            kvp => (
+                kvp.Value.Left,
+                kvp.Value.Right,
+                kvp.Value.LeftProfile,
+                kvp.Value.RightProfile,
+                AllowedOrientations: (IReadOnlyList<PartAxialOrientation>)(kvp.Value.AllowFlip
+                    ? new[] { new PartAxialOrientation(false, 0), new PartAxialOrientation(true, 0) }
+                    : new[] { new PartAxialOrientation(false, 0) })));
+
+        return Merge(ordered, orientedEnds, kerfMm, startGapMm);
+    }
+
+    /// <summary>
+    /// Profile- and orientation-aware common-cut merge pass supporting square/square boundaries and
+    /// parallel miter/miter boundaries across any legal <see cref="PartAxialOrientation"/> (180°
+    /// axial Z-flip and/or axial roll about <c>+X</c>). Preserves incoming orientations already
+    /// chosen upstream (e.g. by <see cref="BarSequencer"/>) when testing boundaries.
+    /// </summary>
+    public static ImmutableArray<MergeSlot> Merge(
+        IReadOnlyList<MergeSlot> ordered,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        double kerfMm,
+        double startGapMm = 0)
+    {
+        ArgumentNullException.ThrowIfNull(ordered);
+        ArgumentNullException.ThrowIfNull(ends);
         if (!double.IsFinite(kerfMm) || kerfMm < 0)
             throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
         if (!double.IsFinite(startGapMm) || startGapMm < 0)
@@ -122,88 +153,124 @@ public static class CommonCutMerger
                 continue;
             }
 
-            EndCut prevRightCut = result[i - 1].IsReversed ? prevInfo.Left : prevInfo.Right;
-            EndProfile prevRightProfile = result[i - 1].IsReversed
-                ? EndProfileMath.ReverseAxial(prevInfo.LeftProfile)
-                : prevInfo.RightProfile;
+            (_, EndCut prevRightCut, _, EndProfile prevRightProfile) = EndProfileMath.TransformEnds(
+                prevInfo.Left, prevInfo.Right,
+                prevInfo.LeftProfile, prevInfo.RightProfile,
+                result[i - 1].IsReversed, result[i - 1].RollDegrees);
 
-            // 1. Square/square: exact legacy behaviour (separation drops to one kerf).
-            if (prevRightCut is SquareEndCut && currInfo.Left is SquareEndCut)
+            var incomingOrientation = new PartAxialOrientation(result[i].IsReversed, result[i].RollDegrees);
+            (EndCut currLeftCut, _, EndProfile currLeftProfile, EndProfile currRightProfile) = EndProfileMath.TransformEnds(
+                currInfo.Left, currInfo.Right,
+                currInfo.LeftProfile, currInfo.RightProfile,
+                incomingOrientation.IsReversed, incomingOrientation.RollDegrees);
+
+            // 1. Square/square in current orientation: exact kerf-only merge.
+            if (prevRightCut is SquareEndCut && currLeftCut is SquareEndCut)
             {
                 shift += separation - kerfMm;
                 result[i] = result[i] with
                 {
                     StartMm = originalStarts[i] - shift,
                     CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
-                    IsReversed = false,
+                    IsReversed = incomingOrientation.IsReversed,
+                    RollDegrees = incomingOrientation.NormalizedRollDegrees,
                     ProfileAdvanceMm = 0,
                 };
                 continue;
             }
 
-            // 2. Parallel miter/miter with current part unflipped.
-            MiterMatingResult unflipped = EndProfileMath.TryCheckMiterMating(
-                prevRightCut, prevRightProfile, currInfo.Left, currInfo.LeftProfile, kerfMm);
+            double preMergeRightBound = originalStarts[i] + result[i].LengthMm
+                                        + EndProfileMath.RightStockOvershoot(currRightProfile);
+
+            // 2. Try incoming orientation first for parallel miter/miter mating.
+            MiterMatingResult incomingMating = EndProfileMath.TryCheckMiterMating(
+                prevRightCut, prevRightProfile, currLeftCut, currLeftProfile, kerfMm);
             if (TryAcceptMiterMerge(
-                    unflipped,
+                    incomingMating,
                     originalStarts[i],
                     separation,
                     shift,
                     minAllowedStart,
-                    currInfo.LeftProfile,
-                    out double unflippedShift,
-                    out double unflippedStart))
+                    currLeftProfile,
+                    out double incomingShift,
+                    out double incomingStart))
             {
-                shift = unflippedShift;
-                result[i] = result[i] with
+                double mergedRightBound = incomingStart + result[i].LengthMm
+                                          + EndProfileMath.RightStockOvershoot(currRightProfile);
+                if (mergedRightBound <= preMergeRightBound + LengthMath.EpsilonMm)
                 {
-                    StartMm = unflippedStart,
-                    CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
-                    IsReversed = false,
-                    ProfileAdvanceMm = unflipped.ProfileAdvanceMm,
-                };
-                continue;
-            }
-
-            // 3. Parallel miter/miter with current part flipped 180° about stock +Z (when section allows).
-            if (currInfo.AllowFlip)
-            {
-                EndProfile flippedLeftProfile = EndProfileMath.ReverseAxial(currInfo.RightProfile);
-                MiterMatingResult flipped = EndProfileMath.TryCheckMiterMating(
-                    prevRightCut, prevRightProfile, currInfo.Right, flippedLeftProfile, kerfMm);
-
-                if (TryAcceptMiterMerge(
-                        flipped,
-                        originalStarts[i],
-                        separation,
-                        shift,
-                        minAllowedStart,
-                        flippedLeftProfile,
-                        out double flippedShift,
-                        out double flippedStart))
-                {
-                    EndProfile flippedRightProfile = EndProfileMath.ReverseAxial(currInfo.LeftProfile);
-                    double origRightBound = originalStarts[i] + result[i].LengthMm
-                                            + EndProfileMath.RightStockOvershoot(currInfo.RightProfile);
-                    double flippedRightBound = flippedStart + result[i].LengthMm
-                                               + EndProfileMath.RightStockOvershoot(flippedRightProfile);
-
-                    if (flippedRightBound <= origRightBound + LengthMath.EpsilonMm)
+                    shift = incomingShift;
+                    result[i] = result[i] with
                     {
-                        shift = flippedShift;
-                        result[i] = result[i] with
-                        {
-                            StartMm = flippedStart,
-                            CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
-                            IsReversed = true,
-                            ProfileAdvanceMm = flipped.ProfileAdvanceMm,
-                        };
-                        continue;
-                    }
+                        StartMm = incomingStart,
+                        CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
+                        IsReversed = incomingOrientation.IsReversed,
+                        RollDegrees = incomingOrientation.NormalizedRollDegrees,
+                        ProfileAdvanceMm = incomingMating.ProfileAdvanceMm,
+                    };
+                    continue;
                 }
             }
 
-            result[i] = result[i] with { StartMm = originalStarts[i] - shift };
+            // 3. Only if incoming wasn't already non-default and couldn't mate, search legal orientations
+            // on the right-hand part (preserves standalone CommonCutMerger.Merge behaviour).
+            bool mergedViaSearch = false;
+            if (currInfo.AllowedOrientations is { Count: > 0 } allowed
+                && !incomingOrientation.IsReversed
+                && incomingOrientation.NormalizedRollDegrees == 0)
+            {
+                foreach (PartAxialOrientation candidate in allowed)
+                {
+                    if (!candidate.IsReversed && candidate.NormalizedRollDegrees == 0)
+                        continue;
+
+                    (EndCut candLeftCut, _, EndProfile candLeftProfile, EndProfile candRightProfile) =
+                        EndProfileMath.TransformEnds(
+                            currInfo.Left, currInfo.Right,
+                            currInfo.LeftProfile, currInfo.RightProfile,
+                            candidate.IsReversed, candidate.RollDegrees);
+
+                    MiterMatingResult mating = EndProfileMath.TryCheckMiterMating(
+                        prevRightCut, prevRightProfile, candLeftCut, candLeftProfile, kerfMm);
+
+                    if (!TryAcceptMiterMerge(
+                            mating,
+                            originalStarts[i],
+                            separation,
+                            shift,
+                            minAllowedStart,
+                            candLeftProfile,
+                            out double candShift,
+                            out double candStart))
+                    {
+                        continue;
+                    }
+
+                    double origRightBound = originalStarts[i] + result[i].LengthMm
+                                            + EndProfileMath.RightStockOvershoot(currInfo.RightProfile);
+                    double candRightBound = candStart + result[i].LengthMm
+                                            + EndProfileMath.RightStockOvershoot(candRightProfile);
+                    if (candRightBound > origRightBound + LengthMath.EpsilonMm)
+                        continue;
+
+                    shift = candShift;
+                    result[i] = result[i] with
+                    {
+                        StartMm = candStart,
+                        CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
+                        IsReversed = candidate.IsReversed,
+                        RollDegrees = candidate.NormalizedRollDegrees,
+                        ProfileAdvanceMm = mating.ProfileAdvanceMm,
+                    };
+                    mergedViaSearch = true;
+                    break;
+                }
+            }
+
+            if (!mergedViaSearch)
+            {
+                result[i] = result[i] with { StartMm = originalStarts[i] - shift };
+            }
         }
 
         return result.ToImmutableArray();

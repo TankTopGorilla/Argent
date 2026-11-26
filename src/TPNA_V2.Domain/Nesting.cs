@@ -98,23 +98,33 @@ public sealed record Placement
     /// </summary>
     public bool IsReversed { get; }
 
+    /// <summary>
+    /// Right-handed axial roll angle (degrees) applied about the part axis before optional Z-flip
+    /// (for example, 90°/180°/270° on square tubes or cyclic alignment on round pipes).
+    /// </summary>
+    public double RollDegrees { get; }
+
     public Placement(
         PartInstanceId instanceId,
         RigidTransform3D transform,
         CommonCutPair? commonCut = null,
         double startXMm = 0,
-        bool isReversed = false)
+        bool isReversed = false,
+        double rollDegrees = 0)
     {
         InstanceId = instanceId ?? throw new ArgumentException("Instance id is required.", nameof(instanceId));
         Transform = transform ?? throw new ArgumentException("Transform is required.", nameof(transform));
         if (!double.IsFinite(startXMm) || startXMm < 0)
             throw new ArgumentException("Placement start must be finite and non-negative.", nameof(startXMm));
+        if (!double.IsFinite(rollDegrees))
+            throw new ArgumentException("Placement roll angle must be finite.", nameof(rollDegrees));
         if (commonCut is not null && commonCut.PartnerId == instanceId)
             throw new ArgumentException("A placement cannot be its own common-cut partner.");
 
         StartXMm = startXMm;
         CommonCut = commonCut;
         IsReversed = isReversed;
+        RollDegrees = Math.Abs(rollDegrees) <= 1e-9 ? 0.0 : rollDegrees;
     }
 }
 

@@ -1,6 +1,32 @@
 namespace TPNA_V2.Domain;
 
 /// <summary>
+/// Axial orientation applied to a placed part inside the canonical stock frame:
+/// right-handed axial roll <see cref="RollDegrees"/> about <c>+X</c> followed by optional 180°
+/// turn-around about stock <c>+Z</c> (<see cref="IsReversed"/>).
+/// </summary>
+public readonly record struct PartAxialOrientation(bool IsReversed, double RollDegrees = 0)
+{
+    public static PartAxialOrientation Identity => new(false, 0);
+
+    /// <summary>Normalized roll angle in [0, 360).</summary>
+    public double NormalizedRollDegrees
+    {
+        get
+        {
+            double n = ((RollDegrees % 360.0) + 360.0) % 360.0;
+            return Math.Abs(n - 360.0) <= 1e-9 || Math.Abs(n) <= 1e-9 ? 0.0 : n;
+        }
+    }
+
+    /// <summary>
+    /// Shop-floor effort rank: 0 = as-measured, 1 = 180° Z-flip only,
+    /// 2 = axial roll only, 3 = axial roll + 180° Z-flip.
+    /// </summary>
+    public int EffortPenalty => (NormalizedRollDegrees > 1e-9 ? 2 : 0) + (IsReversed ? 1 : 0);
+}
+
+/// <summary>
 /// Verdict of checking whether two facing simple miter ends are parallel and flush enough to
 /// share one saw cut.
 /// </summary>
@@ -11,12 +37,68 @@ public readonly record struct MiterMatingResult(
     double FlatnessErrorMm);
 
 /// <summary>
+/// Verdict of searching legal orientations for the right-hand part of a miter boundary.
+/// </summary>
+public readonly record struct MiterMatingSearchResult(
+    MiterMatingResult Mating,
+    PartAxialOrientation RightOrientation);
+
+/// <summary>
 /// The pure arithmetic of <see cref="EndProfile"/>: what one profile costs against another,
 /// and what a profile costs against a square stock end. No CAD, no bounding boxes — every
 /// term is derived from the material offsets themselves.
 /// </summary>
 public static class EndProfileMath
 {
+    /// <summary>Tolerance within which a rectangular tube's width and height count as square (mm).</summary>
+    public const double SquareAspectToleranceMm = 0.05;
+
+    private static readonly PartAxialOrientation[] ChiralOrientations =
+    {
+        new(false, 0),
+    };
+
+    private static readonly PartAxialOrientation[] ChannelOrientations =
+    {
+        new(false, 0),
+        new(true, 0),
+    };
+
+    private static readonly PartAxialOrientation[] RectangularOrientations =
+    {
+        new(false, 0),
+        new(true, 0),
+        new(false, 180),
+        new(true, 180),
+    };
+
+    private static readonly PartAxialOrientation[] SquareOrientations =
+    {
+        new(false, 0),
+        new(true, 0),
+        new(false, 90),
+        new(false, 180),
+        new(false, 270),
+        new(true, 90),
+        new(true, 180),
+        new(true, 270),
+    };
+
+    private static readonly PartAxialOrientation[] RoundOrientations = BuildRoundOrientations();
+
+    private static PartAxialOrientation[] BuildRoundOrientations()
+    {
+        var list = new List<PartAxialOrientation>(720)
+        {
+            new(false, 0),
+            new(true, 0),
+        };
+        for (int deg = 1; deg < 360; deg++)
+            list.Add(new(false, deg));
+        for (int deg = 1; deg < 360; deg++)
+            list.Add(new(true, deg));
+        return list.ToArray();
+    }
     /// <summary>Maximum allowed angle difference between two mating miter ends (degrees).</summary>
     public const double MiterAngleToleranceDeg = 0.5;
 
@@ -204,5 +286,187 @@ public static class EndProfileMath
 
         double axialKerf = kerfMm / cosAngle;
         return new MiterMatingResult(true, maxD, axialKerf, flatness);
+    }
+
+    /// <summary>
+    /// Returns the legal rigid orientations inside the canonical stock frame for
+    /// <paramref name="identity"/>, ordered by increasing shop-floor effort (identity, Z-flip,
+    /// roll, roll+Z-flip).
+    /// </summary>
+    public static IReadOnlyList<PartAxialOrientation> AllowedOrientations(CrossSectionIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        return AllowedOrientations(identity.Shape, identity.Dimensions);
+    }
+
+    /// <summary>
+    /// Returns the legal rigid orientations inside the canonical stock frame for
+    /// (<paramref name="shape"/>, <paramref name="dimensions"/>).
+    /// </summary>
+    public static IReadOnlyList<PartAxialOrientation> AllowedOrientations(
+        SectionShape shape,
+        ProfileDimensions dimensions)
+    {
+        ArgumentNullException.ThrowIfNull(dimensions);
+
+        return shape switch
+        {
+            SectionShape.Angle => ChiralOrientations,
+            SectionShape.Channel => ChannelOrientations,
+            SectionShape.RoundPipe => RoundOrientations,
+            SectionShape.RectangularTube when dimensions is TubeProfileDimensions tube &&
+                Math.Abs((double)(tube.WidthMm - tube.HeightMm)) <= SquareAspectToleranceMm => SquareOrientations,
+            SectionShape.RectangularTube => RectangularOrientations,
+            _ => ChiralOrientations,
+        };
+    }
+
+    /// <summary>
+    /// Rolls an end profile about stock <c>+X</c> by <paramref name="rollDegrees"/> (right-hand rule:
+    /// <c>+Y</c> at 0° rotates toward <c>+Z</c> at 90°). Material now at stock angle α came from
+    /// original angle <c>α − rollDegrees</c>.
+    /// </summary>
+    public static EndProfile RollAxial(EndProfile profile, double rollDegrees)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (!double.IsFinite(rollDegrees))
+            throw new ArgumentException("Roll angle must be finite.", nameof(rollDegrees));
+
+        if (profile.IsConstant)
+            return EndProfile.Constant;
+
+        double normalized = ((rollDegrees % 360.0) + 360.0) % 360.0;
+        if (Math.Abs(normalized) <= 1e-9 || Math.Abs(normalized - 360.0) <= 1e-9)
+            return profile;
+
+        int count = profile.Count;
+        double stepShift = normalized * count / 360.0;
+        var rolled = new double[count];
+        for (int i = 0; i < count; i++)
+        {
+            double pos = (((i - stepShift) % count) + count) % count;
+            int lo = (int)Math.Floor(pos);
+            double frac = pos - lo;
+            if (frac <= 1e-9)
+            {
+                rolled[i] = profile.At(lo % count);
+            }
+            else if (frac >= 1.0 - 1e-9)
+            {
+                rolled[i] = profile.At((lo + 1) % count);
+            }
+            else
+            {
+                double a = profile.At(lo % count);
+                double b = profile.At((lo + 1) % count);
+                rolled[i] = a + frac * (b - a);
+            }
+        }
+
+        return EndProfile.FromSamples(rolled);
+    }
+
+    /// <summary>
+    /// Converts a profile sampled in <c>SolidMeasurement.SectionBasis(axis)</c> <c>(u, v)</c>
+    /// coordinates into the canonical stock <c>(Y_wide, Z_thin)</c> frame defined by
+    /// <paramref name="thinDirectionAngleDeg"/> (<c>Z = cos(φ)·u + sin(φ)·v</c>,
+    /// <c>Y = sin(φ)·u − cos(φ)·v</c>).
+    /// </summary>
+    public static EndProfile ToCanonicalStockBasis(EndProfile sectionBasisProfile, double thinDirectionAngleDeg)
+    {
+        ArgumentNullException.ThrowIfNull(sectionBasisProfile);
+        if (!double.IsFinite(thinDirectionAngleDeg))
+            throw new ArgumentException("Thin direction angle must be finite.", nameof(thinDirectionAngleDeg));
+
+        if (sectionBasisProfile.IsConstant)
+            return EndProfile.Constant;
+
+        return RollAxial(sectionBasisProfile, 90.0 - thinDirectionAngleDeg);
+    }
+
+    /// <summary>
+    /// Computes the effective left-to-right <c>(LeftCut, RightCut, LeftProfile, RightProfile)</c>
+    /// after applying <paramref name="rollDegrees"/> about <c>+X</c> followed by optional 180° flip
+    /// about <c>+Z</c> (<paramref name="isReversed"/>).
+    /// </summary>
+    public static (EndCut LeftCut, EndCut RightCut, EndProfile LeftProfile, EndProfile RightProfile) TransformEnds(
+        EndCut leftCut,
+        EndCut rightCut,
+        EndProfile leftProfile,
+        EndProfile rightProfile,
+        bool isReversed,
+        double rollDegrees)
+    {
+        ArgumentNullException.ThrowIfNull(leftCut);
+        ArgumentNullException.ThrowIfNull(rightCut);
+        ArgumentNullException.ThrowIfNull(leftProfile);
+        ArgumentNullException.ThrowIfNull(rightProfile);
+        if (!double.IsFinite(rollDegrees))
+            throw new ArgumentException("Roll angle must be finite.", nameof(rollDegrees));
+
+        EndProfile rolledLeft = RollAxial(leftProfile, rollDegrees);
+        EndProfile rolledRight = RollAxial(rightProfile, rollDegrees);
+
+        if (!isReversed)
+            return (leftCut, rightCut, rolledLeft, rolledRight);
+
+        return (rightCut, leftCut, ReverseAxial(rolledRight), ReverseAxial(rolledLeft));
+    }
+
+    /// <summary>
+    /// Searches <paramref name="candidateRightOrientations"/> for an orientation of the right-hand
+    /// part that mates its effective Left end flush with
+    /// (<paramref name="leftNeighbourEffectiveRightCut"/>, <paramref name="leftNeighbourEffectiveRightProfile"/>).
+    /// Prefers lower flatness error, breaking flatness ties (within 1e-3 mm) by lowest shop-floor
+    /// effort rank.
+    /// </summary>
+    public static MiterMatingSearchResult FindBestMiterMating(
+        EndCut leftNeighbourEffectiveRightCut,
+        EndProfile leftNeighbourEffectiveRightProfile,
+        EndCut rightRawLeftCut,
+        EndProfile rightRawLeftProfile,
+        EndCut rightRawRightCut,
+        EndProfile rightRawRightProfile,
+        IReadOnlyList<PartAxialOrientation> candidateRightOrientations,
+        double kerfMm)
+    {
+        ArgumentNullException.ThrowIfNull(leftNeighbourEffectiveRightCut);
+        ArgumentNullException.ThrowIfNull(leftNeighbourEffectiveRightProfile);
+        ArgumentNullException.ThrowIfNull(rightRawLeftCut);
+        ArgumentNullException.ThrowIfNull(rightRawLeftProfile);
+        ArgumentNullException.ThrowIfNull(rightRawRightCut);
+        ArgumentNullException.ThrowIfNull(rightRawRightProfile);
+        ArgumentNullException.ThrowIfNull(candidateRightOrientations);
+
+        MiterMatingResult bestMating = new(false, 0, 0, double.PositiveInfinity);
+        PartAxialOrientation bestOrientation = PartAxialOrientation.Identity;
+        int bestPenalty = int.MaxValue;
+
+        foreach (PartAxialOrientation orientation in candidateRightOrientations)
+        {
+            (EndCut effLeftCut, _, EndProfile effLeftProfile, _) = TransformEnds(
+                rightRawLeftCut, rightRawRightCut,
+                rightRawLeftProfile, rightRawRightProfile,
+                orientation.IsReversed, orientation.RollDegrees);
+
+            MiterMatingResult result = TryCheckMiterMating(
+                leftNeighbourEffectiveRightCut, leftNeighbourEffectiveRightProfile,
+                effLeftCut, effLeftProfile, kerfMm);
+
+            if (!result.CanMate)
+                continue;
+
+            int penalty = orientation.EffortPenalty;
+            if (!bestMating.CanMate
+                || penalty < bestPenalty
+                || (penalty == bestPenalty && result.FlatnessErrorMm < bestMating.FlatnessErrorMm - 1e-6))
+            {
+                bestMating = result;
+                bestOrientation = orientation;
+                bestPenalty = penalty;
+            }
+        }
+
+        return new MiterMatingSearchResult(bestMating, bestOrientation);
     }
 }
