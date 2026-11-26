@@ -668,6 +668,15 @@ reads 90° normal-vs-axis". That is wrong. `EndCutKind.Square` documents 0° (`E
 (`TestPaths.cs:40`). The child caught it, the brief was patched, and the report states the true
 convention — including that the number on a customer's cutting list is the saw setting, not the normal.
 
+### 2026-11-26 — End-cut-aware bar sequencing, axial roll export & categorized stock rack (`d4bd61b` … `0613c04`)
+
+Implemented Phases 1–4 of [`FIX_PLAN_BAR_SEQUENCING_AND_RACK.md`](FIX_PLAN_BAR_SEQUENCING_AND_RACK.md):
+
+- **Phase 1 (`d4bd61b`, perf fix `0613c04`) — `BarSequencer` + section-legal axial roll math:** `EndProfileMath` (`AllowedOrientations`, `RollAxial`, `ToCanonicalStockBasis`, `TransformEnds`, `FindBestMiterMating`) and `BarSequencer` (Held-Karp exact DP for `n <= 10`, precomputed `TransitionEdge` greedy + local search for `n > 10`) optimize per-bar cut order and `(IsReversed, RollDegrees)` orientations: Square bar start at station 0 first, matching `Square↔Square` and parallel miter/miter common-cut chains next, recovered miter overlap, Square trailing end, then minimal flip/roll tie-break. On the 7-part `40x40x4` workbench fixture (`6000 3 2 true`), Stock 1 sequences `P6 -> P3 -> P2 -> P4 (rolled 180°)` and Stock 2 `P5 -> P1 -> P7` (5 shared cuts across 2 stocks; 0 unplaced).
+- **Phase 2 (`a23515d`) — Canonical `EndProfile` basis & `RollDegrees` export:** `PartRecognizer` records `SectionObservation.ProfileAngleDeg`; `DomainMapper` canonicalizes measured `EndProfile` samples via `EndProfileMath.ToCanonicalStockBasis`; `RollDegrees` threads from `Placement` through `plan.json`, `ExportDtos`, `PartExporter`, `StockFrameBuilder`, desktop results (`⟲ <deg>°`), and CSV/HTML/labels/markdown reports. `MiterCommonCutExportTests.Square_tubes_with_perpendicular_world_planes_canonicalize_roll_and_export_with_zero_3d_collision` pins 0 mm³ 3D solid overlap on rolled/flipped mitered square tubes.
+- **Phase 3 (`d42489e`) — Categorized stock rack promoted to primary:** `SetupView` promotes Categorized Stock Inventory (`ProfileRackRows`) to the main `Stock rack` row; saved remnants (`Pull into rack`) merge by canonical profile and length into categorized rows; `AllowUnlistedProfileFallback` (persisted in `AppSettings`/`JobFile`) toggles fallback bars vs strict unlisted-profile refusal in `PrototypeRunner`.
+- **Phase 4 verification (`publish/` rebuilt via `tools/publish-desktop.sh`):** Release suites: `Domain.Tests` 265/265 (548 ms), `Recognition.Isolation.Tests` 97/97, `Cli.Tests` 260/260, `Desktop.Tests` 171/171, `Geometry.ImportTests` 126/126, `Geometry.IntegrationTests` 123/124 (1 pre-existing red: `ProseJunkStepIsHandledInsideTheChildProcessOnly`, Expected `WorkerCrashed` vs Actual `LoadFailed`). Standalone `publish/TPNA_V2.Desktop.exe --selftest` PASS; all 5 real-CAD `--smoke` fixtures (`40x40x4`, `60x40x3.2`, `32x2`, `U profile - 80x8`, `L Profile`) exit `0` with `unplaced=0`, `blocked=0`, `review=0`, `written == stocks`, `failed=0`.
+
 ---
 
 ## 12. Backlog
