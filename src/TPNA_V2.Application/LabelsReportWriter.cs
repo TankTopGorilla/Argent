@@ -122,8 +122,16 @@ public static class LabelsReportWriter
         El(sb, $"<span class=\"profile\">{Escape(job.CrossSection)}</span>");
         El(sb, "</div>");
 
+        bool hasRoll = Math.Abs(row.RollDegrees) > 1e-6;
+        string? labelBadge = (row.IsReversed, hasRoll) switch
+        {
+            (true, true) => string.Create(CultureInfo.InvariantCulture, $"↻ FLIPPED 180° · ⟲ {row.RollDegrees:0.#}°"),
+            (true, false) => "↻ FLIPPED 180°",
+            (false, true) => string.Create(CultureInfo.InvariantCulture, $"⟲ {row.RollDegrees:0.#}°"),
+            _ => null,
+        };
         El(sb, $"<div class=\"part-id\">{Escape(row.InstanceId)}" +
-               (row.IsReversed ? " <span class=\"flipped-badge\">↻ FLIPPED 180°</span>" : string.Empty) +
+               (labelBadge is not null ? $" <span class=\"flipped-badge\">{labelBadge}</span>" : string.Empty) +
                "</div>");
 
         El(sb, "<div class=\"dims\">");

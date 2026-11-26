@@ -8,14 +8,15 @@ using TPNA_V2.Recognition.Isolation.Export;
 
 namespace TPNA_V2.Geometry.Export;
 
-/// <summary>One placement to export: the source solid, its stock station, planned length, reversal flag, and allowed miter overlap.</summary>
+/// <summary>One placement to export: the source solid, its stock station, planned length, reversal flag, allowed miter overlap, and axial roll angle.</summary>
 public sealed record ExportPartInput(
     string InstanceId,
     string SourcePath,
     double StartMm,
     double ExpectedLengthMm,
     bool IsReversed = false,
-    double AllowedOverlapBeforeMm = 0);
+    double AllowedOverlapBeforeMm = 0,
+    double RollDegrees = 0);
 
 /// <summary>
 /// One transformed placement. <see cref="Shape"/> is null exactly when <see cref="Failure"/>
@@ -810,7 +811,7 @@ public static class PartExporter
             double stationMaxMm = meas.TMin + meas.Span;
             frame = StockFrameBuilder.Build(
                 meas.Axis, meas.U, meas.V, meas.Section.ProfileAngleDeg, meas.TMin, input.StartMm,
-                reversed: input.IsReversed, stationMaxMm: stationMaxMm);
+                reversed: input.IsReversed, stationMaxMm: stationMaxMm, rollDegrees: input.RollDegrees);
         }
         catch (ArgumentException ex)
         {

@@ -18,7 +18,8 @@ public sealed record PlacedRow(
     EndCutDto? LeftEnd = null,
     EndCutDto? RightEnd = null,
     bool IsReversed = false,
-    double ProfileAdvanceMm = 0);
+    double ProfileAdvanceMm = 0,
+    double RollDegrees = 0);
 
 /// <summary>
 /// One stock bar with its ordered placements, how much of the bar is left at its right-hand end,

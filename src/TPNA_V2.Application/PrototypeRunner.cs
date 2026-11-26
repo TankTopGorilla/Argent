@@ -522,6 +522,8 @@ public static class PrototypeRunner
                 return (
                     DefinitionId: definition.Id.Value,
                     LengthMm: definition.LengthMm ?? 0,
+                    DomainLeftEnd: definition.LeftEnd,
+                    DomainRightEnd: definition.RightEnd,
                     LeftEnd: EndCutDto.From(definition.LeftEnd),
                     RightEnd: EndCutDto.From(definition.RightEnd),
                     LeftProfile: definition.LeftProfile,
@@ -545,12 +547,14 @@ public static class PrototypeRunner
                 // When flipped 180° about +Z, the physical left-to-right cut order swaps ends.
                 EndCutDto leftEnd = p.IsReversed ? info.RightEnd : info.LeftEnd;
                 EndCutDto rightEnd = p.IsReversed ? info.LeftEnd : info.RightEnd;
-                EndProfile effectiveLeftProfile = p.IsReversed
-                    ? EndProfileMath.ReverseAxial(info.RightProfile)
-                    : info.LeftProfile;
-                EndProfile effectiveRightProfile = p.IsReversed
-                    ? EndProfileMath.ReverseAxial(info.LeftProfile)
-                    : info.RightProfile;
+                (_, _, EndProfile effectiveLeftProfile, EndProfile effectiveRightProfile) =
+                    EndProfileMath.TransformEnds(
+                        info.DomainLeftEnd,
+                        info.DomainRightEnd,
+                        info.LeftProfile,
+                        info.RightProfile,
+                        p.IsReversed,
+                        p.RollDegrees);
 
                 double profileAdvanceMm = 0;
                 if (i > 0 && p.CommonCut is not null)
@@ -568,7 +572,8 @@ public static class PrototypeRunner
                     LeftEnd: leftEnd,
                     RightEnd: rightEnd,
                     IsReversed: p.IsReversed,
-                    ProfileAdvanceMm: profileAdvanceMm));
+                    ProfileAdvanceMm: profileAdvanceMm,
+                    RollDegrees: p.RollDegrees));
 
                 previousRightProfile = effectiveRightProfile;
             }

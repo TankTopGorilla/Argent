@@ -759,6 +759,35 @@ public sealed class ResultsViewModelTests
     }
 
     [Fact]
+    public void Rolled_and_flipped_placement_lines_surface_roll_orientation_badges()
+    {
+        var miter45 = EndCutDto.From(new SimpleEndCut(45.0));
+        var rows = ImmutableArray.Create(
+            new PlacedRow("R#1", "R", 500, 0, LeftEnd: miter45, RightEnd: miter45, IsReversed: false, RollDegrees: 90),
+            new PlacedRow("R#2", "R", 500, 462.828, CommonCutPartnerId: "R#1",
+                LeftEnd: miter45, RightEnd: miter45, IsReversed: true, ProfileAdvanceMm: -40.0, RollDegrees: 270));
+        var stock = new StockRow(1, rows, 5037.172, CommonCutCount: 1, RemnantMm: 5037.172, StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("ffd", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-roll", "RectangularTube 40x40x4",
+                ImmutableArray.Create(stock),
+                ImmutableArray<UnplacedPart>.Empty,
+                962.828 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var vm = new ResultsViewModel(result);
+        ImmutableArray<PlacementLine> placements = vm.Stocks[0].Placements;
+
+        Assert.Equal("⟲ 90°", placements[0].Orientation);
+        Assert.Equal(90.0, placements[0].RollDegrees);
+        Assert.Equal("↻ Flipped · ⟲ 270°", placements[1].Orientation);
+        Assert.Equal(270.0, placements[1].RollDegrees);
+    }
+
+    [Fact]
     public void Per_job_material_displays_in_purchasing_lines_and_stock_card_headers_with_distinct_densities()
     {
         var stock1 = new StockRow(1, ImmutableArray.Create(new PlacedRow("p1", "d1", 3000, 0)), 3000, 0, 3000, 6000);

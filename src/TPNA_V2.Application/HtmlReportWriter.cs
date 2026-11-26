@@ -198,10 +198,11 @@ public static class HtmlReportWriter
         El(sb, "<ol class=\"placements\">");
         foreach (PlacedRow row in rows)
         {
-            string flippedNote = row.IsReversed ? " · ↻ Flipped 180°" : string.Empty;
+            string? orientation = OrientationBadgeText(row);
+            string orientationNote = orientation is null ? string.Empty : " · " + orientation;
             El(sb,
                 $"<li><b>{Escape(row.InstanceId)}</b> · {Escape(row.DefinitionId)} · {Mm(row.LengthMm)} mm · " +
-                $"{Mm(row.StartMm)}–{Mm(row.StartMm + row.LengthMm)}{flippedNote}</li>");
+                $"{Mm(row.StartMm)}–{Mm(row.StartMm + row.LengthMm)}{orientationNote}</li>");
         }
 
         El(sb, "</ol>");
@@ -231,8 +232,9 @@ public static class HtmlReportWriter
         for (int i = 0; i < rows.Length; i++)
         {
             PlacedRow row = rows[i];
-            string partCell = row.IsReversed
-                ? Escape(row.InstanceId) + " <span class=\"flipped-badge\">↻ Flipped 180°</span>"
+            string? badge = OrientationBadgeText(row);
+            string partCell = badge is not null
+                ? Escape(row.InstanceId) + $" <span class=\"flipped-badge\">{badge}</span>"
                 : Escape(row.InstanceId);
             El(sb,
                 $"<tr><td>{Int(i + 1)}</td><td>{partCell}</td><td>{Mm3(row.LengthMm)}</td>" +
@@ -448,6 +450,18 @@ public static class HtmlReportWriter
 
         double used = result.Jobs.Sum(j => j.Stocks.Sum(s => s.Placements.Sum(p => p.LengthMm)));
         return used / capacity;
+    }
+
+    private static string? OrientationBadgeText(PlacedRow row)
+    {
+        bool hasRoll = Math.Abs(row.RollDegrees) > 1e-6;
+        if (row.IsReversed && hasRoll)
+            return string.Create(CultureInfo.InvariantCulture, $"↻ Flipped 180° · ⟲ {row.RollDegrees:0.#}°");
+        if (row.IsReversed)
+            return "↻ Flipped 180°";
+        if (hasRoll)
+            return string.Create(CultureInfo.InvariantCulture, $"⟲ {row.RollDegrees:0.#}°");
+        return null;
     }
 
     private static void El(StringBuilder sb, string text) => sb.Append(text).Append('\n');

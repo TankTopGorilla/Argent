@@ -82,9 +82,12 @@ public static class DomainMapper
         ContourIdentity? contour = observation.Contour?.Identity;
         // Length is the measured axial span, never a cutting-list value. A missing length
         // stays null: the part is groupable but not placeable, and the nester says so.
-        // The end profiles are material offsets relative to each end's datum — never a bbox.
-        EndProfile leftProfile = MapProfile(observation.EndA);
-        EndProfile rightProfile = MapProfile(observation.EndB);
+        // End profiles are canonicalized into the stock (Y_wide, Z_thin) basis using the same
+        // SectionProfileAngle convention as PartExporter so parts modeled at different CAD world
+        // orientations share a single θ basis during mating and sequencing.
+        double thinAngleDeg = ResolveThinDirectionAngleDeg(section);
+        EndProfile leftProfile = EndProfileMath.ToCanonicalStockBasis(MapProfile(observation.EndA), thinAngleDeg);
+        EndProfile rightProfile = EndProfileMath.ToCanonicalStockBasis(MapProfile(observation.EndB), thinAngleDeg);
         var definition = new ImportedPartDefinition(
             id, name, observation.SourcePath, profile, left, right, contour, observation.LengthMm,
             leftProfile, rightProfile);
@@ -206,6 +209,21 @@ public static class DomainMapper
     /// under-reserve an advance, while a true saw trim (which removes material inside the datum)
     /// can only free space. A bounding box is never substituted for a missing profile.</para>
     /// </summary>
+    private static double ResolveThinDirectionAngleDeg(SectionObservation section)
+    {
+        if (string.Equals(section.Family, "ROUND", StringComparison.Ordinal))
+            return 0.0;
+
+        if (section.OuterWidths is { Length: SectionProfileAngle.Samples } outer
+            && outer.Any(w => double.IsFinite(w) && w > 0)
+            && SectionProfileAngle.TryFromSupportWidths(outer, out double angleFromWidths, out _))
+        {
+            return angleFromWidths;
+        }
+
+        return double.IsFinite(section.ProfileAngleDeg) ? section.ProfileAngleDeg : 0.0;
+    }
+
     private static EndProfile MapProfile(EndObservation? end)
     {
         if (end is null)

@@ -24,14 +24,15 @@ public sealed record PlanJob(string Id, ImmutableArray<PlanStock> Stocks);
 /// <summary>One stock bar and its ordered placements.</summary>
 public sealed record PlanStock(int Index, ImmutableArray<PlanPlacement> Placements, double StockLengthMm = 0);
 
-/// <summary>One placed instance: what it is, where it starts, how long the plan says it is, whether it is flipped 180°, and any shared-cut profile advance.</summary>
+/// <summary>One placed instance: what it is, where it starts, how long the plan says it is, whether it is flipped 180°, any shared-cut profile advance, and any axial roll angle.</summary>
 public sealed record PlanPlacement(
     string InstanceId,
     string DefinitionId,
     double LengthMm,
     double StartMm,
     bool IsReversed = false,
-    double ProfileAdvanceMm = 0);
+    double ProfileAdvanceMm = 0,
+    double RollDegrees = 0);
 
 /// <summary>
 /// Reads the <c>plan.json</c> written by <see cref="ReportWriter"/> into <see cref="ExportPlan"/>.
@@ -388,13 +389,18 @@ public static class PlanDocument
         if (!double.IsFinite(profileAdvanceMm))
             throw new InvalidDataException($"{where}: profileAdvanceMm must be finite (got {profileAdvanceMm})");
 
+        double rollDegrees = dto.RollDegrees ?? 0;
+        if (!double.IsFinite(rollDegrees))
+            throw new InvalidDataException($"{where}: rollDegrees must be finite (got {rollDegrees})");
+
         return new PlanPlacement(
             instanceId,
             definitionId,
             lengthMm,
             startMm,
             dto.Reversed ?? false,
-            profileAdvanceMm);
+            profileAdvanceMm,
+            rollDegrees);
     }
 
     private static string RequireText(string? value, string field) =>
@@ -472,6 +478,9 @@ public static class PlanDocument
 
         /// <summary>True when the placement is flipped 180° about stock +Z.</summary>
         public bool? Reversed { get; set; }
+
+        /// <summary>Right-handed axial roll angle (degrees) applied about stock +X before optional Z-flip.</summary>
+        public double? RollDegrees { get; set; }
 
         /// <summary>Verified profile advance on a shared miter boundary (mm; negative recovers miter overlap).</summary>
         public double? ProfileAdvanceMm { get; set; }

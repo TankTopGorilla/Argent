@@ -108,6 +108,13 @@ public static class ExportValidator
                     continue;
                 }
 
+                if (!double.IsFinite(item.RollDegrees))
+                {
+                    violations.Add(
+                        $"{itemLabel}: roll angle {item.RollDegrees} must be finite");
+                    continue;
+                }
+
                 if (!double.IsFinite(item.StartMm) || !double.IsFinite(item.ExpectedLengthMm))
                 {
                     violations.Add($"{itemLabel}: start/length is not finite");

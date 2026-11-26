@@ -762,6 +762,64 @@ public class PlanDocumentTests
         Assert.Contains("below the required 5.000000 mm", ex.Message);
     }
 
+    [Fact]
+    public void RollDegrees_round_trips_through_plan_json_and_export_and_is_omitted_when_zero()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("A#1", "A", 500, 0, null,
+                LeftEnd: EndCutDto.From(new SquareEndCut()),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0))),
+            new PlacedRow("A#2", "A", 500, 462.828, "A#1",
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SquareEndCut()),
+                IsReversed: true,
+                ProfileAdvanceMm: -40.0,
+                RollDegrees: 90.0));
+
+        var job = new JobReport(
+            "J-ROLL", "RectangularTube 40x40x4",
+            ImmutableArray.Create(new StockRow(1, rows, WasteMm: 5037.172, CommonCutCount: 1, RemnantMm: 5037.172, StockLengthMm: 6000)),
+            ImmutableArray<UnplacedPart>.Empty,
+            962.828 / 6000.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray.Create(new DefinitionReport(
+                "A", "A", SourceA, 2, 500, true,
+                ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-roll-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            string json = File.ReadAllText(Path.Combine(directory, "plan.json"));
+            Assert.Contains("\"rollDegrees\": 90", json);
+            Assert.DoesNotContain("\"rollDegrees\": 0", json);
+
+            string markdown = File.ReadAllText(Path.Combine(directory, "report.md"));
+            Assert.Contains("A#2 (flipped 180°, rolled 90°)", markdown);
+
+            ExportPlan plan = PlanDocument.Load(Path.Combine(directory, "plan.json"));
+            PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+            Assert.Equal(0.0, stock.Placements[0].RollDegrees);
+            Assert.Equal(90.0, stock.Placements[1].RollDegrees, 6);
+
+            ExportRequest request = ExportService.BuildRequest(plan, directory);
+            Assert.Empty(ExportValidator.Validate(request));
+            ExportStockDto exportStock = Assert.Single(request.Stocks);
+            Assert.Equal(0.0, exportStock.Items[0].RollDegrees);
+            Assert.Equal(90.0, exportStock.Items[1].RollDegrees, 6);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>
     /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
     /// optional extra settings (each fragment must carry its own leading comma).

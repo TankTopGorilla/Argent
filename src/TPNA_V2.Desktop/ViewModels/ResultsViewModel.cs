@@ -24,7 +24,8 @@ public sealed record PlacementLine(
     string End,
     string SharedCut,
     bool IsReversed = false,
-    string Orientation = "");
+    string Orientation = "",
+    double RollDegrees = 0);
 
 /// <summary>One cut-angle display choice shown on the results screen.</summary>
 public sealed record AngleDisplayOption(CutAngleDisplayMode Value, string DisplayName);
@@ -835,10 +836,23 @@ public sealed class ResultsViewModel : ObservableObject
                 Mm(row.StartMm + row.LengthMm),
                 row.CommonCutPartnerId is null ? string.Empty : "shared",
                 IsReversed: row.IsReversed,
-                Orientation: row.IsReversed ? "↻ Flipped" : string.Empty));
+                Orientation: FormatOrientation(row.IsReversed, row.RollDegrees),
+                RollDegrees: row.RollDegrees));
         }
 
         return placements.ToImmutable();
+    }
+
+    private static string FormatOrientation(bool isReversed, double rollDegrees)
+    {
+        bool hasRoll = Math.Abs(rollDegrees) > 1e-6;
+        if (isReversed && hasRoll)
+            return string.Create(CultureInfo.InvariantCulture, $"↻ Flipped · ⟲ {rollDegrees:0.#}°");
+        if (isReversed)
+            return "↻ Flipped";
+        if (hasRoll)
+            return string.Create(CultureInfo.InvariantCulture, $"⟲ {rollDegrees:0.#}°");
+        return string.Empty;
     }
 
     private static string FormatCut(EndCutDto? end, CutAngleDisplayMode mode) =>

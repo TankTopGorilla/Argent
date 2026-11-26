@@ -101,7 +101,8 @@ public static class ExportService
                         p.StartMm,
                         p.LengthMm,
                         p.IsReversed,
-                        p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0)).ToArray())));
+                        p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0,
+                        p.RollDegrees)).ToArray())));
 
         ExportStockDto[] stocks = query.ToArray();
         if (selectedStocks is not null && stocks.Length == 0)

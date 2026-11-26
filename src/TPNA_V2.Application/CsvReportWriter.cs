@@ -41,12 +41,17 @@ public static class CsvReportWriter
                     PlacedRow row = ordered[i];
                     string leftCut = (row.LeftEnd ?? EndCutDto.Unknown).Describe(angleMode);
                     string rightCut = (row.RightEnd ?? EndCutDto.Unknown).Describe(angleMode);
-                    string sharedCutWith = (row.CommonCutPartnerId, row.IsReversed) switch
+                    bool hasRoll = Math.Abs(row.RollDegrees) > 1e-6;
+                    string sharedCutWith = (row.CommonCutPartnerId, row.IsReversed, hasRoll) switch
                     {
-                        (string partner, true) => partner + " (flipped 180°)",
-                        (string partner, false) => partner,
-                        (null, true) => "Flipped 180°",
-                        (null, false) => string.Empty,
+                        (string partner, true, true) => string.Create(CultureInfo.InvariantCulture, $"{partner} (flipped 180°, roll {row.RollDegrees:0.#}°)"),
+                        (string partner, true, false) => partner + " (flipped 180°)",
+                        (string partner, false, true) => string.Create(CultureInfo.InvariantCulture, $"{partner} (roll {row.RollDegrees:0.#}°)"),
+                        (string partner, false, false) => partner,
+                        (null, true, true) => string.Create(CultureInfo.InvariantCulture, $"Flipped 180° · roll {row.RollDegrees:0.#}°"),
+                        (null, true, false) => "Flipped 180°",
+                        (null, false, true) => string.Create(CultureInfo.InvariantCulture, $"Roll {row.RollDegrees:0.#}°"),
+                        (null, false, false) => string.Empty,
                     };
 
                     AppendRow(

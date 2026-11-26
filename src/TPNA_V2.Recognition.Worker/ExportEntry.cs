@@ -109,7 +109,8 @@ internal static class ExportEntry
                         item.StartMm,
                         item.ExpectedLengthMm,
                         item.IsReversed,
-                        item.AllowedOverlapBeforeMm));
+                        item.AllowedOverlapBeforeMm,
+                        item.RollDegrees));
 
                 ExportStockOutcome outcome = PartExporter.WriteStock(
                     stock.Index, stock.JobId, path, items, stock.StockLengthMm,

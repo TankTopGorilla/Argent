@@ -195,9 +195,8 @@ public static class ReportWriter
                 for (int i = 0; i < ordered.Length; i++)
                 {
                     PlacedRow row = ordered[i];
-                    string partCell = row.IsReversed
-                        ? Escape(row.InstanceId) + " (flipped 180°)"
-                        : Escape(row.InstanceId);
+                    string orientationSuffix = FormatOrientationNote(row);
+                    string partCell = Escape(row.InstanceId) + orientationSuffix;
                     sb.AppendLine(
                         $"| {i + 1} | {partCell} | {Mm3(row.LengthMm)} | " +
                         $"{CutCell(row.LeftEnd, row.CommonCutPartnerId)} | {CutCell(row.RightEnd, null)} | " +
@@ -364,6 +363,7 @@ public static class ReportWriter
                         // Emitted ONLY when non-default so existing square-tube plan.json files
                         // stay byte-identical.
                         Reversed = p.IsReversed ? true : null,
+                        RollDegrees = Math.Abs(p.RollDegrees) > 1e-6 ? Round(p.RollDegrees) : null,
                         ProfileAdvanceMm = p.ProfileAdvanceMm != 0 ? Round(p.ProfileAdvanceMm) : null,
                         // What each end is, as measured. `tpna export` ignores these keys; an
                         // operator (and any cut-list consumer) reads them.
@@ -419,6 +419,18 @@ public static class ReportWriter
              .Replace("\n", "<br>", StringComparison.Ordinal)
              .Replace("|", "\\|", StringComparison.Ordinal);
 
+    private static string FormatOrientationNote(PlacedRow row)
+    {
+        bool hasRoll = Math.Abs(row.RollDegrees) > 1e-6;
+        if (row.IsReversed && hasRoll)
+            return $" (flipped 180°, rolled {row.RollDegrees.ToString("0.#", CultureInfo.InvariantCulture)}°)";
+        if (row.IsReversed)
+            return " (flipped 180°)";
+        if (hasRoll)
+            return $" (rolled {row.RollDegrees.ToString("0.#", CultureInfo.InvariantCulture)}°)";
+        return string.Empty;
+    }
+
     private sealed class PlacementJsonPayload
     {
         [JsonPropertyName("instanceId")]
@@ -442,6 +454,10 @@ public static class ReportWriter
         [JsonPropertyName("reversed")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? Reversed { get; init; }
+
+        [JsonPropertyName("rollDegrees")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? RollDegrees { get; init; }
 
         [JsonPropertyName("profileAdvanceMm")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

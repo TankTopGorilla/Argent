@@ -488,13 +488,21 @@ public static class PartRecognizer
         evidence.Add($"lengthMm={span:F3} axialExtentEvidence (vertexOnly={vMax - vMin:F3}, " +
                      $"edgeSampled={span:F3}; part length is evidence only — not a domain concept yet)");
 
+        double profileAngleDeg = 0;
+        if (!string.Equals(parametric.Family, "RoundPipe", StringComparison.Ordinal)
+            && parametric.OuterWidthsMm is { Length: SectionProfileAngle.Samples }
+            && SectionProfileAngle.TryFromSupportWidths(parametric.OuterWidthsMm, out double angleDeg, out _))
+        {
+            profileAngleDeg = angleDeg;
+        }
+
         var section = new SectionObservation(
             SectionFamily(parametric.Family),
             parametric.D1Mm,
             parametric.D2Mm,
             parametric.Wall1Mm,
             parametric.Wall2Mm,
-            ProfileAngleDeg: 0,
+            ProfileAngleDeg: profileAngleDeg,
             parametric.OuterWidthsMm,
             parametric.InnerWidthsMm,
             StationMm: tMin + 0.5 * span);

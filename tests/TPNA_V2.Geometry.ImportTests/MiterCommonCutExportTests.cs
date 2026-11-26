@@ -1,5 +1,8 @@
 using OcctSharp;
+using TPNA_V2.Domain;
+using TPNA_V2.Geometry.Cad;
 using TPNA_V2.Geometry.Export;
+using TPNA_V2.Geometry.Mapping;
 using TPNA_V2.Geometry.Recognition;
 
 namespace TPNA_V2.Geometry.ImportTests;
@@ -78,6 +81,163 @@ public sealed class MiterCommonCutExportTests : IDisposable
             foreach (Shape s in solids)
                 s.Dispose();
         }
+    }
+
+    [Fact]
+    public void Square_tubes_with_perpendicular_world_planes_canonicalize_roll_and_export_with_zero_3d_collision()
+    {
+        const double side = 40.0;
+        const double wall = 4.0;
+        const double lengthA = 500.0;
+        const double lengthB = 400.0;
+        const double kerf = 2.0;
+
+        string pathA = files.At("sq40-xz-miter.step");
+        string pathB = files.At("sq40-yz-rotated-miter.step");
+
+        // Part A: along world +Z, bottom Square (z=0), top 45 deg miter sloped in XZ.
+        using (Shape tubeA = BuildSingleMiterTubeXZ(side, wall, lengthA, miterAtTop: true))
+        {
+            Assert.True(ParametricSectionReader.TryRead(tubeA, out _, out string? why), why);
+            ShapeExchange.WriteStep(tubeA, pathA);
+        }
+
+        // Part B: 45 deg miter at bottom, rolled 90 deg around tube axis (perpendicular miter plane)
+        // AND tilted onto world +Y axis so SectionBasis(axis) completely differs from Part A!
+        using (Shape rawB = BuildSingleMiterTubeXZ(side, wall, lengthB, miterAtTop: false))
+        using (Shape rolledB = rawB.Transformed(new ShapeTransform(0, 0, 0, 0, 0, 1, Math.PI / 2)))
+        using (Shape tiltedB = rolledB.Transformed(new ShapeTransform(0, 0, 0, 1, 0, 0, -Math.PI / 2)))
+        {
+            Assert.True(ParametricSectionReader.TryRead(tiltedB, out _, out string? why), why);
+            ShapeExchange.WriteStep(tiltedB, pathB);
+        }
+
+        // Recognize both CAD parts through the real production pipeline (with EndProfile canonicalization).
+        IReadOnlyList<RecognitionOutcome> outcomes = PartRecognizer.RecognizeBatch(new[]
+        {
+            (new PartDefinitionId("PA"), "PA", pathA),
+            (new PartDefinitionId("PB"), "PB", pathB),
+        });
+        RecognitionOutcome outA = outcomes[0];
+        RecognitionOutcome outB = outcomes[1];
+        Assert.NotNull(outA.Definition);
+        Assert.NotNull(outB.Definition);
+
+        var identity = outA.Definition!.Contour is ContourProof contourProof
+            ? new CrossSectionIdentity(outA.Definition.Profile.Measured.Shape, outA.Definition.Profile.Measured.Dimensions, contourProof)
+            : throw new InvalidOperationException("Expected verified closed contour proof");
+
+        var settings = new JobSettings(
+            stockLengthMm: 6000,
+            startGapMm: 0,
+            interPartGapMm: 3,
+            rightClampDeadzoneMm: 0,
+            allowCommonCuts: true,
+            kerfMm: kerf);
+
+        var job = Job.Create(
+            new JobId("SQ-ROLL-EXPORT"),
+            identity,
+            settings,
+            new[] { new PartRequest(outA.Definition, 1), new PartRequest(outB.Definition, 1) });
+
+        NestOutcome nest = Nester.Nest(job, new NestingOptions { Strategy = NestStrategy.FirstFitDecreasing });
+        Assert.True(nest.IsSuccess, nest.UnsupportedReason);
+        Assert.Empty(NestPlanValidator.Validate(job, nest.Result!));
+
+        StockResult stock = Assert.Single(nest.Result!.Stocks);
+        Placement[] ordered = stock.Placements.OrderBy(p => p.StartXMm).ToArray();
+        Assert.Equal(2, ordered.Length);
+        Assert.NotNull(ordered[1].CommonCut);
+        Assert.True(
+            ordered[0].RollDegrees is 90.0 or 270.0 || ordered[1].RollDegrees is 90.0 or 270.0,
+            $"Expected 90° or 270° roll for perpendicular square miter planes, got ({ordered[0].RollDegrees}°, {ordered[1].RollDegrees}°)");
+
+        // Miter overlap recovered across the 40 mm face.
+        double adv = EndProfileMath.RequiredProfileAdvance(
+            ordered[0].IsReversed
+                ? EndProfileMath.ReverseAxial(EndProfileMath.RollAxial(
+                    (ordered[0].InstanceId.Value.StartsWith("PA#") ? outA.Definition : outB.Definition)!.LeftProfile,
+                    ordered[0].RollDegrees))
+                : EndProfileMath.RollAxial(
+                    (ordered[0].InstanceId.Value.StartsWith("PA#") ? outA.Definition : outB.Definition)!.RightProfile,
+                    ordered[0].RollDegrees),
+            ordered[1].IsReversed
+                ? EndProfileMath.ReverseAxial(EndProfileMath.RollAxial(
+                    (ordered[1].InstanceId.Value.StartsWith("PA#") ? outA.Definition : outB.Definition)!.RightProfile,
+                    ordered[1].RollDegrees))
+                : EndProfileMath.RollAxial(
+                    (ordered[1].InstanceId.Value.StartsWith("PA#") ? outA.Definition : outB.Definition)!.LeftProfile,
+                    ordered[1].RollDegrees));
+
+        double len0 = ordered[0].InstanceId.Value.StartsWith("PA#") ? lengthA : lengthB;
+        double len1 = ordered[1].InstanceId.Value.StartsWith("PA#") ? lengthA : lengthB;
+        string src0 = ordered[0].InstanceId.Value.StartsWith("PA#") ? pathA : pathB;
+        string src1 = ordered[1].InstanceId.Value.StartsWith("PA#") ? pathA : pathB;
+
+        var exportItems = new[]
+        {
+            new ExportPartInput(
+                ordered[0].InstanceId.Value, src0, ordered[0].StartXMm, len0,
+                ordered[0].IsReversed, AllowedOverlapBeforeMm: 0, RollDegrees: ordered[0].RollDegrees),
+            new ExportPartInput(
+                ordered[1].InstanceId.Value, src1, ordered[1].StartXMm, len1,
+                ordered[1].IsReversed, AllowedOverlapBeforeMm: adv < 0 ? -adv : 0, RollDegrees: ordered[1].RollDegrees),
+        };
+
+        string stockStep = files.At("rolled_miter_stock_001.step");
+        ExportStockOutcome exportOutcome = PartExporter.WriteStock(1, "SQ-ROLL-EXPORT", stockStep, exportItems, stockLengthMm: 6000.0);
+
+        Assert.Null(exportOutcome.FailureReason);
+        Assert.Equal(ExportStockOutcome.Written, exportOutcome.Status);
+        Assert.Equal(2, exportOutcome.SolidCount);
+
+        using Shape compound = ShapeExchange.ReadStep(stockStep);
+        Shape[] solids = compound.GetSubShapes(ShapeKind.Solid);
+        Assert.Equal(2, solids.Length);
+        try
+        {
+            using Shape common = solids[0].Common(solids[1]);
+            double intersectionVolume = VolumeOf(common);
+            Assert.True(
+                intersectionVolume <= 1e-6,
+                $"Expected zero 3D intersection between rolled miter-mated square tubes, got {intersectionVolume:F6} mm^3");
+        }
+        finally
+        {
+            foreach (Shape s in solids)
+                s.Dispose();
+        }
+    }
+
+    private static Shape BuildSingleMiterTubeXZ(double side, double wall, double length, bool miterAtTop)
+    {
+        using Shape outerBox = ShapeFactory.CreateBox(side, side, length)
+            .Transformed(ShapeTransform.CreateTranslation(-side / 2, -side / 2, 0));
+        using Shape innerBox = ShapeFactory.CreateBox(side - 2 * wall, side - 2 * wall, length + 20)
+            .Transformed(ShapeTransform.CreateTranslation(-(side / 2 - wall), -(side / 2 - wall), -10));
+        using Shape rawTube = outerBox.Cut(innerBox);
+
+        if (miterAtTop)
+        {
+            double topAtRightOver = length - 2.0 * side;
+            using Shape topWedge = Prism(new[]
+            {
+                new GpPoint(-side / 2, -side, length),
+                new GpPoint(1.5 * side, -side, length + side),
+                new GpPoint(1.5 * side, -side, topAtRightOver),
+            }, GpVec.Create(0, 2 * side, 0));
+            return rawTube.Cut(topWedge);
+        }
+
+        double bottomAtRightOver = 2.0 * side;
+        using Shape bottomWedge = Prism(new[]
+        {
+            new GpPoint(-side / 2, -side, 0),
+            new GpPoint(1.5 * side, -side, bottomAtRightOver),
+            new GpPoint(1.5 * side, -side, -side),
+        }, GpVec.Create(0, 2 * side, 0));
+        return rawTube.Cut(bottomWedge);
     }
 
     /// <summary>
