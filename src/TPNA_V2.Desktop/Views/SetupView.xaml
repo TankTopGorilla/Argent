@@ -164,13 +164,11 @@
                         <!-- Optimization objective, right under Strategy. -->
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <!-- Default stock material, right above the Stock Rack. -->
+                        <!-- Primary Categorized Stock Rack + saved remnants strip. -->
                         <RowDefinition Height="Auto" />
-                        <!-- Global stock rack + saved remnants strip. -->
+                        <!-- Secondary Fallback bars + default material for unlisted profiles. -->
                         <RowDefinition Height="Auto" />
-                        <!-- Categorized stock inventory per profile. -->
-                        <RowDefinition Height="Auto" />
-                        <!-- The 3D preview switch, after the rack overrides. -->
+                        <!-- The 3D preview switch, after the rack section. -->
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -288,168 +286,46 @@
                               VerticalAlignment="Center"
                               Margin="0,0,12,14" />
 
+                    <!-- Primary Stock Rack: Categorized stock inventory per profile, material, length, and count. -->
                     <TextBlock Grid.Row="10" Grid.Column="0"
-                               Text="{Binding [Setup.DefaultMaterial], Source={x:Static loc:Loc.Current}}"
-                               Style="{StaticResource FieldLabel}" />
-                    <ComboBox Grid.Row="10" Grid.Column="1"
-                              ItemsSource="{Binding MaterialPresets}"
-                              DisplayMemberPath="DisplayName"
-                              SelectedValuePath="Key"
-                              SelectedValue="{Binding DefaultMaterialKey}"
-                              HorizontalAlignment="Left"
-                              Width="260"
-                              Height="32"
-                              Margin="0,0,0,14"
-                              Foreground="{StaticResource TextPrimaryBrush}"
-                              Background="{StaticResource PanelBrush}"
-                              BorderBrush="{StaticResource HairlineStrongBrush}" />
-
-                    <!-- The rack: one row per bar length on the shelf, each with its own count.
-                         Bounded height plus a scrollbar so a long rack never grows the window. -->
-                    <TextBlock Grid.Row="11" Grid.Column="0"
                                Text="{Binding [Setup.StockRack], Source={x:Static loc:Loc.Current}}"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,6,16,0" />
-                    <StackPanel Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                    <StackPanel Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
                         <TextBlock Text="{Binding [Setup.StockRackHint], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,8" />
+
                         <Border BorderBrush="{StaticResource HairlineBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6"
-                                Background="{StaticResource PanelSunkenBrush}">
-                            <ScrollViewer MaxHeight="150"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <ItemsControl ItemsSource="{Binding StockRows}" Margin="10,10,10,4">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Tag="stock-row" Margin="0,0,0,8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="120" />
-                                                    <ColumnDefinition Width="90" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-
-                                                <TextBox Grid.Column="0"
-                                                         Text="{Binding LengthMm, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.###}}"
-                                                         Height="28"
-                                                         Padding="6,2"
-                                                         VerticalContentAlignment="Center"
-                                                         BorderBrush="{StaticResource HairlineStrongBrush}"
-                                                         Background="{StaticResource PanelBrush}"
-                                                         Foreground="{StaticResource TextPrimaryBrush}"
-                                                         CaretBrush="{StaticResource TextPrimaryBrush}"
-                                                         Margin="0,0,8,0" />
-                                                <TextBlock Grid.Column="1"
-                                                           Text="mm"
-                                                           FontSize="12"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,0,0" />
-                                                <TextBox Grid.Column="2"
-                                                         Text="{Binding FiniteCount, UpdateSourceTrigger=PropertyChanged}"
-                                                         IsEnabled="{Binding IsFiniteCount}"
-                                                         Width="70"
-                                                         Height="28"
-                                                         Padding="6,2"
-                                                         VerticalContentAlignment="Center"
-                                                         BorderBrush="{StaticResource HairlineStrongBrush}"
-                                                         Background="{StaticResource PanelBrush}"
-                                                         Foreground="{StaticResource TextPrimaryBrush}"
-                                                         CaretBrush="{StaticResource TextPrimaryBrush}"
-                                                         Margin="8,0,10,0" />
-                                                <CheckBox Grid.Column="3"
-                                                          Content="Unlimited"
-                                                          IsChecked="{Binding IsUnlimited}"
-                                                          FontSize="12"
-                                                          Foreground="{StaticResource TextPrimaryBrush}"
-                                                          VerticalAlignment="Center"
-                                                          Margin="0,0,10,0" />
-                                                <Button Grid.Column="4"
-                                                        Content="Remove"
-                                                        Command="{Binding DataContext.RemoveStockRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        CommandParameter="{Binding}"
-                                                        Height="26"
-                                                        Padding="10,0"
-                                                        FontSize="12"
-                                                        Style="{StaticResource SmallButton}" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
+                                Background="{StaticResource PanelSunkenBrush}"
+                                Padding="12,10">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasProfileRackRows}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding [Setup.EmptyStockRack], Source={x:Static loc:Loc.Current}}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap" />
                         </Border>
-                        <Button Content="{Binding [Setup.AddStockLength], Source={x:Static loc:Loc.Current}}"
-                                Command="{Binding AddStockRowCommand}"
-                                HorizontalAlignment="Left"
-                                Margin="0,10,0,0"
-                                Padding="14,6"
-                                FontSize="12"
-                                Style="{StaticResource SmallButton}" />
 
-                        <!-- Saved remnants strip: pulls reusable offcuts from the persistent rack inventory. -->
-                        <Border Background="{StaticResource PanelSunkenBrush}"
-                                BorderBrush="{StaticResource HairlineBrush}"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="10,7"
-                                Margin="0,10,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0"
-                                           Text="{Binding SavedRemnantsSummary}"
-                                           FontSize="12"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis"
-                                           Margin="0,0,10,0" />
-                                <Button Grid.Column="1"
-                                        Content="{Binding [Setup.PullIntoRack], Source={x:Static loc:Loc.Current}}"
-                                        Command="{Binding LoadRemnantsIntoRackCommand}"
-                                        Height="26"
-                                        Padding="10,0"
-                                        FontSize="12"
-                                        Margin="0,0,6,0"
-                                        Style="{StaticResource SmallButton}" />
-                                <Button Grid.Column="2"
-                                        Content="{Binding [Setup.Clear], Source={x:Static loc:Loc.Current}}"
-                                        Command="{Binding ClearSavedRemnantsCommand}"
-                                        Height="26"
-                                        Padding="10,0"
-                                        FontSize="12"
-                                        Style="{StaticResource SmallButton}" />
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- Categorized stock inventory: structured rows with profile category, dimensions, material, length, and count. -->
-                    <TextBlock Grid.Row="12" Grid.Column="0"
-                               Text="{Binding [Setup.ProfileOverrides], Source={x:Static loc:Loc.Current}}"
-                               Style="{StaticResource FieldLabel}"
-                               VerticalAlignment="Top"
-                               Margin="0,6,16,0" />
-                    <StackPanel Grid.Row="12" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
-                        <TextBlock Text="{Binding [Setup.ProfileOverridesHint], Source={x:Static loc:Loc.Current}}"
-                                   FontSize="12"
-                                   Foreground="{StaticResource TextMutedBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,0,0,8" />
                         <Border BorderBrush="{StaticResource HairlineBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Background="{StaticResource PanelSunkenBrush}"
                                 Visibility="{Binding HasProfileRackRows, Converter={StaticResource BoolToVisibility}}">
-                            <ScrollViewer MaxHeight="200"
+                            <ScrollViewer MaxHeight="210"
                                           VerticalScrollBarVisibility="Auto"
                                           HorizontalScrollBarVisibility="Auto">
                                 <StackPanel Margin="10,10,10,4">
@@ -595,6 +471,7 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </Border>
+
                         <WrapPanel Orientation="Horizontal" Margin="0,10,0,0">
                             <Button Content="{Binding [Setup.AddProfileOverride], Source={x:Static loc:Loc.Current}}"
                                     Command="{Binding AddProfileRackRowCommand}"
@@ -608,17 +485,163 @@
                                     FontSize="12"
                                     Style="{StaticResource SmallButton}" />
                         </WrapPanel>
+
+                        <!-- Saved remnants strip: pulls reusable offcuts straight into matching categorized profile rows. -->
+                        <Border Background="{StaticResource PanelSunkenBrush}"
+                                BorderBrush="{StaticResource HairlineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,7"
+                                Margin="0,10,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding SavedRemnantsSummary}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,10,0" />
+                                <Button Grid.Column="1"
+                                        Content="{Binding [Setup.PullIntoRack], Source={x:Static loc:Loc.Current}}"
+                                        Command="{Binding LoadRemnantsIntoRackCommand}"
+                                        Height="26"
+                                        Padding="10,0"
+                                        FontSize="12"
+                                        Margin="0,0,6,0"
+                                        Style="{StaticResource SmallButton}" />
+                                <Button Grid.Column="2"
+                                        Content="{Binding [Setup.Clear], Source={x:Static loc:Loc.Current}}"
+                                        Command="{Binding ClearSavedRemnantsCommand}"
+                                        Height="26"
+                                        Padding="10,0"
+                                        FontSize="12"
+                                        Style="{StaticResource SmallButton}" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Secondary Fallback Bars: compact optional fallback when an imported profile is not listed above. -->
+                    <TextBlock Grid.Row="11" Grid.Column="0"
+                               Text="{Binding [Setup.FallbackRack], Source={x:Static loc:Loc.Current}}"
+                               Style="{StaticResource FieldLabel}"
+                               VerticalAlignment="Top"
+                               Margin="0,6,16,0" />
+                    <StackPanel Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                        <CheckBox Content="{Binding [Setup.FallbackRackCheck], Source={x:Static loc:Loc.Current}}"
+                                  IsChecked="{Binding AllowUnlistedProfileFallback}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  Margin="0,0,0,8" />
+
+                        <StackPanel Visibility="{Binding AllowUnlistedProfileFallback, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock Text="{Binding [Setup.DefaultMaterial], Source={x:Static loc:Loc.Current}}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0" />
+                                <ComboBox ItemsSource="{Binding MaterialPresets}"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectedValuePath="Key"
+                                          SelectedValue="{Binding DefaultMaterialKey}"
+                                          Width="240"
+                                          Height="28"
+                                          FontSize="12"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Background="{StaticResource PanelBrush}"
+                                          BorderBrush="{StaticResource HairlineStrongBrush}" />
+                            </StackPanel>
+                            <Border BorderBrush="{StaticResource HairlineBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Background="{StaticResource PanelSunkenBrush}">
+                                <ScrollViewer MaxHeight="130"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl ItemsSource="{Binding StockRows}" Margin="10,10,10,4">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Tag="stock-row" Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="120" />
+                                                        <ColumnDefinition Width="90" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <TextBox Grid.Column="0"
+                                                             Text="{Binding LengthMm, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.###}}"
+                                                             Height="28"
+                                                             Padding="6,2"
+                                                             VerticalContentAlignment="Center"
+                                                             BorderBrush="{StaticResource HairlineStrongBrush}"
+                                                             Background="{StaticResource PanelBrush}"
+                                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                                             CaretBrush="{StaticResource TextPrimaryBrush}"
+                                                             Margin="0,0,8,0" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="mm"
+                                                               FontSize="12"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,0,0" />
+                                                    <TextBox Grid.Column="2"
+                                                             Text="{Binding FiniteCount, UpdateSourceTrigger=PropertyChanged}"
+                                                             IsEnabled="{Binding IsFiniteCount}"
+                                                             Width="70"
+                                                             Height="28"
+                                                             Padding="6,2"
+                                                             VerticalContentAlignment="Center"
+                                                             BorderBrush="{StaticResource HairlineStrongBrush}"
+                                                             Background="{StaticResource PanelBrush}"
+                                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                                             CaretBrush="{StaticResource TextPrimaryBrush}"
+                                                             Margin="8,0,10,0" />
+                                                    <CheckBox Grid.Column="3"
+                                                              Content="{Binding [Setup.Unlimited], Source={x:Static loc:Loc.Current}}"
+                                                              IsChecked="{Binding IsUnlimited}"
+                                                              FontSize="12"
+                                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                                              VerticalAlignment="Center"
+                                                              Margin="0,0,10,0" />
+                                                    <Button Grid.Column="4"
+                                                            Content="{Binding [Setup.Remove], Source={x:Static loc:Loc.Current}}"
+                                                            Command="{Binding DataContext.RemoveStockRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            Height="26"
+                                                            Padding="10,0"
+                                                            FontSize="12"
+                                                            Style="{StaticResource SmallButton}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Border>
+                            <Button Content="{Binding [Setup.AddStockLength], Source={x:Static loc:Loc.Current}}"
+                                    Command="{Binding AddStockRowCommand}"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,8,0,0"
+                                    Padding="12,5"
+                                    FontSize="12"
+                                    Style="{StaticResource SmallButton}" />
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- 3D preview: the export worker also writes a display mesh beside the STEP
                          files, so the preview screen can draw the real geometry. Off by default so a
                          bench or batch run pays nothing for a mesh nobody looks at. -->
-                    <TextBlock Grid.Row="13" Grid.Column="0"
+                    <TextBlock Grid.Row="12" Grid.Column="0"
                                Text="{Binding [Setup.Preview3D], Source={x:Static loc:Loc.Current}}"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,8,16,0" />
-                    <CheckBox Grid.Row="13" Grid.Column="1"
+                    <CheckBox Grid.Row="12" Grid.Column="1"
                               Content="{Binding [Setup.PreviewMeshCheck], Source={x:Static loc:Loc.Current}}"
                               IsChecked="{Binding PreviewMesh}"
                               Foreground="{StaticResource TextPrimaryBrush}"

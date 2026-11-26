@@ -31,4 +31,5 @@ public sealed record PrototypeOptions(
     NestObjective Objective = NestObjective.MinimizeStocks,
     ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
     CutAngleDisplayMode CutAngleDisplay = CutAngleDisplayMode.NormalVsAxis,
-    string? DefaultMaterialKey = null);
+    string? DefaultMaterialKey = null,
+    bool AllowUnlistedProfileFallback = true);

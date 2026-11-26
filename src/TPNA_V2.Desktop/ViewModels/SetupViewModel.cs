@@ -73,6 +73,7 @@ public sealed class SetupViewModel : ObservableObject
     private double _materialUnitPrice;
     private string _currencySymbol;
     private string _language;
+    private bool _allowUnlistedProfileFallback;
     private RecentJob[] _recentJobs;
     private RecentJob[] _recentJobItems;
     private ImmutableArray<RemnantStockItem> _savedRemnants = ImmutableArray<RemnantStockItem>.Empty;
@@ -134,6 +135,7 @@ public sealed class SetupViewModel : ObservableObject
             ? "$"
             : defaults.CurrencySymbol;
         _language = Loc.Normalize(defaults.Language);
+        _allowUnlistedProfileFallback = defaults.AllowUnlistedProfileFallback;
         _recentJobs = defaults.RecentJobs ?? Array.Empty<RecentJob>();
         _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
         _stockRows = new ObservableCollection<StockRowViewModel>(RowsFrom(defaults));
@@ -268,7 +270,17 @@ public sealed class SetupViewModel : ObservableObject
     /// </summary>
     public double StockLengthMm
     {
-        get => IsLegacySingleLength ? _stockRows[0].LengthMm : LongestLengthMm;
+        get
+        {
+            if (!_allowUnlistedProfileFallback)
+            {
+                return _profileRackRows.Count > 0
+                    ? _profileRackRows.Max(row => row.LengthMm)
+                    : 6000;
+            }
+
+            return IsLegacySingleLength ? _stockRows[0].LengthMm : LongestLengthMm;
+        }
         set
         {
             if (!IsLegacySingleLength)
@@ -278,6 +290,23 @@ public sealed class SetupViewModel : ObservableObject
 
             _stockRows[0].LengthMm = value;
             OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// When true, profiles not listed in the categorized stock rack fall back to the fallback bars
+    /// below; when false, unlisted profiles fail cleanly with a clear profile shortage reason.
+    /// </summary>
+    public bool AllowUnlistedProfileFallback
+    {
+        get => _allowUnlistedProfileFallback;
+        set
+        {
+            if (SetProperty(ref _allowUnlistedProfileFallback, value))
+            {
+                OnPropertyChanged(nameof(StockLengthMm));
+                RaiseRunStateChanged();
+            }
         }
     }
 
@@ -817,11 +846,13 @@ public sealed class SetupViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasProfileRackRows));
+        OnPropertyChanged(nameof(StockLengthMm));
         RaiseRunStateChanged();
     }
 
     private void OnProfileRackRowChanged(object? sender, EventArgs e)
     {
+        OnPropertyChanged(nameof(StockLengthMm));
         RaiseRunStateChanged();
     }
 
@@ -844,22 +875,41 @@ public sealed class SetupViewModel : ObservableObject
             return;
         }
 
-        ImmutableArray<StockBatch> batches = RemnantInventoryStore.ToStockBatches(_savedRemnants);
-        foreach (StockBatch batch in batches)
+        foreach (IGrouping<(string ProfileKey, double LengthMm), RemnantStockItem> group in _savedRemnants
+                     .GroupBy(item => (
+                         ProfileKey: ProfileStockRack.CanonicalGroupKey(null, item.ProfileLabel),
+                         LengthMm: item.LengthMm)))
         {
-            StockRowViewModel? existing = _stockRows.FirstOrDefault(row => row.LengthMm.Equals(batch.LengthMm));
-            if (existing is not null)
+            int count = group.Count();
+            string sampleLabel = group.First().ProfileLabel.Trim();
+            double lengthMm = group.Key.LengthMm;
+
+            ProfileRackRowViewModel? existingSameLength = _profileRackRows.FirstOrDefault(row =>
+                !string.IsNullOrWhiteSpace(row.ProfileLabel)
+                && new ProfileStockRack(row.ProfileLabel, default, row.MaterialKey, row.Category).Matches(sampleLabel)
+                && row.LengthMm.Equals(lengthMm));
+
+            if (existingSameLength is not null)
             {
-                if (!existing.IsUnlimited)
+                if (!existingSameLength.IsUnlimited)
                 {
-                    long combined = (long)existing.FiniteCount + batch.Count;
-                    existing.FiniteCount = (int)Math.Min(int.MaxValue - 1, combined);
+                    long combined = (long)existingSameLength.FiniteCount + count;
+                    existingSameLength.FiniteCount = (int)Math.Min(int.MaxValue - 1, combined);
                 }
+                continue;
             }
-            else
-            {
-                _stockRows.Add(new StockRowViewModel(batch.LengthMm, batch.Count));
-            }
+
+            ProfileRackRowViewModel? sameProfileRow = _profileRackRows.FirstOrDefault(row =>
+                !string.IsNullOrWhiteSpace(row.ProfileLabel)
+                && new ProfileStockRack(row.ProfileLabel, default, row.MaterialKey, row.Category).Matches(sampleLabel));
+
+            string materialKey = sameProfileRow?.MaterialKey ?? DefaultMaterialKey;
+            _profileRackRows.Add(new ProfileRackRowViewModel(
+                sampleLabel,
+                lengthMm,
+                count,
+                materialKey: materialKey,
+                category: sameProfileRow?.Category));
         }
     }
 
@@ -1018,7 +1068,8 @@ public sealed class SetupViewModel : ObservableObject
         PricingMode: _pricingMode,
         MaterialUnitPrice: _materialUnitPrice,
         CurrencySymbol: _currencySymbol,
-        Language: _language)
+        Language: _language,
+        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback)
     {
         RecentJobs = _recentJobs,
     };
@@ -1042,7 +1093,8 @@ public sealed class SetupViewModel : ObservableObject
         PreviewMesh: PreviewMesh,
         Objective: Objective,
         ProfileStockRacks: BuildProfileStockRacks(),
-        MaterialKey: _materialKey);
+        MaterialKey: _materialKey,
+        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback);
 
     /// <summary>Loads a saved <see cref="JobDocument"/> into Setup, replacing current fields and parts.</summary>
     public void ApplyJobDocument(JobDocument document)
@@ -1060,6 +1112,7 @@ public sealed class SetupViewModel : ObservableObject
         _objective = document.Objective;
         _allowCommonCuts = document.CommonCuts;
         _previewMesh = document.PreviewMesh;
+        _allowUnlistedProfileFallback = document.AllowUnlistedProfileFallback;
         _materialKey = string.IsNullOrWhiteSpace(document.MaterialKey)
             ? MaterialEstimator.DefaultMaterialKey
             : document.MaterialKey.Trim();
@@ -1107,6 +1160,7 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(PreviewMesh));
         OnPropertyChanged(nameof(DefaultMaterialKey));
         OnPropertyChanged(nameof(MaterialSpec));
+        OnPropertyChanged(nameof(AllowUnlistedProfileFallback));
         OnPropertyChanged(nameof(HasProfileRackRows));
         RaiseRunStateChanged();
     }
@@ -1193,16 +1247,15 @@ public sealed class SetupViewModel : ObservableObject
         PartFiles: _importedParts is not null ? _importedParts.PartFiles : default,
         Objective: Objective,
         ProfileStockRacks: BuildProfileStockRacks(),
-        DefaultMaterialKey: DefaultMaterialKey);
+        DefaultMaterialKey: DefaultMaterialKey,
+        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback);
 
     /// <summary>
-    /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length. That
-    /// empty array is what makes the run take the pre-rack path in
-    /// <see cref="PrototypeRunner"/> — the guarantee that an unchanged screen behaves exactly as it
-    /// did before the rack existed.
+    /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length (or
+    /// when fallback bars are disabled and all stock comes from categorized profile racks).
     /// </summary>
     private ImmutableArray<StockBatch> RackBatches() =>
-        IsLegacySingleLength
+        !_allowUnlistedProfileFallback || IsLegacySingleLength
             ? default
             : _stockRows.Select(row => row.ToBatch()).ToImmutableArray();
 
@@ -1232,7 +1285,7 @@ public sealed class SetupViewModel : ObservableObject
 
     private string? Validate()
     {
-        if (!double.IsFinite(StockLengthMm) || StockLengthMm <= 0)
+        if (_allowUnlistedProfileFallback && (!double.IsFinite(StockLengthMm) || StockLengthMm <= 0))
         {
             return "Stock length must be a finite number greater than 0.";
         }
@@ -1262,7 +1315,7 @@ public sealed class SetupViewModel : ObservableObject
             return "Remnant minimum must be a finite number of at least 0 mm.";
         }
 
-        if (StartGapMm + RightClampDeadzoneMm >= StockLengthMm)
+        if (_allowUnlistedProfileFallback && StartGapMm + RightClampDeadzoneMm >= StockLengthMm)
         {
             return "Start gap + right clamp must leave a positive usable span.";
         }
@@ -1283,37 +1336,45 @@ public sealed class SetupViewModel : ObservableObject
     /// </summary>
     private string? ValidateRack()
     {
-        for (int i = 0; i < _stockRows.Count; i++)
+        if (!_allowUnlistedProfileFallback && _profileRackRows.Count == 0)
         {
-            StockRowViewModel row = _stockRows[i];
-            int number = i + 1;
-
-            if (!double.IsFinite(row.LengthMm) || row.LengthMm <= 0)
-            {
-                return $"Stock length (row {number.ToString(CultureInfo.InvariantCulture)}) " +
-                    "must be a finite number greater than 0.";
-            }
-
-            if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
-            {
-                return string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Start gap + right clamp leaves no usable span on row {number} ({row.LengthMm:0.###} mm bar).");
-            }
-
-            if (!row.IsUnlimited && row.Count < 1)
-            {
-                return $"Stock count (row {number.ToString(CultureInfo.InvariantCulture)}) " +
-                    "must be at least 1 bar, or mark the row unlimited.";
-            }
+            return "Add at least one stock profile to the rack, or enable fallback bars for unlisted profiles.";
         }
 
-        foreach (IGrouping<double, StockRowViewModel> duplicate in _stockRows.GroupBy(row => row.LengthMm))
+        if (_allowUnlistedProfileFallback)
         {
-            if (duplicate.Count() > 1)
+            for (int i = 0; i < _stockRows.Count; i++)
             {
-                return $"The rack lists {duplicate.Key.ToString("0.###", CultureInfo.InvariantCulture)} mm " +
-                    "twice; combine them into one row.";
+                StockRowViewModel row = _stockRows[i];
+                int number = i + 1;
+
+                if (!double.IsFinite(row.LengthMm) || row.LengthMm <= 0)
+                {
+                    return $"Stock length (row {number.ToString(CultureInfo.InvariantCulture)}) " +
+                        "must be a finite number greater than 0.";
+                }
+
+                if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
+                {
+                    return string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Start gap + right clamp leaves no usable span on row {number} ({row.LengthMm:0.###} mm bar).");
+                }
+
+                if (!row.IsUnlimited && row.Count < 1)
+                {
+                    return $"Stock count (row {number.ToString(CultureInfo.InvariantCulture)}) " +
+                        "must be at least 1 bar, or mark the row unlimited.";
+                }
+            }
+
+            foreach (IGrouping<double, StockRowViewModel> duplicate in _stockRows.GroupBy(row => row.LengthMm))
+            {
+                if (duplicate.Count() > 1)
+                {
+                    return $"The rack lists {duplicate.Key.ToString("0.###", CultureInfo.InvariantCulture)} mm " +
+                        "twice; combine them into one row.";
+                }
             }
         }
 
@@ -1326,28 +1387,28 @@ public sealed class SetupViewModel : ObservableObject
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Profile override (row {number}) must specify a profile label.");
+                    $"Stock profile (row {number}) must specify profile dimensions.");
             }
 
             if (!double.IsFinite(row.LengthMm) || row.LengthMm <= 0)
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Profile override length (row {number}) must be a finite number greater than 0.");
+                    $"Stock length (row {number}) must be a finite number greater than 0.");
             }
 
             if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Start gap + right clamp leaves no usable span on profile override row {number} ({row.LengthMm:0.###} mm bar).");
+                    $"Start gap + right clamp leaves no usable span on stock row {number} ({row.LengthMm:0.###} mm bar).");
             }
 
             if (!row.IsUnlimited && row.Count < 1)
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Profile override count (row {number}) must be at least 1 bar, or mark the row unlimited.");
+                    $"Stock count (row {number}) must be at least 1 bar, or mark the row unlimited.");
             }
         }
 
@@ -1362,7 +1423,7 @@ public sealed class SetupViewModel : ObservableObject
                 {
                     return string.Create(
                         CultureInfo.InvariantCulture,
-                        $"Profile override '{profileGroup.Key}' lists {duplicate.Key:0.###} mm twice; combine them into one row.");
+                        $"Stock profile '{profileGroup.Key}' lists {duplicate.Key:0.###} mm twice; combine them into one row.");
                 }
             }
         }

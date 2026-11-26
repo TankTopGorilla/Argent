@@ -252,9 +252,31 @@ public static class PrototypeRunner
                 })
                 .ToList();
 
-            (JobSettings jobSettings, string? jobMaterialKey) = ResolveJobSettings(
-                settings, label, options.ProfileStockRacks, options.DefaultMaterialKey);
-            Job job = Job.Create(jobId, group.Identity, jobSettings, requests);
+            (JobSettings? resolvedSettings, string? jobMaterialKey, string? missingRackReason) = ResolveJobSettings(
+                settings, label, options.ProfileStockRacks, options.DefaultMaterialKey, options.AllowUnlistedProfileFallback);
+
+            Job job = Job.Create(jobId, group.Identity, resolvedSettings ?? settings, requests);
+            if (missingRackReason is not null || resolvedSettings is null)
+            {
+                string reason = missingRackReason ?? $"no stock in rack for profile '{label}'";
+                warnings.Add($"job {jobId}: {reason}");
+                var lenByDef = group.Definitions.ToDictionary(d => d.Id, d => d.LengthMm ?? 0);
+                ImmutableArray<UnplacedPart> rackUnplaced = job.Instances
+                    .Select(inst => new UnplacedPart(inst.Id, lenByDef[inst.DefinitionId], reason))
+                    .ToImmutableArray();
+                jobs.Add(new JobReport(
+                    job.Id.Value,
+                    label,
+                    ImmutableArray<StockRow>.Empty,
+                    rackUnplaced,
+                    0,
+                    ImmutableArray<StockConsumption>.Empty,
+                    ImmutableArray<StrategySummary>.Empty,
+                    CrossSectionAreaMm2: MaterialEstimator.ComputeCrossSectionAreaMm2(group.Identity.Dimensions),
+                    MaterialKey: jobMaterialKey));
+                continue;
+            }
+
             progress?.Report(new RunProgress("nesting", job.Id.Value));
             var nestingOptions = new NestingOptions { Strategy = strategy, Objective = options.Objective };
             NestOutcome outcome = Nester.Nest(job, nestingOptions);
@@ -389,6 +411,18 @@ public static class PrototypeRunner
         ImmutableArray<ProfileStockRack> profileStockRacks,
         string? defaultMaterialKey)
     {
+        (JobSettings? resolved, string? mat, _) = ResolveJobSettings(
+            baseSettings, profileLabel, profileStockRacks, defaultMaterialKey, allowUnlistedProfileFallback: true);
+        return (resolved ?? baseSettings, mat);
+    }
+
+    internal static (JobSettings? Settings, string? MaterialKey, string? MissingRackReason) ResolveJobSettings(
+        JobSettings baseSettings,
+        string profileLabel,
+        ImmutableArray<ProfileStockRack> profileStockRacks,
+        string? defaultMaterialKey,
+        bool allowUnlistedProfileFallback)
+    {
         ArgumentNullException.ThrowIfNull(baseSettings);
 
         string? fallbackMaterial = string.IsNullOrWhiteSpace(defaultMaterialKey)
@@ -396,7 +430,15 @@ public static class PrototypeRunner
             : defaultMaterialKey.Trim();
 
         if (profileStockRacks.IsDefaultOrEmpty || string.IsNullOrWhiteSpace(profileLabel))
-            return (baseSettings, fallbackMaterial);
+        {
+            if (!allowUnlistedProfileFallback)
+            {
+                return (null, fallbackMaterial,
+                    $"no stock in rack for profile '{profileLabel}' — add this profile to your stock rack or enable fallback bars");
+            }
+
+            return (baseSettings, fallbackMaterial, null);
+        }
 
         var mergedBatches = new List<StockBatch>();
         string? matchedMaterial = null;
@@ -416,11 +458,27 @@ public static class PrototypeRunner
         }
 
         if (!anyMatched)
-            return (baseSettings, fallbackMaterial);
+        {
+            if (!allowUnlistedProfileFallback)
+            {
+                return (null, fallbackMaterial,
+                    $"no stock in rack for profile '{profileLabel}' — add this profile to your stock rack or enable fallback bars");
+            }
+
+            return (baseSettings, fallbackMaterial, null);
+        }
 
         string? resolvedMaterial = matchedMaterial ?? fallbackMaterial;
         if (mergedBatches.Count == 0)
-            return (baseSettings, resolvedMaterial);
+        {
+            if (!allowUnlistedProfileFallback)
+            {
+                return (null, resolvedMaterial,
+                    $"no stock in rack for profile '{profileLabel}' — add this profile to your stock rack or enable fallback bars");
+            }
+
+            return (baseSettings, resolvedMaterial, null);
+        }
 
         var profileInventory = new StockInventory(mergedBatches);
         var resolvedSettings = new JobSettings(
@@ -433,7 +491,7 @@ public static class PrototypeRunner
             inventory: profileInventory,
             remnantThresholdMm: baseSettings.RemnantThresholdMm);
 
-        return (resolvedSettings, resolvedMaterial);
+        return (resolvedSettings, resolvedMaterial, null);
     }
 
     internal static ImmutableArray<StrategySummary> BuildStrategyComparisons(

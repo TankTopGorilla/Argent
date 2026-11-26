@@ -37,7 +37,8 @@ public sealed record JobDocument(
     NestObjective Objective = NestObjective.MinimizeStocks,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
-    string MaterialKey = MaterialEstimator.DefaultMaterialKey)
+    string MaterialKey = MaterialEstimator.DefaultMaterialKey,
+    bool AllowUnlistedProfileFallback = true)
 {
     /// <summary>The only schema version this build reads and writes.</summary>
     public const int CurrentVersion = 1;
@@ -65,7 +66,8 @@ public sealed record JobDocument(
         && PreviewMesh == other.PreviewMesh
         && Objective == other.Objective
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
-        && string.Equals(MaterialKey, other.MaterialKey, StringComparison.Ordinal);
+        && string.Equals(MaterialKey, other.MaterialKey, StringComparison.Ordinal)
+        && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback;
 
     public override int GetHashCode()
     {
@@ -74,6 +76,7 @@ public sealed record JobDocument(
             StockLengthMm, Strategy, CommonCuts, PreviewMesh);
         hash = unchecked((hash * 31) + Objective.GetHashCode());
         hash = unchecked((hash * 31) + StringComparer.Ordinal.GetHashCode(MaterialKey ?? string.Empty));
+        hash = unchecked((hash * 31) + AllowUnlistedProfileFallback.GetHashCode());
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         hash = unchecked((hash * 31) + StartGapMm.GetHashCode());
         hash = unchecked((hash * 31) + InterPartGapMm.GetHashCode());
@@ -242,6 +245,7 @@ public static class JobFileStore
             string materialKey = ReadOptionalString(root, "materialKey", defaultValue: MaterialEstimator.DefaultMaterialKey);
             if (string.IsNullOrWhiteSpace(materialKey))
                 materialKey = MaterialEstimator.DefaultMaterialKey;
+            bool allowUnlistedProfileFallback = ReadOptionalBool(root, "allowUnlistedProfileFallback", defaultValue: true);
 
             return new JobDocument(
                 Version: version,
@@ -261,7 +265,8 @@ public static class JobFileStore
                 PreviewMesh: previewMesh,
                 Objective: objective,
                 ProfileStockRacks: profileStockRacks,
-                MaterialKey: materialKey);
+                MaterialKey: materialKey,
+                AllowUnlistedProfileFallback: allowUnlistedProfileFallback);
         }
     }
 

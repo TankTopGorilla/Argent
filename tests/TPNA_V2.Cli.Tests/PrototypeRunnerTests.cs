@@ -410,6 +410,80 @@ public class PrototypeRunnerTests
         }
     }
 
+    [Fact]
+    public async Task RunAsync_strict_categorized_rack_blocks_unlisted_profile_with_clear_shortage_reason()
+    {
+        string dir = Directory.CreateTempSubdirectory("tpna-strict-rack-").FullName;
+        RecognitionCache.Clear();
+        try
+        {
+            string worker = Path.Combine(dir, "worker.exe");
+            File.WriteAllText(worker, "fake-worker");
+
+            string p40x40x2 = Path.Combine(dir, "Tube40x40x2.step");
+            string p40x60x2 = Path.Combine(dir, "Tube40x60x2.step");
+            File.WriteAllText(p40x40x2, "ISO-10303-21;40x40x2");
+            File.WriteAllText(p40x60x2, "ISO-10303-21;40x60x2");
+
+            RecognitionCache.Set(worker, p40x40x2, MakeTubeOutcome(p40x40x2, "T40x40x2", "T40x40x2", "SQUARE", 40, 40, 2, 1000));
+            RecognitionCache.Set(worker, p40x60x2, MakeTubeOutcome(p40x60x2, "T40x60x2", "T40x60x2", "RECTANGULAR", 60, 40, 2, 1000));
+
+            var options = new PrototypeOptions(
+                PartsDirectory: dir,
+                StockLengthMm: 6000,
+                StartGapMm: 0,
+                InterPartGapMm: 3,
+                RightClampDeadzoneMm: 0,
+                Strategy: "best-fit",
+                Format: "STEP",
+                WorkerPath: worker,
+                Timeout: TimeSpan.FromSeconds(5),
+                OutputDirectory: Path.Combine(dir, "out"),
+                AllowUnlistedProfileFallback: false,
+                ProfileStockRacks: ImmutableArray.Create(
+                    new ProfileStockRack(
+                        "40x40x2",
+                        ImmutableArray.Create(new StockBatch(6000, 4)),
+                        MaterialKey: "s235",
+                        Category: StockProfileCategory.RectangularTube)));
+
+            PrototypeResult result = await PrototypeRunner.RunAsync(options, CancellationToken.None);
+
+            JobReport listed = result.Jobs.Single(j => j.CrossSection == "RectangularTube 40x40x2");
+            JobReport unlisted = result.Jobs.Single(j => j.CrossSection == "RectangularTube 60x40x2");
+
+            Assert.Single(listed.Stocks);
+            Assert.Empty(listed.Unplaced);
+
+            Assert.Empty(unlisted.Stocks);
+            UnplacedPart missed = Assert.Single(unlisted.Unplaced);
+            Assert.Contains("no stock in rack for profile 'RectangularTube 60x40x2'", missed.Reason);
+            Assert.Contains(result.Warnings, w => w.Contains("RectangularTube 60x40x2"));
+
+            // Also verify AppSettings & JobFile round-trip AllowUnlistedProfileFallback = false,
+            // and legacy JSON without the property defaults to true.
+            string settingsPath = Path.Combine(dir, "settings.json");
+            AppSettingsStore.SaveTo(settingsPath, new AppSettings(AllowUnlistedProfileFallback: false));
+            Assert.False(AppSettingsStore.LoadFrom(settingsPath).AllowUnlistedProfileFallback);
+
+            File.WriteAllText(settingsPath, """{ "stockLengthMm": 6000 }""");
+            Assert.True(AppSettingsStore.LoadFrom(settingsPath).AllowUnlistedProfileFallback);
+
+            string jobPath = Path.Combine(dir, "strict.tpna-job.json");
+            JobFileStore.Save(jobPath, new JobDocument(AllowUnlistedProfileFallback: false));
+            Assert.False(JobFileStore.Load(jobPath).AllowUnlistedProfileFallback);
+
+            File.WriteAllText(jobPath, """{ "version": 1 }""");
+            Assert.True(JobFileStore.Load(jobPath).AllowUnlistedProfileFallback);
+        }
+        finally
+        {
+            RecognitionCache.Clear();
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static RecognitionOutcome MakeTubeOutcome(
         string sourcePath,
         string definitionId,

@@ -605,33 +605,50 @@ public sealed class SetupViewModelTests
                 new RemnantStockItem("REM-SQ-001", "40x40x4", 1500, DateTimeOffset.UtcNow, "job-1"),
                 new RemnantStockItem("REM-SQ-002", "40x40x4", 1500, DateTimeOffset.UtcNow, "job-1"),
                 new RemnantStockItem("REM-SQ-003", "40x40x4", 1250, DateTimeOffset.UtcNow, "job-1"),
+                new RemnantStockItem("REM-RECT-001", "RectangularTube 60x40x2", 2100, DateTimeOffset.UtcNow, "job-2"),
             });
 
             var settings = new AppSettings(
                 PartsDirectory: @"C:\parts",
                 OutputDirectory: @"C:\out",
-                StockBatches: ImmutableArray.Create(
-                    new StockBatch(1500, 1),
-                    new StockBatch(6000, int.MaxValue)));
+                MaterialKey: "ss304",
+                ProfileStockRacks: ImmutableArray.Create(
+                    new ProfileStockRack(
+                        "RectangularTube 40x40x4",
+                        ImmutableArray.Create(
+                            new StockBatch(1500, 1),
+                            new StockBatch(6000, int.MaxValue)),
+                        MaterialKey: "s355",
+                        Category: StockProfileCategory.RectangularTube)));
 
             var vm = new SetupViewModel(() => null, settings, remnantsStorePath: remnantsPath);
 
             Assert.True(vm.HasSavedRemnants);
-            Assert.Equal(3, vm.SavedRemnantCount);
-            Assert.Equal("3 saved remnants on rack (total 4250 mm)", vm.SavedRemnantsSummary);
+            Assert.Equal(4, vm.SavedRemnantCount);
+            Assert.Equal("4 saved remnants on rack (total 6350 mm)", vm.SavedRemnantsSummary);
             Assert.True(vm.LoadRemnantsIntoRackCommand.CanExecute(null));
             Assert.True(vm.ClearSavedRemnantsCommand.CanExecute(null));
 
             vm.LoadRemnantsIntoRackCommand.Execute(null);
 
-            Assert.Equal(3, vm.StockRows.Count);
-            StockRowViewModel merged1500 = vm.StockRows.Single(r => r.LengthMm == 1500);
+            Assert.Equal(4, vm.ProfileRackRows.Count);
+            ProfileRackRowViewModel merged1500 = vm.ProfileRackRows.Single(r => r.LengthMm == 1500);
             Assert.False(merged1500.IsUnlimited);
             Assert.Equal(3, merged1500.Count); // 1 existing + 2 saved remnants
-            StockRowViewModel added1250 = vm.StockRows.Single(r => r.LengthMm == 1250);
+            Assert.Equal("s355", merged1500.MaterialKey);
+
+            ProfileRackRowViewModel added1250 = vm.ProfileRackRows.Single(r => r.LengthMm == 1250);
             Assert.False(added1250.IsUnlimited);
             Assert.Equal(1, added1250.Count);
-            StockRowViewModel kept6000 = vm.StockRows.Single(r => r.LengthMm == 6000);
+            Assert.Equal("s355", added1250.MaterialKey); // inherited from matching 40x40x4 row
+
+            ProfileRackRowViewModel addedRect = vm.ProfileRackRows.Single(r => r.LengthMm == 2100);
+            Assert.Equal(StockProfileCategory.RectangularTube, addedRect.Category);
+            Assert.Equal("60x40x2", addedRect.DimensionsSpec);
+            Assert.Equal(1, addedRect.Count);
+            Assert.Equal("ss304", addedRect.MaterialKey);
+
+            ProfileRackRowViewModel kept6000 = vm.ProfileRackRows.Single(r => r.LengthMm == 6000);
             Assert.True(kept6000.IsUnlimited);
 
             vm.ClearSavedRemnantsCommand.Execute(null);
@@ -649,6 +666,49 @@ public sealed class SetupViewModelTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void Strict_categorized_rack_disables_fallback_validates_rows_and_round_trips()
+    {
+        var saved = new List<AppSettings>();
+        var vm = new SetupViewModel(
+            () => null,
+            new AppSettings(PartsDirectory: @"C:\parts", OutputDirectory: @"C:\out"),
+            persist: saved.Add);
+
+        Assert.True(vm.AllowUnlistedProfileFallback);
+        vm.AllowUnlistedProfileFallback = false;
+
+        // Empty categorized rack with fallback off blocks Run.
+        Assert.False(vm.IsValid);
+        Assert.False(vm.RunCommand.CanExecute(null));
+        Assert.Contains("Add at least one stock profile", vm.ValidationMessage);
+
+        // Even an invalid fallback row length should not block when fallback is turned off.
+        vm.StockRows[0].LengthMm = 0;
+
+        vm.ProfileRackRows.Add(new ProfileRackRowViewModel(StockProfileCategory.RectangularTube, "40x40x2", 6000, 4, "s235"));
+        Assert.True(vm.IsValid);
+        Assert.True(vm.RunCommand.CanExecute(null));
+        Assert.Equal(6000, vm.StockLengthMm);
+
+        PrototypeOptions opts = vm.BuildOptions();
+        Assert.False(opts.AllowUnlistedProfileFallback);
+        Assert.True(opts.StockBatches.IsDefaultOrEmpty);
+        Assert.Single(opts.ProfileStockRacks);
+
+        vm.RunCommand.Execute(null);
+        AppSettings snapshot = Assert.Single(saved);
+        Assert.False(snapshot.AllowUnlistedProfileFallback);
+
+        JobDocument doc = vm.ToJobDocument();
+        Assert.False(doc.AllowUnlistedProfileFallback);
+
+        SetupViewModel restored = Create();
+        restored.ApplyJobDocument(doc);
+        Assert.False(restored.AllowUnlistedProfileFallback);
+        Assert.Single(restored.ProfileRackRows);
     }
 
     private static SetupViewModel Create(AppSettings? settings = null) =>
