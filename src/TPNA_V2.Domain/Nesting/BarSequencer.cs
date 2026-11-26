@@ -336,16 +336,11 @@ public static class BarSequencer
             SeparationMm: unmergedSep);
     }
 
-    private static bool TrySolveExactDp(
+    private static TransitionEdge[,,,] BuildEdgeTable(
         int n,
         OrientationState[][] partStates,
-        JobSettings settings,
-        out int[] bestParts,
-        out int[] bestOrients)
+        JobSettings settings)
     {
-        bestParts = Array.Empty<int>();
-        bestOrients = Array.Empty<int>();
-
         int maxOrients = partStates.Max(s => s.Length);
         var edges = new TransitionEdge[n, maxOrients, n, maxOrients];
 
@@ -363,6 +358,22 @@ public static class BarSequencer
                 }
             }
         }
+
+        return edges;
+    }
+
+    private static bool TrySolveExactDp(
+        int n,
+        OrientationState[][] partStates,
+        JobSettings settings,
+        out int[] bestParts,
+        out int[] bestOrients)
+    {
+        bestParts = Array.Empty<int>();
+        bestOrients = Array.Empty<int>();
+
+        TransitionEdge[,,,] edges = BuildEdgeTable(n, partStates, settings);
+        int maxOrients = edges.GetLength(1);
 
         bool anySquareStart = partStates.Any(arr => arr.Any(s => s.StartSquare));
         int[] startClasses = anySquareStart ? new[] { 1, 0 } : new[] { 0 };
@@ -508,6 +519,7 @@ public static class BarSequencer
         bestOrients = Array.Empty<int>();
         (int StartSq, int Mated, long Overlap, int EndSq, int NegPenalty) bestScore = default;
         bool hasBest = false;
+        TransitionEdge[,,,] edges = BuildEdgeTable(n, partStates, settings);
 
         // Seed from square-start states first (or all states if none start square).
         var seedList = new List<(int Part, int Orient)>();
@@ -538,7 +550,8 @@ public static class BarSequencer
 
             for (int step = 1; step < n; step++)
             {
-                OrientationState prev = partStates[parts[step - 1]][orients[step - 1]];
+                int prevPart = parts[step - 1];
+                int prevOrient = orients[step - 1];
                 int pickPart = -1;
                 int pickOrient = -1;
                 (int IsMated, long Overlap, int IsEndSqBonus, int NegPenalty) pickScore = default;
@@ -549,7 +562,7 @@ public static class BarSequencer
                     for (int ov = 0; ov < partStates[v].Length; ov++)
                     {
                         OrientationState sv = partStates[v][ov];
-                        TransitionEdge edge = EvaluateEdge(prev, sv, settings);
+                        TransitionEdge edge = edges[prevPart, prevOrient, v, ov];
                         int endSqBonus = step == n - 1 && sv.EndSquare ? 1 : 0;
                         var score = (edge.IsMated ? 1 : 0, edge.OverlapMicrons, endSqBonus, -sv.Penalty);
 
@@ -576,11 +589,11 @@ public static class BarSequencer
                 for (int pos = 0; pos < n; pos++)
                 {
                     int origO = orients[pos];
-                    var curScore = ScoreSequence(parts, orients, partStates, settings);
+                    var curScore = ScoreSequence(parts, orients, partStates, edges);
                     for (int candO = 0; candO < partStates[parts[pos]].Length; candO++)
                     {
                         orients[pos] = candO;
-                        var candScore = ScoreSequence(parts, orients, partStates, settings);
+                        var candScore = ScoreSequence(parts, orients, partStates, edges);
                         if (candScore.CompareTo(curScore) > 0)
                         {
                             origO = candO;
@@ -593,10 +606,10 @@ public static class BarSequencer
 
                 for (int pos = 0; pos + 1 < n; pos++)
                 {
-                    var curScore = ScoreSequence(parts, orients, partStates, settings);
+                    var curScore = ScoreSequence(parts, orients, partStates, edges);
                     (parts[pos], parts[pos + 1]) = (parts[pos + 1], parts[pos]);
                     (orients[pos], orients[pos + 1]) = (orients[pos + 1], orients[pos]);
-                    var swappedScore = ScoreSequence(parts, orients, partStates, settings);
+                    var swappedScore = ScoreSequence(parts, orients, partStates, edges);
                     if (swappedScore.CompareTo(curScore) > 0)
                     {
                         improved = true;
@@ -609,7 +622,7 @@ public static class BarSequencer
                 }
             }
 
-            var finalScore = ScoreSequence(parts, orients, partStates, settings);
+            var finalScore = ScoreSequence(parts, orients, partStates, edges);
             if (!hasBest || finalScore.CompareTo(bestScore) > 0)
             {
                 hasBest = true;
@@ -626,7 +639,7 @@ public static class BarSequencer
         int[] parts,
         int[] orients,
         OrientationState[][] partStates,
-        JobSettings settings)
+        TransitionEdge[,,,] edges)
     {
         int n = parts.Length;
         int startSq = partStates[parts[0]][orients[0]].StartSquare ? 1 : 0;
@@ -637,9 +650,8 @@ public static class BarSequencer
 
         for (int i = 1; i < n; i++)
         {
-            OrientationState prev = partStates[parts[i - 1]][orients[i - 1]];
             OrientationState curr = partStates[parts[i]][orients[i]];
-            TransitionEdge edge = EvaluateEdge(prev, curr, settings);
+            TransitionEdge edge = edges[parts[i - 1], orients[i - 1], parts[i], orients[i]];
             if (edge.IsMated) mated++;
             overlap += edge.OverlapMicrons;
             penalty += curr.Penalty;
