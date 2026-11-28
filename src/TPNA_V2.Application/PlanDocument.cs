@@ -59,8 +59,8 @@ public sealed record PlanPlacement(
 /// </summary>
 public static class PlanDocument
 {
-    /// <summary>Absolute tolerance on the stock-containment arithmetic (mm), as in the export validator.</summary>
-    private const double ContainmentEpsilonMm = 1e-6;
+    /// <summary>Absolute tolerance on the stock-containment arithmetic (mm), absorbing multi-term plan.json rounding drift.</summary>
+    private const double ContainmentEpsilonMm = 5e-6;
 
     private static readonly JsonSerializerOptions ReadOptions = new()
     {

@@ -893,6 +893,80 @@ public class PlanDocumentTests
         }
     }
 
+    [Fact]
+    public void Chained_submicron_miter_shared_cuts_survive_ReportWriter_to_PlanDocument_and_ExportValidator()
+    {
+        // Reproduces 40x40x2 IGES chassis rounding where chained 45 deg miter advance values have
+        // fractional sub-micron drift across StartMm, LengthMm, and ProfileAdvanceMm.
+        const double start1 = 2083.0001834;
+        const double len1 = 640.0;
+        const double adv2 = -39.9999594;
+        const double start2 = start1 + len1 + adv2; // 2683.0002240 -> 6-dec rounding hits 1 nm skew
+
+        var rows = ImmutableArray.Create(
+            new PlacedRow("P1#1", "A", len1, start1, RightEnd: EndCutDto.From(new SimpleEndCut(45.0))),
+            new PlacedRow(
+                "P1#2", "A", 640.0, start2,
+                CommonCutPartnerId: "P1#1",
+                RollDegrees: 180.0,
+                ProfileAdvanceMm: adv2,
+                LeftEnd: EndCutDto.From(new SimpleEndCut(45.0)),
+                RightEnd: EndCutDto.From(new SimpleEndCut(45.0))));
+
+        var job = new JobReport(
+            "J1", "RectangularTube 40x40x2",
+            ImmutableArray.Create(new StockRow(1, rows, WasteMm: 2676.999776, CommonCutCount: 1)),
+            ImmutableArray<UnplacedPart>.Empty, 0.21);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray.Create(new DefinitionReport(
+                "A", "A", SourceA, 2, 640.0, true,
+                ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string directory = Path.Combine(Path.GetTempPath(), "tpna-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            ReportWriter.Write(result, directory);
+
+            ExportPlan plan = PlanDocument.Load(Path.Combine(directory, "plan.json"));
+            PlanStock stock = Assert.Single(Assert.Single(plan.Jobs).Stocks);
+            Assert.Equal(2, stock.Placements.Length);
+
+            ExportRequest request = ExportService.BuildRequest(plan, directory);
+            Assert.Empty(ExportValidator.Validate(request));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Legacy_round6_plan_with_1nm_miter_rounding_drift_loads_and_validates()
+    {
+        // Exact pre-Round9 boundary values from a Round6 plan.json:
+        // actual = 2683.000223 - (2083.000183 + 640) = -39.999960 vs required = -39.999959.
+        string path = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 640, "startMm": 2083.000183, "endMm": 2723.000183 },
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 640, "startMm": 2683.000223, "endMm": 3323.000223, "commonCutPartnerId": "A#1", "profileAdvanceMm": -39.999959 }
+            """));
+        try
+        {
+            ExportPlan plan = PlanDocument.Load(path);
+            ExportRequest request = ExportService.BuildRequest(plan, Path.GetDirectoryName(path)!);
+            Assert.Empty(ExportValidator.Validate(request));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
     /// <summary>
     /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
     /// optional extra settings (each fragment must carry its own leading comma).

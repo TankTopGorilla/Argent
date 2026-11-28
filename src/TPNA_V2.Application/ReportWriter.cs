@@ -323,7 +323,7 @@ public static class ReportWriter
                 quantity = d.Quantity,
                 // Provenance for `tpna export`: which CAD file this definition was measured from.
                 sourcePath = d.SourcePath,
-                measuredLengthMm = Round6(d.MeasuredLengthMm),
+                measuredLengthMm = Round9(d.MeasuredLengthMm),
                 placementReady = d.PlacementReady,
                 failures = d.Failures,
                 warnings = d.Warnings,
@@ -361,9 +361,9 @@ public static class ReportWriter
                         // The definition the instance belongs to: what `tpna export` resolves
                         // to a source path.
                         DefinitionId = p.DefinitionId,
-                        LengthMm = Round6(p.LengthMm),
-                        StartMm = Round6(p.StartMm),
-                        EndMm = Round6(p.StartMm + p.LengthMm),
+                        LengthMm = Round9(p.LengthMm),
+                        StartMm = Round9(p.StartMm),
+                        EndMm = Round9(p.StartMm + p.LengthMm),
                         // The left neighbour this boundary shares its cut with, when the nester
                         // merged it. The export reader re-checks the pairing, so it must travel.
                         CommonCutPartnerId = p.CommonCutPartnerId,
@@ -371,7 +371,7 @@ public static class ReportWriter
                         // stay byte-identical.
                         Reversed = p.IsReversed ? true : null,
                         RollDegrees = Math.Abs(p.RollDegrees) > 1e-6 ? Round(p.RollDegrees) : null,
-                        ProfileAdvanceMm = p.ProfileAdvanceMm != 0 ? Round6(p.ProfileAdvanceMm) : null,
+                        ProfileAdvanceMm = p.ProfileAdvanceMm != 0 ? Round9(p.ProfileAdvanceMm) : null,
                         // What each end is, as measured. `tpna export` ignores these keys; an
                         // operator (and any cut-list consumer) reads them.
                         LeftEnd = EndPayload(p.LeftEnd),
@@ -419,10 +419,10 @@ public static class ReportWriter
 
     private static double? Round(double? value) => value is null ? null : Math.Round(value.Value, 3);
 
-    /// <summary>6-decimal rounding matching <c>PlanDocument</c> and <c>ExportStationCheck</c>'s 1e-6 mm epsilon.</summary>
-    private static double Round6(double value) => Math.Round(value, 6);
+    /// <summary>9-decimal rounding keeps multi-term IEEE-754 quantization error at &lt;= 2e-9 mm.</summary>
+    private static double Round9(double value) => Math.Round(value, 9);
 
-    private static double? Round6(double? value) => value is null ? null : Math.Round(value.Value, 6);
+    private static double? Round9(double? value) => value is null ? null : Math.Round(value.Value, 9);
 
     // Table cells are single-line: raw worker output (stderr, multi-line reasons) must be folded
     // before the pipe escape, and "<br>" must survive untouched on a later Escape pass.

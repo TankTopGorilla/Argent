@@ -15,8 +15,8 @@ namespace TPNA_V2.Recognition.Isolation.Export;
 /// </summary>
 public static class ExportValidator
 {
-    /// <summary>Absolute tolerance on the stock-containment arithmetic (mm).</summary>
-    private const double ContainmentEpsilonMm = 1e-6;
+    /// <summary>Absolute tolerance on the stock-containment arithmetic (mm), matching <c>PlanDocument</c>.</summary>
+    private const double ContainmentEpsilonMm = 5e-6;
 
     /// <summary>Validates one request. Empty result means the request may be staged.</summary>
     public static ImmutableArray<string> Validate(ExportRequest? request)
