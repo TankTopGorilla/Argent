@@ -129,8 +129,7 @@ internal static class Program
                 values[key] = value;
         }
 
-        if (repairs.Count > 0)
-            throw new NotSupportedException("--repair is parsed by the domain (ProfileRepair) but not wired into this milestone");
+        ImmutableArray<PartRepairSpec> parsedRepairs = ParseRepairs(repairs);
 
         string Required(string name) =>
             values.TryGetValue(name, out string? value)
@@ -193,7 +192,8 @@ internal static class Program
             RemnantThresholdMm: remnantMin,
             Quantities: quantityOverrides,
             Objective: objective,
-            CutAngleDisplay: cutAngleDisplay);
+            CutAngleDisplay: cutAngleDisplay,
+            Repairs: parsedRepairs);
     }
 
     private static NestObjective ParseObjective(string raw) =>
@@ -214,6 +214,324 @@ internal static class Program
             _ => throw new ArgumentException(
                 $"--angles must be normal, saw, or both (got '{raw}')"),
         };
+
+    /// <summary>
+    /// Parses repeatable <c>--repair &lt;stem&gt;:&lt;key&gt;=&lt;value&gt;[,...]</c> specifications
+    /// into typed <see cref="PartRepairSpec"/> entries backed by <see cref="ProfileCorrection"/>.
+    /// Every parse or validation error names <c>--repair</c> so an operator can fix the value
+    /// directly without mistaking it for an unknown flag.
+    /// </summary>
+    private static ImmutableArray<PartRepairSpec> ParseRepairs(List<string> raw)
+    {
+        if (raw.Count == 0)
+            return ImmutableArray<PartRepairSpec>.Empty;
+
+        var parsed = ImmutableArray.CreateBuilder<PartRepairSpec>(raw.Count);
+        var seenParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string spec in raw)
+        {
+            PartRepairSpec entry = ParseSingleRepair(spec);
+            if (!seenParts.Add(entry.PartId))
+            {
+                throw new ArgumentException(
+                    $"--repair '{entry.PartId}' is declared more than once; give one repair per part");
+            }
+
+            parsed.Add(entry);
+        }
+
+        return parsed.ToImmutable();
+    }
+
+    private static PartRepairSpec ParseSingleRepair(string spec)
+    {
+        int colon = spec.IndexOf(':');
+        if (colon <= 0 || colon == spec.Length - 1)
+        {
+            throw new ArgumentException(
+                "--repair must be <stem>:<key>=<value>[,...] " +
+                "(e.g. \"P1:dims=40x40x4,reason=operator confirmed\"); " +
+                $"got '{spec}'");
+        }
+
+        string partId = spec[..colon].Trim();
+        string fieldsRaw = spec[(colon + 1)..].Trim();
+        if (partId.Length == 0)
+        {
+            throw new ArgumentException($"--repair needs a part stem before ':' (got '{spec}')");
+        }
+
+        if (fieldsRaw.Length == 0)
+        {
+            throw new ArgumentException($"--repair for '{partId}' needs at least one <key>=<value> field after ':'");
+        }
+
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string segment in fieldsRaw.Split(','))
+        {
+            string trimmed = segment.Trim();
+            if (trimmed.Length == 0)
+            {
+                throw new ArgumentException($"--repair for '{partId}' contains an empty field segment (got '{spec}')");
+            }
+
+            int eq = trimmed.IndexOf('=');
+            if (eq <= 0 || eq == trimmed.Length - 1)
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' field '{trimmed}' must be <key>=<value>");
+            }
+
+            string rawKey = trimmed[..eq].Trim();
+            string rawValue = trimmed[(eq + 1)..].Trim();
+            string key = CanonicalizeRepairKey(partId, rawKey);
+
+            if (rawValue.Length == 0)
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' key '{rawKey}' requires a non-empty value");
+            }
+
+            if (!fields.TryAdd(key, rawValue))
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' specifies key '{key}' more than once");
+            }
+        }
+
+        if (!fields.TryGetValue("reason", out string? reason) || string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ArgumentException(
+                $"--repair for '{partId}' requires reason=<text> (e.g. reason=operator confirmed)");
+        }
+
+        SectionShape? shape = fields.TryGetValue("shape", out string? shapeRaw)
+            ? ParseSectionShape(partId, shapeRaw)
+            : null;
+
+        bool hasDimsShorthand = fields.TryGetValue("dims", out string? dimsRaw);
+        bool hasIndividualDims =
+            fields.ContainsKey("width") ||
+            fields.ContainsKey("height") ||
+            fields.ContainsKey("wall") ||
+            fields.ContainsKey("od") ||
+            fields.ContainsKey("flange") ||
+            fields.ContainsKey("web") ||
+            fields.ContainsKey("taper") ||
+            fields.ContainsKey("clear-span");
+
+        if (hasDimsShorthand && hasIndividualDims)
+        {
+            throw new ArgumentException(
+                $"--repair for '{partId}' cannot combine 'dims=' with individual dimension keys");
+        }
+
+        ProfileDimensions? dimensions = null;
+        if (hasDimsShorthand)
+        {
+            dimensions = ParseRepairDimsShorthand(partId, shape, dimsRaw!);
+        }
+        else if (hasIndividualDims)
+        {
+            dimensions = ParseRepairIndividualDimensions(partId, shape, fields);
+        }
+
+        if (shape is null && dimensions is null)
+        {
+            throw new ArgumentException(
+                $"--repair for '{partId}' must specify shape=<family>, dimensions, or both");
+        }
+
+        try
+        {
+            var correction = new ProfileCorrection(shape, dimensions, reason);
+            return new PartRepairSpec(partId, correction);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException($"--repair for '{partId}': {ex.Message}", ex);
+        }
+    }
+
+    private static string CanonicalizeRepairKey(string partId, string rawKey) =>
+        rawKey.Trim().ToLowerInvariant() switch
+        {
+            "shape" => "shape",
+            "dims" or "dimensions" => "dims",
+            "width" or "w" => "width",
+            "height" or "h" => "height",
+            "wall" or "t" => "wall",
+            "od" or "diameter" or "d" => "od",
+            "flange" or "flange-thickness" => "flange",
+            "web" or "web-thickness" => "web",
+            "taper" or "taper-deg" => "taper",
+            "clear-span" or "clearspan" or "span" => "clear-span",
+            "reason" => "reason",
+            _ => throw new ArgumentException(
+                $"--repair for '{partId}' has unknown key '{rawKey}'; expected shape, dims, width, height, wall, od, flange, web, taper, clear-span, or reason"),
+        };
+
+    private static SectionShape ParseSectionShape(string partId, string raw) =>
+        raw.Trim().ToLowerInvariant() switch
+        {
+            "rectangulartube" or "rectangular-tube" or "rect" or "rectangular" or "square" or "tube" =>
+                SectionShape.RectangularTube,
+            "sigmaprofile" or "sigma-profile" or "sigma" =>
+                SectionShape.SigmaProfile,
+            "roundpipe" or "round-pipe" or "pipe" or "round" =>
+                SectionShape.RoundPipe,
+            "channel" or "c-channel" or "cchannel" =>
+                SectionShape.Channel,
+            "angle" or "l-angle" or "langle" =>
+                SectionShape.Angle,
+            _ => throw new ArgumentException(
+                $"--repair for '{partId}' has unknown shape '{raw}'; expected RectangularTube, SigmaProfile, RoundPipe, Channel, or Angle"),
+        };
+
+    private static ProfileDimensions ParseRepairDimsShorthand(string partId, SectionShape? shape, string dimsRaw)
+    {
+        string[] parts = dimsRaw.Split(new[] { 'x', 'X' }, StringSplitOptions.TrimEntries);
+        if (parts.Length == 2)
+        {
+            if (shape is not null && shape != SectionShape.RoundPipe)
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' dims='{dimsRaw}' (<od>x<wall>) only fits RoundPipe, not '{shape}'");
+            }
+
+            decimal od = ParsePositiveDecimal(partId, "od", parts[0]);
+            decimal wall = ParsePositiveDecimal(partId, "wall", parts[1]);
+            return new PipeProfileDimensions(od, wall);
+        }
+
+        if (parts.Length == 3)
+        {
+            if (shape is not null && shape is not (SectionShape.RectangularTube or SectionShape.SigmaProfile))
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' dims='{dimsRaw}' (<width>x<height>x<wall>) only fits RectangularTube or SigmaProfile, not '{shape}'");
+            }
+
+            decimal width = ParsePositiveDecimal(partId, "width", parts[0]);
+            decimal height = ParsePositiveDecimal(partId, "height", parts[1]);
+            decimal wall = ParsePositiveDecimal(partId, "wall", parts[2]);
+            return new TubeProfileDimensions(width, height, wall);
+        }
+
+        throw new ArgumentException(
+            $"--repair for '{partId}' dims='{dimsRaw}' must be <width>x<height>x<wall> for tubes " +
+            "or <od>x<wall> for round pipe (use height,width,flange,[web],[taper],clear-span for open profiles)");
+    }
+
+    private static ProfileDimensions ParseRepairIndividualDimensions(
+        string partId,
+        SectionShape? shape,
+        Dictionary<string, string> fields)
+    {
+        bool hasPipeKey = fields.ContainsKey("od");
+        bool hasOpenKey =
+            fields.ContainsKey("flange") ||
+            fields.ContainsKey("web") ||
+            fields.ContainsKey("taper") ||
+            fields.ContainsKey("clear-span");
+
+        if (hasPipeKey || shape == SectionShape.RoundPipe)
+        {
+            foreach (string disallowed in new[] { "width", "height", "flange", "web", "taper", "clear-span" })
+            {
+                if (fields.ContainsKey(disallowed))
+                {
+                    throw new ArgumentException(
+                        $"--repair for '{partId}' key '{disallowed}' does not apply to RoundPipe (use od and wall)");
+                }
+            }
+
+            decimal od = ParseRequiredPositiveDecimal(partId, fields, "od");
+            decimal wall = ParseRequiredPositiveDecimal(partId, fields, "wall");
+            return new PipeProfileDimensions(od, wall);
+        }
+
+        if (hasOpenKey || shape is SectionShape.Channel or SectionShape.Angle)
+        {
+            foreach (string disallowed in new[] { "od", "wall" })
+            {
+                if (fields.ContainsKey(disallowed))
+                {
+                    throw new ArgumentException(
+                        $"--repair for '{partId}' key '{disallowed}' does not apply to open profiles " +
+                        "(use height, width, flange, optional web/taper, and clear-span)");
+                }
+            }
+
+            if (shape == SectionShape.Angle && fields.ContainsKey("web"))
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' Angle profiles have no web thickness; omit 'web'");
+            }
+
+            if (shape == SectionShape.Channel && !fields.ContainsKey("web"))
+            {
+                throw new ArgumentException(
+                    $"--repair for '{partId}' Channel profiles require web=<mm>");
+            }
+
+            decimal height = ParseRequiredPositiveDecimal(partId, fields, "height");
+            decimal width = ParseRequiredPositiveDecimal(partId, fields, "width");
+            decimal? web = fields.TryGetValue("web", out string? webRaw)
+                ? ParsePositiveDecimal(partId, "web", webRaw)
+                : null;
+            decimal flange = ParseRequiredPositiveDecimal(partId, fields, "flange");
+            decimal taper = fields.TryGetValue("taper", out string? taperRaw)
+                ? ParseDecimal(partId, "taper", taperRaw)
+                : 0m;
+            decimal clearSpan = ParseRequiredPositiveDecimal(partId, fields, "clear-span");
+            return new OpenProfileDimensions(height, width, web, flange, taper, clearSpan);
+        }
+
+        decimal tubeWidth = ParseRequiredPositiveDecimal(partId, fields, "width");
+        decimal tubeHeight = ParseRequiredPositiveDecimal(partId, fields, "height");
+        decimal tubeWall = ParseRequiredPositiveDecimal(partId, fields, "wall");
+        return new TubeProfileDimensions(tubeWidth, tubeHeight, tubeWall);
+    }
+
+    private static decimal ParseRequiredPositiveDecimal(
+        string partId,
+        Dictionary<string, string> fields,
+        string key)
+    {
+        if (!fields.TryGetValue(key, out string? raw))
+        {
+            throw new ArgumentException(
+                $"--repair for '{partId}' is missing required dimension key '{key}'");
+        }
+
+        return ParsePositiveDecimal(partId, key, raw);
+    }
+
+    private static decimal ParsePositiveDecimal(string partId, string key, string raw)
+    {
+        decimal value = ParseDecimal(partId, key, raw);
+        if (value <= 0)
+        {
+            throw new ArgumentException(
+                $"--repair for '{partId}' key '{key}' must be strictly positive (got '{raw}')");
+        }
+
+        return value;
+    }
+
+    private static decimal ParseDecimal(string partId, string key, string raw)
+    {
+        const NumberStyles Style = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+        if (!decimal.TryParse(raw, Style, CultureInfo.InvariantCulture, out decimal value))
+        {
+            throw new ArgumentException(
+                $"--repair for '{partId}' key '{key}' must be a valid decimal number (got '{raw}')");
+        }
+
+        return value;
+    }
 
     /// <summary>
     /// <c>--qty &lt;stem&gt;=&lt;n&gt;</c>, once per part. The stem is a file name without its
@@ -353,6 +671,11 @@ internal static class Program
               --qty <stem>=<n>         pieces of one part, repeatable. <stem> is a file name without
                                        its extension, e.g. --qty "P1-C channel 80 X 8 x 860=6".
                                        --qty <stem>=0 SKIPS that part.
+              --repair <spec>          profile correction for one part, repeatable. Syntax:
+                                       <stem>:<key>=<value>[,...] with reason=<text> and shape=<family>
+                                       and/or dimensions (dims=<W>x<H>x<wall> | dims=<OD>x<wall>, or
+                                       width/height/wall, od/wall, height/width/flange/[web]/[taper]/clear-span).
+                                       Validated against the measured solid within 0.05 mm.
               --stock <mm>             stock length, unlimited supply (default 6000)
               --stock-batch <l>x<n>    what is on the rack, once per length (e.g. 6000x4 12000x2);
                                        <l> alone means unlimited. Cannot be combined with --stock.

@@ -12,7 +12,7 @@ public class ProgramTests
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    private static async Task<(int ExitCode, string Out, string Error)> InvokeAsync(params string[] args)
+    internal static async Task<(int ExitCode, string Out, string Error)> InvokeAsync(params string[] args)
     {
         await Gate.WaitAsync();
         TextWriter originalOut = Console.Out;
@@ -342,5 +342,146 @@ public class ProgramTests
         Assert.Contains("--objective", stdout, StringComparison.Ordinal);
         Assert.Contains("max-remnant", stdout, StringComparison.Ordinal);
         Assert.Contains("auto", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nest_help_documents_repair_option()
+    {
+        (int exitCode, string stdout, _) = await InvokeAsync("nest", "--help");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("--repair", stdout, StringComparison.Ordinal);
+        Assert.Contains("reason=", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parsing_without_repair_defaults_to_empty_list()
+    {
+        string directory = Directory.CreateTempSubdirectory("tpna-repair-none-").FullName;
+        try
+        {
+            PrototypeOptions options = Program.ParseNest(new[] { "--parts", directory });
+
+            Assert.NotNull(options.Repairs);
+            Assert.Empty(options.Repairs);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Parsing_multiple_repairs_wires_all_profile_correction_kinds_into_options()
+    {
+        string directory = Directory.CreateTempSubdirectory("tpna-repair-wire-").FullName;
+        try
+        {
+            PrototypeOptions options = Program.ParseNest(new[]
+            {
+                "--parts", directory,
+                "--repair", "Tube1:dims=40.01x39.99x4.0,reason=caliper verified",
+                "--repair", "Tube2:shape=RectangularTube,width=60,height=40,wall=3.2,reason=drawing confirmed",
+                "--repair", "ShapeOnly:shape=RectangularTube,reason=family confirmed",
+                "--repair", "Pipe1:dims=32x2,reason=pipe measured",
+                "--repair", "Pipe2:shape=RoundPipe,od=48.3,wall=3.2,reason=pipe catalog",
+                "--repair", "P1-C channel 80 X 8 x 860:shape=Channel,height=80,width=45,web=5.5,flange=7.8,taper=0,clear-span=64,reason=UNP80 verified",
+                "--repair", "Angle1:shape=Angle,height=110,width=110,flange=9,clear-span=101,reason=L110x9 verified",
+            });
+
+            Assert.Equal(7, options.Repairs.Count);
+
+            PartRepairSpec tube1 = options.Repairs[0];
+            Assert.Equal("Tube1", tube1.PartId);
+            Assert.Null(tube1.Correction.Shape);
+            Assert.Equal(new TubeProfileDimensions(40.01m, 39.99m, 4.0m), tube1.Correction.Dimensions);
+            Assert.Equal("caliper verified", tube1.Correction.Reason);
+
+            PartRepairSpec tube2 = options.Repairs[1];
+            Assert.Equal("Tube2", tube2.PartId);
+            Assert.Equal(SectionShape.RectangularTube, tube2.Correction.Shape);
+            Assert.Equal(new TubeProfileDimensions(60m, 40m, 3.2m), tube2.Correction.Dimensions);
+            Assert.Equal("drawing confirmed", tube2.Correction.Reason);
+
+            PartRepairSpec shapeOnly = options.Repairs[2];
+            Assert.Equal("ShapeOnly", shapeOnly.PartId);
+            Assert.Equal(SectionShape.RectangularTube, shapeOnly.Correction.Shape);
+            Assert.Null(shapeOnly.Correction.Dimensions);
+            Assert.Equal("family confirmed", shapeOnly.Correction.Reason);
+
+            PartRepairSpec pipe1 = options.Repairs[3];
+            Assert.Equal("Pipe1", pipe1.PartId);
+            Assert.Null(pipe1.Correction.Shape);
+            Assert.Equal(new PipeProfileDimensions(32m, 2m), pipe1.Correction.Dimensions);
+            Assert.Equal("pipe measured", pipe1.Correction.Reason);
+
+            PartRepairSpec pipe2 = options.Repairs[4];
+            Assert.Equal("Pipe2", pipe2.PartId);
+            Assert.Equal(SectionShape.RoundPipe, pipe2.Correction.Shape);
+            Assert.Equal(new PipeProfileDimensions(48.3m, 3.2m), pipe2.Correction.Dimensions);
+            Assert.Equal("pipe catalog", pipe2.Correction.Reason);
+
+            PartRepairSpec channel = options.Repairs[5];
+            Assert.Equal("P1-C channel 80 X 8 x 860", channel.PartId);
+            Assert.Equal(SectionShape.Channel, channel.Correction.Shape);
+            Assert.Equal(new OpenProfileDimensions(80m, 45m, 5.5m, 7.8m, 0m, 64m), channel.Correction.Dimensions);
+            Assert.Equal("UNP80 verified", channel.Correction.Reason);
+
+            PartRepairSpec angle = options.Repairs[6];
+            Assert.Equal("Angle1", angle.PartId);
+            Assert.Equal(SectionShape.Angle, angle.Correction.Shape);
+            Assert.Equal(new OpenProfileDimensions(110m, 110m, null, 9m, 0m, 101m), angle.Correction.Dimensions);
+            Assert.Equal("L110x9 verified", angle.Correction.Reason);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("P1")]
+    [InlineData(":dims=40x40x4,reason=ok")]
+    [InlineData("P1:")]
+    [InlineData("P1:dims=40x40x4")]
+    [InlineData("P1:reason=no shape or dims")]
+    [InlineData("P1:dims=40x40x4,,reason=empty segment")]
+    [InlineData("P1:dims=40x40x4,reason=ok,foo=bar")]
+    [InlineData("P1:shape=Hexagon,reason=ok")]
+    [InlineData("P1:dims=40x40,shape=RectangularTube,reason=wrong dims arity")]
+    [InlineData("P1:dims=40x40x4,shape=RoundPipe,reason=wrong dims arity")]
+    [InlineData("P1:dims=40x40x4x2,reason=too many parts")]
+    [InlineData("P1:dims=40xabcx4,reason=bad number")]
+    [InlineData("P1:dims=0x40x4,reason=zero dimension")]
+    [InlineData("P1:dims=-40x40x4,reason=negative dimension")]
+    [InlineData("P1:dims=40x40x4,width=40,reason=cannot combine")]
+    [InlineData("P1:width=40,height=40,reason=missing wall")]
+    [InlineData("P1:width=40,w=40,height=40,wall=4,reason=duplicate key alias")]
+    [InlineData("P1:shape=RoundPipe,od=32,reason=missing wall")]
+    [InlineData("P1:shape=RoundPipe,od=32,wall=2,width=32,reason=bad pipe key")]
+    [InlineData("P1:shape=Channel,height=80,width=45,flange=8,clear-span=64,reason=missing web")]
+    [InlineData("P1:shape=Angle,height=110,width=110,flange=9,web=5,clear-span=101,reason=angle has no web")]
+    public async Task An_invalid_repair_spec_is_a_usage_error_naming_the_option(string spec)
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--repair", spec);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--repair", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("unknown option", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("not wired", stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Duplicate_repair_for_same_part_is_a_usage_error()
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x",
+            "--repair", "P1:dims=40x40x4,reason=first",
+            "--repair", "p1:dims=40x40x4,reason=second");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--repair", stderr, StringComparison.Ordinal);
+        Assert.Contains("more than once", stderr, StringComparison.Ordinal);
     }
 }

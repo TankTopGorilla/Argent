@@ -130,20 +130,23 @@ public class IsolatedWorkerRealTests
             var part = (new PartDefinitionId("JUNK/1"), "prose junk", junk);
             IReadOnlyList<RecognitionOutcome> outcomes = await NewRecognizer().RecognizeBatchAsync(new[] { part });
 
-            // OBSERVED behavior for this input (OCCT 7.9.0, actual worker run): prose-only
-            // STEP text makes OCCT's XSControl_Reader.TransferRoots fault natively —
-            // exit code -1073741819 (0xC0000005, AccessViolation) — and the worker dies
-            // before writing a response. That is a genuine observed native crash IN THE
-            // CHILD: the parent survived (this test keeps running), classified
-            // WorkerCrashed with the exit code plus the drained native stack from the
-            // child's stderr, and produced no definition. A runtime failure like this is
-            // never reported as evidence that any geometry is invalid.
+            // OBSERVED behavior for this input (OCCT 8.0.1 / OcctSharp, actual worker run):
+            // prose-only STEP text fails cleanly inside the child worker process when
+            // StepReadSession.Open throws OcctException ("OCCT could not open the STEP reader
+            // session."). Unlike OCCT 7.9.0 (which faulted natively in XSControl_Reader),
+            // OCCT 8.0.1 reports a managed parse failure that CadImporter.TryImport classifies
+            // as LoadFailed over the IPC protocol without crashing the child or touching OCCT
+            // in the parent process. No definition is produced and no geometry verdict is
+            // claimed.
             RecognitionOutcome o = Assert.Single(outcomes);
-            Assert.Equal(RecognitionStatus.WorkerCrashed, o.Observation.Status);
-            Assert.Contains("exit code", o.Observation.FailureReason);
-            Assert.Contains("XSControl_Reader", o.Observation.FailureReason);  // captured child stack
+            Assert.Equal(RecognitionStatus.LoadFailed, o.Observation.Status);
+            Assert.Equal(junk, o.Observation.SourcePath);
+            Assert.False(string.IsNullOrWhiteSpace(o.Observation.FailureReason));
+            Assert.Contains("OcctException", o.Observation.FailureReason);
+            Assert.Contains("STEP", o.Observation.FailureReason, StringComparison.OrdinalIgnoreCase);
             Assert.Null(o.Definition);
             Assert.True(o.IsReview);
+            Assert.Contains("LoadFailed", o.ReviewReason);
         }
         finally
         {

@@ -823,15 +823,23 @@ public static class PartExporter
             return Fail(layoutFailure);
 
         Shape moved = meas.Solid.Shape.Transformed(transform);
-
-        // ---- Centre the section on the stock axis using TRUE station extents, never a
-        // bounding box. OCCT's box follows the untrimmed UV rectangle of a trimmed cut face:
-        // P1's 45 degree miter reports 695.576 for a 682.000 mm solid (dense edge sampling and
-        // the volume both say 682). A box here would mis-centre and reject a correct part.
-        var (sy0, sy1) = SolidMeasurement.Stations(moved, (0, 1, 0));
-        var (sz0, sz1) = SolidMeasurement.Stations(moved, (0, 0, 1));
-        ShapeTransform centre = ShapeTransform.CreateTranslation(0, -(sy0 + sy1) / 2, -(sz0 + sz1) / 2);
-        Shape centred = moved.Transformed(centre);
+        Shape? centred = null;
+        try
+        {
+            // ---- Centre the section on the stock axis using TRUE station extents, never a
+            // bounding box. OCCT's box follows the untrimmed UV rectangle of a trimmed cut face:
+            // P1's 45 degree miter reports 695.576 for a 682.000 mm solid (dense edge sampling and
+            // the volume both say 682). A box here would mis-centre and reject a correct part.
+            var (sy0, sy1) = SolidMeasurement.Stations(moved, (0, 1, 0));
+            var (sz0, sz1) = SolidMeasurement.Stations(moved, (0, 0, 1));
+            ShapeTransform centre = ShapeTransform.CreateTranslation(0, -(sy0 + sy1) / 2, -(sz0 + sz1) / 2);
+            centred = moved.Transformed(centre);
+        }
+        finally
+        {
+            if (!ReferenceEquals(moved, meas.Solid.Shape) && !ReferenceEquals(moved, centred))
+                moved.Dispose();
+        }
 
         var (cx0, cx1) = SolidMeasurement.Stations(centred, (1, 0, 0));
         var (cy0, cy1) = SolidMeasurement.Stations(centred, (0, 1, 0));

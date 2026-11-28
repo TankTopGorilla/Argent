@@ -66,6 +66,7 @@ public static class PrototypeRunner
             : PartDirectory.FromFiles(options.PartFiles);
 
         IReadOnlyList<SelectedPart> selected = PartDirectory.Select(discovered, options.Quantities);
+        Dictionary<string, PartRepairSpec> repairsById = ValidateRepairs(options.Repairs, selected);
 
         var inputs = new List<(PartDefinitionId Id, string Name, string Path)>(selected.Count);
         var selectedById = new Dictionary<PartDefinitionId, SelectedPart>();
@@ -150,6 +151,13 @@ public static class PrototypeRunner
 
             if (outcome.Definition is null)
             {
+                if (repairsById.TryGetValue(id.Value, out PartRepairSpec? unapplicableRepair))
+                {
+                    throw new InvalidOperationException(
+                        $"--repair for '{unapplicableRepair.PartId}' could not be applied because recognition " +
+                        $"did not produce a definition ({outcome.ReviewReason ?? "no definition"}).");
+                }
+
                 definitions.Add(new DefinitionReport(
                     id.Value, name, inputPath, part.Quantity, null, false,
                     ImmutableArray.Create(outcome.ReviewReason ?? "recognition did not produce a definition"),
@@ -158,6 +166,11 @@ public static class PrototypeRunner
             }
 
             ImportedPartDefinition definition = outcome.Definition;
+            if (repairsById.TryGetValue(id.Value, out PartRepairSpec? repair))
+            {
+                definition = ApplyRepair(definition, repair);
+            }
+
             BindingFacts facts = FactsOf(definition);
             BindingDecision decision = BindingDecision.Evaluate(facts);
 
@@ -307,6 +320,74 @@ public static class PrototypeRunner
 
         return new PrototypeResult(
             runSettings, definitions.ToImmutable(), jobs.ToImmutable(), blocked.ToImmutable(), warnings.ToImmutable());
+    }
+
+    /// <summary>
+    /// Validates every requested profile repair against the selected part list BEFORE recognition
+    /// runs so an unknown or duplicated part id fails fast instead of silently doing nothing.
+    /// </summary>
+    internal static Dictionary<string, PartRepairSpec> ValidateRepairs(
+        IReadOnlyList<PartRepairSpec>? repairs,
+        IReadOnlyList<SelectedPart> selected)
+    {
+        ArgumentNullException.ThrowIfNull(selected);
+
+        var byId = new Dictionary<string, PartRepairSpec>(StringComparer.OrdinalIgnoreCase);
+        if (repairs is null || repairs.Count == 0)
+            return byId;
+
+        foreach (PartRepairSpec spec in repairs)
+        {
+            if (spec is null)
+                throw new ArgumentException("--repair entry must not be null.", nameof(repairs));
+
+            if (!byId.TryAdd(spec.PartId, spec))
+            {
+                throw new ArgumentException(
+                    $"--repair '{spec.PartId}' is declared more than once; give one repair per part.",
+                    nameof(repairs));
+            }
+        }
+
+        HashSet<string> selectedIds = selected
+            .Select(p => p.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        List<string> unknown = byId.Keys
+            .Where(id => !selectedIds.Contains(id))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+
+        if (unknown.Count > 0)
+        {
+            throw new ArgumentException(
+                $"--repair targets unknown part(s) {string.Join(", ", unknown.Select(u => $"'{u}'"))} " +
+                $"not found in selected parts (available: {string.Join(", ", selectedIds.OrderBy(s => s, StringComparer.Ordinal))})",
+                nameof(repairs));
+        }
+
+        return byId;
+    }
+
+    /// <summary>
+    /// Applies one targeted repair through <see cref="ProfileRepair.TryApply"/>, throwing an
+    /// explicit failure when the domain refuses the correction (PRD §3: manual correction never
+    /// bypasses geometric validation and is never silently ignored).
+    /// </summary>
+    internal static ImportedPartDefinition ApplyRepair(
+        ImportedPartDefinition definition,
+        PartRepairSpec repair)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(repair);
+
+        if (!ProfileRepair.TryApply(definition, repair.Correction, out ImportedPartDefinition repaired, out string reason))
+        {
+            throw new InvalidOperationException(
+                $"--repair for '{repair.PartId}' was refused: {reason}");
+        }
+
+        return repaired;
     }
 
     /// <summary>

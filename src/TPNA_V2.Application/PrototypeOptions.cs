@@ -32,4 +32,12 @@ public sealed record PrototypeOptions(
     ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
     CutAngleDisplayMode CutAngleDisplay = CutAngleDisplayMode.NormalVsAxis,
     string? DefaultMaterialKey = null,
-    bool AllowUnlistedProfileFallback = true);
+    bool AllowUnlistedProfileFallback = true,
+    IReadOnlyList<PartRepairSpec>? Repairs = null)
+{
+    /// <summary>
+    /// Optional per-part profile corrections validated through <see cref="ProfileRepair.TryApply"/>
+    /// before the binding gate. Defaults to an empty list when omitted.
+    /// </summary>
+    public IReadOnlyList<PartRepairSpec> Repairs { get; init; } = Repairs ?? Array.Empty<PartRepairSpec>();
+}
