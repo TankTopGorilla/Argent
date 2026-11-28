@@ -485,4 +485,55 @@ public class ProgramTests
         Assert.Contains("--repair", stderr, StringComparison.Ordinal);
         Assert.Contains("more than once", stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Parsing_head_trim_wires_value_into_options_and_defaults_to_zero()
+    {
+        string directory = Directory.CreateTempSubdirectory("tpna-headtrim-wire-").FullName;
+        try
+        {
+            PrototypeOptions defaultOpts = Program.ParseNest(new[] { "--parts", directory });
+            Assert.Equal(0.0, defaultOpts.HeadTrimMm);
+
+            PrototypeOptions customOpts = Program.ParseNest(new[]
+            {
+                "--parts", directory,
+                "--kerf", "2.5",
+                "--start-gap", "10",
+                "--head-trim", "15.5",
+            });
+            Assert.Equal(15.5, customOpts.HeadTrimMm, 6);
+            Assert.Equal(2.5, customOpts.KerfMm, 6);
+            Assert.Equal(10.0, customOpts.StartGapMm, 6);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("-0.1")]
+    [InlineData("abc")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    public async Task An_invalid_head_trim_is_a_usage_error_naming_the_option(string raw)
+    {
+        (int exitCode, _, string stderr) = await InvokeAsync(
+            "nest", "--parts", "x", "--stock", "6000", "--head-trim", raw);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--head-trim", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("unknown option", stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nest_help_documents_head_trim_option()
+    {
+        (int exitCode, string stdout, _) = await InvokeAsync("nest", "--help");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("--head-trim", stdout, StringComparison.Ordinal);
+    }
 }

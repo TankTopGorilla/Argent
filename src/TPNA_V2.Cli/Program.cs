@@ -14,7 +14,7 @@ internal static class Program
     private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
     {
         "--parts", "--qty", "--stock", "--stock-batch", "--remnant-min",
-        "--gap", "--start-gap", "--clamp",
+        "--gap", "--start-gap", "--head-trim", "--clamp",
         "--strategy", "--objective", "--angles", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
         "--kerf",
     };
@@ -159,6 +159,17 @@ internal static class Program
         if (!double.IsFinite(kerf) || kerf < 0)
             throw new ArgumentException("--kerf must be finite and non-negative");
 
+        double headTrim = 0;
+        if (values.TryGetValue("--head-trim", out string? headTrimRaw))
+        {
+            if (!double.TryParse(headTrimRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out headTrim)
+                || !double.IsFinite(headTrim)
+                || headTrim < 0)
+            {
+                throw new ArgumentException($"--head-trim must be finite and non-negative (got '{headTrimRaw}')");
+            }
+        }
+
         ImmutableArray<StockBatch> batches = ParseStockBatches(stockBatches, values);
 
         double remnantMin = Number("--remnant-min", 300);
@@ -193,7 +204,8 @@ internal static class Program
             Quantities: quantityOverrides,
             Objective: objective,
             CutAngleDisplay: cutAngleDisplay,
-            Repairs: parsedRepairs);
+            Repairs: parsedRepairs,
+            HeadTrimMm: headTrim);
     }
 
     private static NestObjective ParseObjective(string raw) =>
@@ -687,6 +699,7 @@ internal static class Program
               --gap <mm>               inter-part gap (default 3)
               --kerf <mm>              cut width removed at every cut (default 0)
               --start-gap <mm>         start clearance (default 0)
+              --head-trim <mm>         stock start facing/trim allowance (default 0; consumes trim + kerf when > 0)
               --clamp <mm>             right clamp deadzone (default 0)
               --common-cuts <bool>     share one cut between square-ended neighbours (default false)
               --strategy <name>        ffd | best-fit | random | auto (default best-fit)

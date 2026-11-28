@@ -102,6 +102,7 @@ public class JobFileStoreTests
             Assert.Equal(3, loaded.InterPartGapMm);
             Assert.Equal(0, loaded.RightClampDeadzoneMm);
             Assert.Equal(0, loaded.KerfMm);
+            Assert.Equal(0, loaded.HeadTrimMm);
             Assert.Equal("best-fit", loaded.Strategy);
             Assert.False(loaded.CommonCuts);
             Assert.False(loaded.PreviewMesh);
@@ -200,6 +201,7 @@ public class JobFileStoreTests
     [InlineData("""{ "version": 1, "stockLengthMm": 0 }""")]
     [InlineData("""{ "version": 1, "stockLengthMm": -6000 }""")]
     [InlineData("""{ "version": 1, "kerfMm": -0.5 }""")]
+    [InlineData("""{ "version": 1, "headTrimMm": -2 }""")]
     [InlineData("""{ "version": 1, "startGapMm": -1 }""")]
     [InlineData("""{ "version": 1, "interPartGapMm": -2 }""")]
     [InlineData("""{ "version": 1, "rightClampDeadzoneMm": -5 }""")]
@@ -280,6 +282,31 @@ public class JobFileStoreTests
         finally
         {
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HeadTrimMm_round_trips_through_job_file_and_participates_in_equality()
+    {
+        string directory = NewTempDirectory();
+        string path = Path.Combine(directory, "headtrim.tpna-job.json");
+        var doc = new JobDocument(Version: 1, KerfMm: 2.5, HeadTrimMm: 18.25);
+        var other = doc with { HeadTrimMm = 0 };
+        Assert.NotEqual(doc, other);
+
+        try
+        {
+            JobFileStore.Save(path, doc);
+            JobDocument loaded = JobFileStore.Load(path);
+
+            Assert.Equal(18.25, loaded.HeadTrimMm, 6);
+            Assert.Equal(doc, loaded);
+            Assert.Equal(doc.GetHashCode(), loaded.GetHashCode());
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
         }
     }
 }

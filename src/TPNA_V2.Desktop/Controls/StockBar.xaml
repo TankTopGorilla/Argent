@@ -35,6 +35,14 @@
                        Visibility="{Binding StartGapVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
                        ToolTip="Start gap"
                        Tag="start-gap" />
+            <Rectangle Canvas.Left="{Binding HeadTrimX, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Canvas.Top="8"
+                       Height="30"
+                       Width="{Binding HeadTrimWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Fill="{StaticResource HeadTrimZoneBrush}"
+                       Visibility="{Binding HeadTrimVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       ToolTip="Head trim (+ kerf)"
+                       Tag="head-trim" />
             <Rectangle Canvas.Left="{Binding RemnantX, RelativeSource={RelativeSource AncestorType=UserControl}}"
                        Canvas.Top="8"
                        Height="30"

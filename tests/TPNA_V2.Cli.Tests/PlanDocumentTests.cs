@@ -821,6 +821,78 @@ public class PlanDocumentTests
         }
     }
 
+    [Fact]
+    public void Legacy_plan_without_headTrimMm_defaults_to_zero_and_new_plan_enforces_EffectiveStartMm()
+    {
+        // Legacy plan without headTrimMm key still loads with HeadTrimMm = 0 even when kerf > 0.
+        string legacyPath = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 10, "endMm": 1010 }
+            """,
+            extraSettings: """ , "startGapMm": 10, "kerfMm": 2"""));
+        try
+        {
+            ExportPlan legacy = PlanDocument.Load(legacyPath);
+            Assert.Equal(0.0, legacy.HeadTrimMm);
+            Assert.Equal(10.0, legacy.EffectiveStartMm);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(legacyPath)!, recursive: true);
+        }
+
+        // New plan with headTrimMm = 15, kerfMm = 2, startGapMm = 10 => EffectiveStartMm = 27.
+        string okPath = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 27, "endMm": 1027 }
+            """,
+            extraSettings: """ , "startGapMm": 10, "kerfMm": 2, "headTrimMm": 15"""));
+        try
+        {
+            ExportPlan ok = PlanDocument.Load(okPath);
+            Assert.Equal(15.0, ok.HeadTrimMm);
+            Assert.Equal(17.0, ok.HeadTrimConsumedMm);
+            Assert.Equal(27.0, ok.EffectiveStartMm);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(okPath)!, recursive: true);
+        }
+
+        // Placement at 20 mm clears startGapMm=10 but violates EffectiveStartMm=27 -> rejected.
+        string badStartPath = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 20, "endMm": 1020 }
+            """,
+            extraSettings: """ , "startGapMm": 10, "kerfMm": 2, "headTrimMm": 15"""));
+        try
+        {
+            InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(badStartPath));
+            Assert.Contains("head trim", ex.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("27.000000", ex.Message);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(badStartPath)!, recursive: true);
+        }
+
+        // Negative headTrimMm is rejected.
+        string negPath = WritePlan(MinimalJson(
+            placements: """
+            { "instanceId": "A#1", "definitionId": "A", "lengthMm": 1000, "startMm": 0, "endMm": 1000 }
+            """,
+            extraSettings: """ , "headTrimMm": -5"""));
+        try
+        {
+            InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(negPath));
+            Assert.Contains("headTrimMm", ex.Message);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(negPath)!, recursive: true);
+        }
+    }
+
     /// <summary>
     /// A one-definition, one-job, one-stock plan with one or more (replaceable) placements and
     /// optional extra settings (each fragment must carry its own leading comma).

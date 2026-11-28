@@ -161,6 +161,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <!-- Optimization objective, right under Strategy. -->
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -234,19 +235,27 @@
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="{Binding [Setup.RightClamp], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="{Binding [Setup.HeadTrim], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
                     <TextBox Grid.Row="6" Grid.Column="1"
+                             Text="{Binding HeadTrimMm, StringFormat={}{0:0.###}}"
+                             ToolTip="{Binding [Setup.HeadTrimTooltip], Source={x:Static loc:Loc.Current}}"
+                             HorizontalAlignment="Left"
+                             Width="160"
+                             Style="{StaticResource FieldBox}" />
+
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="{Binding [Setup.RightClamp], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
+                    <TextBox Grid.Row="7" Grid.Column="1"
                              Text="{Binding RightClampDeadzoneMm, StringFormat={}{0:0.###}}"
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="7" Grid.Column="0"
+                    <TextBlock Grid.Row="8" Grid.Column="0"
                                Text="{Binding [Setup.Strategy], Source={x:Static loc:Loc.Current}}"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,6,16,14" />
-                    <StackPanel Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,0,14">
+                    <StackPanel Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,0,14">
                         <ComboBox ItemsSource="{Binding StrategyOptions}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedValuePath="Key"
@@ -264,8 +273,8 @@
                                    Margin="0,5,0,0" />
                     </StackPanel>
 
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="{Binding [Setup.Objective], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
-                    <ComboBox Grid.Row="8" Grid.Column="1"
+                    <TextBlock Grid.Row="9" Grid.Column="0" Text="{Binding [Setup.Objective], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
+                    <ComboBox Grid.Row="9" Grid.Column="1"
                               ItemsSource="{Binding ObjectiveOptions}"
                               DisplayMemberPath="DisplayName"
                               SelectedValuePath="Value"
@@ -278,8 +287,8 @@
                               Background="{StaticResource PanelBrush}"
                               BorderBrush="{StaticResource HairlineStrongBrush}" />
 
-                    <TextBlock Grid.Row="9" Grid.Column="0" Text="{Binding [Setup.CommonCuts], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
-                    <CheckBox Grid.Row="9" Grid.Column="1"
+                    <TextBlock Grid.Row="10" Grid.Column="0" Text="{Binding [Setup.CommonCuts], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
+                    <CheckBox Grid.Row="10" Grid.Column="1"
                               Content="{Binding [Setup.CommonCutsCheck], Source={x:Static loc:Loc.Current}}"
                               IsChecked="{Binding AllowCommonCuts}"
                               Foreground="{StaticResource TextPrimaryBrush}"
@@ -287,12 +296,12 @@
                               Margin="0,0,12,14" />
 
                     <!-- Primary Stock Rack: Categorized stock inventory per profile, material, length, and count. -->
-                    <TextBlock Grid.Row="10" Grid.Column="0"
+                    <TextBlock Grid.Row="11" Grid.Column="0"
                                Text="{Binding [Setup.StockRack], Source={x:Static loc:Loc.Current}}"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,6,16,0" />
-                    <StackPanel Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                    <StackPanel Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
                         <TextBlock Text="{Binding [Setup.StockRackHint], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
@@ -526,12 +535,12 @@
                     </StackPanel>
 
                     <!-- Secondary Fallback Bars: compact optional fallback when an imported profile is not listed above. -->
-                    <TextBlock Grid.Row="11" Grid.Column="0"
+                    <TextBlock Grid.Row="12" Grid.Column="0"
                                Text="{Binding [Setup.FallbackRack], Source={x:Static loc:Loc.Current}}"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,6,16,0" />
-                    <StackPanel Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
+                    <StackPanel Grid.Row="12" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,14">
                         <CheckBox Content="{Binding [Setup.FallbackRackCheck], Source={x:Static loc:Loc.Current}}"
                                   IsChecked="{Binding AllowUnlistedProfileFallback}"
                                   Foreground="{StaticResource TextPrimaryBrush}"
@@ -636,12 +645,12 @@
                     <!-- 3D preview: the export worker also writes a display mesh beside the STEP
                          files, so the preview screen can draw the real geometry. Off by default so a
                          bench or batch run pays nothing for a mesh nobody looks at. -->
-                    <TextBlock Grid.Row="12" Grid.Column="0"
+                    <TextBlock Grid.Row="13" Grid.Column="0"
                                Text="{Binding [Setup.Preview3D], Source={x:Static loc:Loc.Current}}"
                                Style="{StaticResource FieldLabel}"
                                VerticalAlignment="Top"
                                Margin="0,8,16,0" />
-                    <CheckBox Grid.Row="12" Grid.Column="1"
+                    <CheckBox Grid.Row="13" Grid.Column="1"
                               Content="{Binding [Setup.PreviewMeshCheck], Source={x:Static loc:Loc.Current}}"
                               IsChecked="{Binding PreviewMesh}"
                               Foreground="{StaticResource TextPrimaryBrush}"

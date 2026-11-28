@@ -31,6 +31,26 @@ public sealed record JobSettings
     public double KerfMm { get; }
 
     /// <summary>
+    /// Optional head-trim (end-trim / facing cut) allowance removed from the raw stock start (mm).
+    /// Zero means raw stock ends are assumed square with no end trim; when positive, the facing
+    /// cut removes <see cref="HeadTrimMm"/> plus one <see cref="KerfMm"/> at the stock start.
+    /// </summary>
+    public double HeadTrimMm { get; }
+
+    /// <summary>
+    /// Material consumed at the stock start by the optional head-trim cut:
+    /// <c>HeadTrimMm + KerfMm</c> when <see cref="HeadTrimMm"/> is positive, and <c>0</c> when
+    /// <see cref="HeadTrimMm"/> is zero (even if <see cref="KerfMm"/> is positive).
+    /// </summary>
+    public double HeadTrimConsumedMm => HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0;
+
+    /// <summary>
+    /// Effective start X coordinate of the usable bar span: <see cref="StartGapMm"/> plus
+    /// <see cref="HeadTrimConsumedMm"/>.
+    /// </summary>
+    public double EffectiveStartMm => StartGapMm + HeadTrimConsumedMm;
+
+    /// <summary>
     /// What is on the rack: the bar lengths the nester may open, and how many of each. When the
     /// caller supplies none this is <see cref="StockInventory.Unlimited"/> at
     /// <see cref="StockLengthMm"/>, which is exactly the pre-inventory behaviour (one length, as
@@ -62,7 +82,8 @@ public sealed record JobSettings
         bool allowCommonCuts = false,
         double kerfMm = 0,
         StockInventory? inventory = null,
-        double remnantThresholdMm = 300)
+        double remnantThresholdMm = 300,
+        double headTrimMm = 0)
     {
         if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
             throw new ArgumentException("Stock length must be finite and positive.", nameof(stockLengthMm));
@@ -70,8 +91,19 @@ public sealed record JobSettings
         ValidateNonNegative(interPartGapMm, nameof(interPartGapMm));
         ValidateNonNegative(rightClampDeadzoneMm, nameof(rightClampDeadzoneMm));
         ValidateNonNegative(kerfMm, nameof(kerfMm));
-        if (startGapMm + rightClampDeadzoneMm >= stockLengthMm)
+        ValidateNonNegative(headTrimMm, nameof(headTrimMm));
+
+        double headTrimConsumedMm = headTrimMm > 0 ? headTrimMm + kerfMm : 0.0;
+        double effectiveStartMm = startGapMm + headTrimConsumedMm;
+        if (effectiveStartMm + rightClampDeadzoneMm >= stockLengthMm)
         {
+            if (headTrimMm > 0)
+            {
+                throw new ArgumentException(
+                    "Start gap + head trim (+ kerf) + right clamp deadzone must leave a positive usable span " +
+                    $"(got {FormatMm(startGapMm)} + {FormatMm(headTrimConsumedMm)} + {FormatMm(rightClampDeadzoneMm)} >= {FormatMm(stockLengthMm)}).");
+            }
+
             throw new ArgumentException(
                 "Start gap + right clamp deadzone must leave a positive usable span " +
                 $"(got {startGapMm} + {rightClampDeadzoneMm} >= {stockLengthMm}).");
@@ -85,6 +117,7 @@ public sealed record JobSettings
         RightClampDeadzoneMm = rightClampDeadzoneMm;
         AllowCommonCuts = allowCommonCuts;
         KerfMm = kerfMm;
+        HeadTrimMm = headTrimMm;
         Inventory = inventory ?? StockInventory.Unlimited(stockLengthMm);
         RemnantThresholdMm = remnantThresholdMm;
 
@@ -108,13 +141,13 @@ public sealed record JobSettings
     /// <summary>X where the right clamp exclusion starts on a bar of <paramref name="stockLengthMm"/>.</summary>
     public double RightClampStartFor(double stockLengthMm) => stockLengthMm - RightClampDeadzoneMm;
 
-    /// <summary>Usable span of a bar of <paramref name="stockLengthMm"/>: [StartGapMm, length − clamp].</summary>
-    public double UsableLengthFor(double stockLengthMm) => stockLengthMm - StartGapMm - RightClampDeadzoneMm;
+    /// <summary>Usable span of a bar of <paramref name="stockLengthMm"/>: [EffectiveStartMm, length − clamp].</summary>
+    public double UsableLengthFor(double stockLengthMm) => stockLengthMm - EffectiveStartMm - RightClampDeadzoneMm;
 
     /// <summary>
     /// Whether a bar of <paramref name="stockLengthMm"/> leaves a positive usable span once the start
-    /// gap and the right clamp deadzone are taken out of it. The same inequality the constructor
-    /// applies to <see cref="StockLengthMm"/>, available for any bar length.
+    /// gap (plus optional head trim and its kerf) and the right clamp deadzone are taken out of it.
+    /// The same inequality the constructor applies to <see cref="StockLengthMm"/>, available for any bar length.
     ///
     /// <para><paramref name="reason"/>, when this returns false, states the arithmetic and stops
     /// there: the settings do not know a single part length, so nothing here claims a part does not
@@ -129,16 +162,19 @@ public sealed record JobSettings
             return true;
         }
 
-        reason =
-            $"a {FormatMm(stockLengthMm)} mm bar cannot be used: start gap {FormatMm(StartGapMm)} mm " +
-            $"+ right clamp {FormatMm(RightClampDeadzoneMm)} mm leave {FormatMm(usableMm)} mm of usable length";
+        reason = HeadTrimMm > 0
+            ? $"a {FormatMm(stockLengthMm)} mm bar cannot be used: effective start {FormatMm(EffectiveStartMm)} mm " +
+              $"(start gap {FormatMm(StartGapMm)} mm + head trim {FormatMm(HeadTrimMm)} mm + kerf {FormatMm(KerfMm)} mm) " +
+              $"+ right clamp {FormatMm(RightClampDeadzoneMm)} mm leave {FormatMm(usableMm)} mm of usable length"
+            : $"a {FormatMm(stockLengthMm)} mm bar cannot be used: start gap {FormatMm(StartGapMm)} mm " +
+              $"+ right clamp {FormatMm(RightClampDeadzoneMm)} mm leave {FormatMm(usableMm)} mm of usable length";
         return false;
     }
 
     /// <summary>X where the right clamp exclusion starts: [RightClampStartMm, StockLengthMm].</summary>
     public double RightClampStartMm => RightClampStartFor(StockLengthMm);
 
-    /// <summary>Usable span for part geometry: [StartGapMm, RightClampStartMm].</summary>
+    /// <summary>Usable span for part geometry: [EffectiveStartMm, RightClampStartMm].</summary>
     public double UsableLengthMm => UsableLengthFor(StockLengthMm);
 
     private static void ValidateNonNegative(double value, string paramName)

@@ -36,6 +36,12 @@ public static class ReportWriter
         sb.AppendLine($"- review instances: **{result.TotalReviewQuantity}** ({result.TotalReview} definitions not placement-ready)");
         sb.AppendLine($"- inter-part gap: **{Compact(result.Settings.InterPartGapMm)}** mm");
         sb.AppendLine($"- kerf: **{Compact(result.Settings.KerfMm)}** mm");
+        if (result.Settings.HeadTrimMm > 0)
+        {
+            sb.AppendLine(
+                $"- head trim: **{Compact(result.Settings.HeadTrimMm)}** mm " +
+                $"(consumes **{Compact(result.Settings.HeadTrimConsumedMm)}** mm with kerf)");
+        }
         sb.AppendLine($"- stock inventory: **{result.Settings.EffectiveInventory.Describe()}**");
 
         if (result.TotalStocks > 0)
@@ -208,7 +214,7 @@ public static class ReportWriter
                 // classified stock says which of the two the leftover is; a hand-built row without
                 // a classification keeps the pre-Gap-3 wording.
                 double barUsableMm = stock.StockLengthMm > 0
-                    ? stock.StockLengthMm - result.Settings.StartGapMm - result.Settings.RightClampDeadzoneMm
+                    ? stock.StockLengthMm - result.Settings.EffectiveStartMm - result.Settings.RightClampDeadzoneMm
                     : usableMm;
                 double usedMm = Math.Max(0, barUsableMm - stock.WasteMm);
                 sb.AppendLine();
@@ -247,9 +253,9 @@ public static class ReportWriter
             : text + $" · shared with {Escape(commonCutPartnerId)} (one saw cut produces both faces)";
     }
 
-    /// <summary>The span a stock offers once the start gap and the right clamp are gone.</summary>
+    /// <summary>The span a stock offers once the effective start clearance and right clamp are gone.</summary>
     private static double UsableLengthMm(PrototypeRunSettings settings) =>
-        settings.StockLengthMm - settings.StartGapMm - settings.RightClampDeadzoneMm;
+        settings.StockLengthMm - settings.EffectiveStartMm - settings.RightClampDeadzoneMm;
 
     /// <summary>One end in the plan's shape; the export reader ignores these keys by design.</summary>
     private static object? EndPayload(EndCutDto? end)
@@ -284,6 +290,7 @@ public static class ReportWriter
                 interPartGapMm = Round(result.Settings.InterPartGapMm),
                 rightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
                 kerfMm = Round(result.Settings.KerfMm),
+                headTrimMm = Round(result.Settings.HeadTrimMm),
                 format = result.Settings.Format,
                 // What the plan was allowed to consume: one entry per bar length, `count: null`
                 // meaning unlimited. `tpna export` ignores both keys (it reads placements only).

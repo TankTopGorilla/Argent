@@ -192,7 +192,7 @@ public static class Nester
                     .ToArray();
 
                 ImmutableArray<MergeSlot> finalSlots = job.Settings.AllowCommonCuts && mergeInput.Length >= 2
-                    ? CommonCutMerger.Merge(mergeInput, ends, job.Settings.KerfMm, job.Settings.StartGapMm)
+                    ? CommonCutMerger.Merge(mergeInput, ends, job.Settings.KerfMm, job.Settings.EffectiveStartMm)
                     : mergeInput.ToImmutableArray();
 
                 for (int i = 0; i < finalSlots.Length; i++)
@@ -275,10 +275,10 @@ public static class Nester
         plan = null!;
 
         double usableEnd = settings.RightClampStartFor(stockLengthMm);
-        if (!double.IsFinite(usableEnd) || usableEnd <= settings.StartGapMm)
+        if (!double.IsFinite(usableEnd) || usableEnd <= settings.EffectiveStartMm)
             return false;
 
-        plan = new TubePlan(settings.StartGapMm, usableEnd, settings.InterPartGapMm, settings.KerfMm);
+        plan = new TubePlan(settings.EffectiveStartMm, usableEnd, settings.InterPartGapMm, settings.KerfMm);
         return true;
     }
 
@@ -534,8 +534,14 @@ public static class Nester
                 "nesting produced an invalid plan: " + string.Join(" | ", violations));
         }
 
+        string kerfAndTrimWarning = settings.HeadTrimMm > 0
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"kerf is modelled as separation gap + kerf; stock head trim consumes {settings.HeadTrimMm:0.###} mm + {settings.KerfMm:0.###} mm kerf = {settings.HeadTrimConsumedMm:0.###} mm at stock start")
+            : "kerf is modelled as separation gap + kerf; stock ends are assumed square (no end trim)";
+
         ImmutableArray<string> warnings = ImmutableArray.Create(
-            "kerf is modelled as separation gap + kerf; stock ends are assumed square (no end trim)",
+            kerfAndTrimWarning,
             "shared cuts support square/square, parallel miter/miter, and complementary measured cope/saddle facing ends; unmeasured or non-complementary copes remain separate",
             "stock-frame transforms are nominal: the part-local CAD frame is not established");
 

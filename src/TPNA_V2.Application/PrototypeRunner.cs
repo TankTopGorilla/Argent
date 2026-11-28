@@ -47,7 +47,8 @@ public static class PrototypeRunner
             allowCommonCuts: options.AllowCommonCuts,
             kerfMm: options.KerfMm,
             inventory: inventory,
-            remnantThresholdMm: options.RemnantThresholdMm);
+            remnantThresholdMm: options.RemnantThresholdMm,
+            headTrimMm: options.HeadTrimMm);
 
         if (!options.ProfileStockRacks.IsDefaultOrEmpty)
         {
@@ -132,7 +133,8 @@ public static class PrototypeRunner
             options.KerfMm,
             Inventory: settings.Inventory,
             RemnantThresholdMm: settings.RemnantThresholdMm,
-            Objective: options.Objective);
+            Objective: options.Objective,
+            HeadTrimMm: options.HeadTrimMm);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, SelectedPart Part)>();
@@ -570,7 +572,8 @@ public static class PrototypeRunner
             allowCommonCuts: baseSettings.AllowCommonCuts,
             kerfMm: baseSettings.KerfMm,
             inventory: profileInventory,
-            remnantThresholdMm: baseSettings.RemnantThresholdMm);
+            remnantThresholdMm: baseSettings.RemnantThresholdMm,
+            headTrimMm: baseSettings.HeadTrimMm);
 
         return (resolvedSettings, resolvedMaterial, null);
     }

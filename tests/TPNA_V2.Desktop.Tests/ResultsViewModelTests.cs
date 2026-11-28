@@ -833,6 +833,42 @@ public sealed class ResultsViewModelTests
         Assert.Equal("5.18", alumLine.TotalWeightKg);
     }
 
+    [Fact]
+    public void Head_trim_scales_bar_zone_and_appears_in_detail_only_when_positive()
+    {
+        ResultsViewModel noTrimVm = new(ResultsFixture.Create());
+        Assert.False(noTrimVm.HasHeadTrim);
+        Assert.DoesNotContain("head trim", noTrimVm.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.All(noTrimVm.Stocks, s => Assert.Equal(0.0, s.HeadTrimWidth, precision: 6));
+
+        var stock = new StockRow(
+            Index: 1,
+            Placements: ImmutableArray.Create(new PlacedRow("p1", "d1", 1000, 150)),
+            WasteMm: 1850,
+            CommonCutCount: 0,
+            RemnantMm: 1850,
+            StockLengthMm: 3000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings(
+                "best-fit", 3000, StartGapMm: 75, InterPartGapMm: 3, RightClampDeadzoneMm: 0,
+                "STEP", KerfMm: 3, HeadTrimMm: 72),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-ht", "40x40x4", ImmutableArray.Create(stock), ImmutableArray<UnplacedPart>.Empty, 1000.0 / 2850.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ResultsViewModel trimVm = new(result);
+        Assert.True(trimVm.HasHeadTrim);
+        Assert.Contains("head trim 72 mm (75 mm with kerf)", trimVm.Detail);
+
+        // 3000 mm bar scaled to BarWidth=800: startGap 75 -> 20, headTrimConsumed 75 -> 20 starting at X=20.
+        StockResultView s = Assert.Single(trimVm.Stocks);
+        Assert.Equal(20.0, s.StartGapWidth, precision: 6);
+        Assert.Equal(20.0, s.HeadTrimX, precision: 6);
+        Assert.Equal(20.0, s.HeadTrimWidth, precision: 6);
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

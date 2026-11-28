@@ -58,7 +58,8 @@ public sealed record AppSettings(
     double MaterialUnitPrice = 0,
     string CurrencySymbol = "$",
     string Language = "en",
-    bool AllowUnlistedProfileFallback = true)
+    bool AllowUnlistedProfileFallback = true,
+    double HeadTrimMm = 0)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -114,6 +115,7 @@ public sealed record AppSettings(
         && CurrencySymbol == other.CurrencySymbol
         && Language == other.Language
         && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback
+        && HeadTrimMm.Equals(other.HeadTrimMm)
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
@@ -124,6 +126,7 @@ public sealed record AppSettings(
         int hash = HashCode.Combine(
             PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier, Objective);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
+        hash = unchecked((hash * 31) + HeadTrimMm.GetHashCode());
         hash = unchecked((hash * 31) + HashCode.Combine(
             CutAngleDisplay, MaterialKey, MaterialDensityKgPerM3, PricingMode, MaterialUnitPrice, CurrencySymbol, Language, AllowUnlistedProfileFallback));
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)

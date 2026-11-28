@@ -64,7 +64,9 @@ public sealed class StockResultView : ObservableObject
         double rightClampWidth = 0,
         double remnantX = 0,
         double remnantWidth = 0,
-        Action<string, int>? inspectStockIn3D = null)
+        Action<string, int>? inspectStockIn3D = null,
+        double headTrimX = 0,
+        double headTrimWidth = 0)
     {
         Index = index;
         JobId = jobId;
@@ -74,6 +76,8 @@ public sealed class StockResultView : ObservableObject
         Segments = segments;
         _placements = placements;
         StartGapWidth = startGapWidth;
+        HeadTrimX = headTrimX;
+        HeadTrimWidth = headTrimWidth;
         RightClampX = rightClampX;
         RightClampWidth = rightClampWidth;
         RemnantX = remnantX;
@@ -113,6 +117,10 @@ public sealed class StockResultView : ObservableObject
     }
 
     public double StartGapWidth { get; }
+
+    public double HeadTrimX { get; }
+
+    public double HeadTrimWidth { get; }
 
     public double RightClampX { get; }
 
@@ -484,6 +492,8 @@ public sealed class ResultsViewModel : ObservableObject
 
     public bool HasStrategyComparisons => !StrategyComparisons.IsDefaultOrEmpty;
 
+    public bool HasHeadTrim => Result is { Settings.HeadTrimMm: > 0 };
+
     public string Headline => Result is null
         ? "No completed run yet."
         : $"{Result.TotalPlaced} parts placed on {Result.TotalStocks} stock bars.";
@@ -491,7 +501,10 @@ public sealed class ResultsViewModel : ObservableObject
     public string Detail => Result is null
         ? "Run a job from Setup to see its results here."
         : $"{Result.TotalUnplaced} unplaced · {Result.TotalBlocked} blocked · " +
-          $"{Result.TotalCommonCuts} {Plural(Result.TotalCommonCuts, "common cut", "common cuts")}";
+          $"{Result.TotalCommonCuts} {Plural(Result.TotalCommonCuts, "common cut", "common cuts")}" +
+          (Result.Settings.HeadTrimMm > 0
+              ? $" · head trim {Mm(Result.Settings.HeadTrimMm)} mm ({Mm(Result.Settings.HeadTrimConsumedMm)} mm with kerf)"
+              : string.Empty);
 
     /// <summary>Shown inside the attention section only when a result exists and nothing needs attention.</summary>
     public string AttentionSummary => Result is not null && Attention.Length == 0
@@ -734,6 +747,8 @@ public sealed class ResultsViewModel : ObservableObject
 
         var stocks = ImmutableArray.CreateBuilder<StockResultView>();
         double startGapMm = Math.Max(0, result.Settings.StartGapMm);
+        double headTrimMm = Math.Max(0, result.Settings.HeadTrimMm);
+        double kerfMm = Math.Max(0, result.Settings.KerfMm);
         double rightClampMm = Math.Max(0, result.Settings.RightClampDeadzoneMm);
 
         foreach (JobReport job in result.Jobs)
@@ -761,9 +776,10 @@ public sealed class ResultsViewModel : ObservableObject
                 string meta = string.Create(CultureInfo.InvariantCulture,
                     $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}");
 
-                double startGapWidth = startGapMm > 0 && stockLengthMm > 0
-                    ? Math.Min(BarWidth, startGapMm / stockLengthMm * BarWidth)
-                    : 0;
+                StockBarStartZones startZones = stockLengthMm > 0
+                    ? StockBarGeometry.BuildStartZones(startGapMm, headTrimMm, kerfMm, stockLengthMm, BarWidth)
+                    : default;
+                double startGapWidth = startZones.StartGapWidth;
                 double rightClampWidth = rightClampMm > 0 && stockLengthMm > 0
                     ? Math.Min(BarWidth, rightClampMm / stockLengthMm * BarWidth)
                     : 0;
@@ -798,7 +814,9 @@ public sealed class ResultsViewModel : ObservableObject
                     rightClampWidth,
                     remnantX,
                     remnantWidth,
-                    inspectStockIn3D));
+                    inspectStockIn3D,
+                    startZones.HeadTrimX,
+                    startZones.HeadTrimWidth));
             }
         }
 

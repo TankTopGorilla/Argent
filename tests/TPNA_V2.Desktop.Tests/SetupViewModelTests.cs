@@ -716,6 +716,56 @@ public sealed class SetupViewModelTests
         Assert.Single(restored.ProfileRackRows);
     }
 
+    [Fact]
+    public void HeadTrimMm_validates_and_round_trips_through_settings_job_document_and_options()
+    {
+        var saved = new List<AppSettings>();
+        var defaults = new AppSettings(
+            PartsDirectory: @"C:\parts",
+            OutputDirectory: @"C:\out",
+            StockLengthMm: 6000,
+            StartGapMm: 10,
+            KerfMm: 2,
+            HeadTrimMm: 15);
+
+        var vm = new SetupViewModel(() => null, defaults, persist: saved.Add);
+        Assert.Equal(15.0, vm.HeadTrimMm, 6);
+        Assert.True(vm.IsValid);
+        Assert.Equal(15.0, vm.BuildOptions().HeadTrimMm, 6);
+
+        // Negative and non-finite head trim disable Run.
+        vm.HeadTrimMm = -1;
+        Assert.False(vm.IsValid);
+        Assert.Contains("Head trim", vm.ValidationMessage, StringComparison.OrdinalIgnoreCase);
+
+        vm.HeadTrimMm = double.NaN;
+        Assert.False(vm.IsValid);
+
+        // StartGap (10) + HeadTrim (5938) + Kerf (2) + RightClamp (50) = 6000 >= StockLength (6000) -> invalid.
+        vm.RightClampDeadzoneMm = 50;
+        vm.HeadTrimMm = 5938;
+        Assert.False(vm.IsValid);
+        Assert.Contains("head trim", vm.ValidationMessage, StringComparison.OrdinalIgnoreCase);
+
+        // 1 mm shorter -> valid.
+        vm.HeadTrimMm = 5937;
+        Assert.True(vm.IsValid);
+
+        // Round-trip through Run (AppSettings snapshot) and JobDocument.
+        vm.HeadTrimMm = 20;
+        vm.RunCommand.Execute(null);
+        AppSettings snapshot = Assert.Single(saved);
+        Assert.Equal(20.0, snapshot.HeadTrimMm, 6);
+
+        JobDocument doc = vm.ToJobDocument();
+        Assert.Equal(20.0, doc.HeadTrimMm, 6);
+
+        SetupViewModel restored = Create();
+        restored.ApplyJobDocument(doc);
+        Assert.Equal(20.0, restored.HeadTrimMm, 6);
+        Assert.Equal(20.0, restored.BuildOptions().HeadTrimMm, 6);
+    }
+
     private static SetupViewModel Create(AppSettings? settings = null) =>
         new(() => null, settings ?? new AppSettings(
             PartsDirectory: @"C:\parts",

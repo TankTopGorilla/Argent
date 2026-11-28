@@ -60,12 +60,15 @@ public static class HtmlReportWriter
 
         El(sb, "<header>");
         El(sb, "<h1>Nesting plan</h1>");
+        string headTrimMeta = settings.HeadTrimMm > 0
+            ? $" · head trim: {Mm(settings.HeadTrimMm)} mm ({Mm(settings.HeadTrimConsumedMm)} mm with kerf)"
+            : string.Empty;
         El(sb,
             "<p class=\"meta\">" +
             $"jobs: {Int(result.Jobs.Length)} · strategy: {Escape(settings.Strategy)} · " +
             $"stock length: {Mm(settings.StockLengthMm)} mm · gap: {Mm(settings.InterPartGapMm)} mm · " +
             $"kerf: {Mm(settings.KerfMm)} mm · " +
-            $"start gap: {Mm(settings.StartGapMm)} mm · clamp: {Mm(settings.RightClampDeadzoneMm)} mm</p>");
+            $"start gap: {Mm(settings.StartGapMm)} mm{headTrimMeta} · clamp: {Mm(settings.RightClampDeadzoneMm)} mm</p>");
         El(sb, "<ul class=\"totals\">");
         El(sb, $"<li>stocks: <b>{Int(result.TotalStocks)}</b></li>");
         El(sb, $"<li>placed: <b>{Int(result.TotalPlaced)}</b></li>");
@@ -79,6 +82,8 @@ public static class HtmlReportWriter
         El(sb, "<li><span class=\"swatch part\"></span>part</li>");
         El(sb, "<li><span class=\"swatch waste\"></span>waste</li>");
         El(sb, "<li><span class=\"swatch start-gap\"></span>start gap</li>");
+        if (settings.HeadTrimMm > 0)
+            El(sb, "<li><span class=\"swatch head-trim\"></span>head trim</li>");
         El(sb, "<li><span class=\"swatch clamp\"></span>right clamp</li>");
         El(sb, "</ul>");
         El(sb, "</header>");
@@ -157,12 +162,20 @@ public static class HtmlReportWriter
                 $"width=\"{Mm(wasteWidth)}\" height=\"{BarHeight}\"/>");
         }
 
-        if (settings.StartGapMm > 0)
+        StockBarStartZones startZones = StockBarGeometry.BuildStartZones(
+            settings.StartGapMm, settings.HeadTrimMm, settings.KerfMm, stockLength, ViewBoxWidth);
+        if (startZones.StartGapWidth > 0)
         {
-            double width = Math.Min(ViewBoxWidth, settings.StartGapMm / stockLength * ViewBoxWidth);
             El(sb,
-                $"<rect class=\"zone start-gap\" x=\"0\" y=\"{BarTop}\" width=\"{Mm(width)}\" height=\"{BarHeight}\">" +
+                $"<rect class=\"zone start-gap\" x=\"0\" y=\"{BarTop}\" width=\"{Mm(startZones.StartGapWidth)}\" height=\"{BarHeight}\">" +
                 $"<title>Start gap {Mm(settings.StartGapMm)} mm</title></rect>");
+        }
+
+        if (startZones.HeadTrimWidth > 0)
+        {
+            El(sb,
+                $"<rect class=\"zone head-trim\" x=\"{Mm(startZones.HeadTrimX)}\" y=\"{BarTop}\" width=\"{Mm(startZones.HeadTrimWidth)}\" height=\"{BarHeight}\">" +
+                $"<title>Head trim {Mm(settings.HeadTrimMm)} mm + kerf {Mm(settings.KerfMm)} mm ({Mm(settings.HeadTrimConsumedMm)} mm)</title></rect>");
         }
 
         if (settings.RightClampDeadzoneMm > 0)
@@ -246,7 +259,7 @@ public static class HtmlReportWriter
         El(sb, "</tbody>");
         El(sb, "</table>");
 
-        double usable = stockLength - settings.StartGapMm - settings.RightClampDeadzoneMm;
+        double usable = stockLength - settings.EffectiveStartMm - settings.RightClampDeadzoneMm;
         // A classified stock says whether its offcut is worth putting back (Gap 3); an
         // unclassified, hand-built row keeps the pre-Gap-3 sentence.
         double reusable = stock.RemnantMm ?? stock.WasteMm;
@@ -527,12 +540,14 @@ public static class HtmlReportWriter
             #4f7cac 0 25%, #5b9e8f 25% 50%, #b07aa1 50% 75%, #c98b3e 75% 100%); }
         .swatch.waste { background: #e4e4e4; }
         .swatch.start-gap { background: #d9a441; }
+        .swatch.head-trim { background: #c96f32; }
         .swatch.clamp { background: #c05a5a; }
         .stock { break-inside: avoid; }
         svg { display: block; width: 100%; height: 46px; margin: .25rem 0 .5rem; }
         rect.bar { fill: #f2f2f2; }
         rect.waste { fill: #e4e4e4; }
         rect.zone.start-gap { fill: #d9a441; fill-opacity: .55; }
+        rect.zone.head-trim { fill: #c96f32; fill-opacity: .60; }
         rect.zone.clamp { fill: #c05a5a; fill-opacity: .45; }
         rect.part { min-width: 2px; stroke: #fff; stroke-width: .5; }
         rect.part.p0 { fill: #4f7cac; } rect.part.p1 { fill: #5b9e8f; }

@@ -708,7 +708,7 @@ public static class BarSequencer
             double startMm;
             if (pos == 0)
             {
-                startMm = Math.Max(settings.StartGapMm, settings.StartGapMm - state.LeftClearanceMm);
+                startMm = Math.Max(settings.EffectiveStartMm, settings.EffectiveStartMm - state.LeftClearanceMm);
             }
             else
             {
@@ -722,16 +722,16 @@ public static class BarSequencer
                 double conservativeSep = Math.Max(settings.SeparationMm, reqAdv + settings.SeparationMm);
                 startMm = cursor + conservativeSep;
 
-                // Ensure even after common-cut merging the left material does not cross StartGapMm.
+                // Ensure even after common-cut merging the left material does not cross EffectiveStartMm.
                 double mergedCandidate = cursor + edge.SeparationMm;
                 if (settings.AllowCommonCuts
-                    && mergedCandidate + state.LeftClearanceMm < settings.StartGapMm - LengthMath.EpsilonMm)
+                    && mergedCandidate + state.LeftClearanceMm < settings.EffectiveStartMm - LengthMath.EpsilonMm)
                 {
                     return false;
                 }
             }
 
-            if (startMm + state.LeftClearanceMm < settings.StartGapMm - LengthMath.EpsilonMm)
+            if (startMm + state.LeftClearanceMm < settings.EffectiveStartMm - LengthMath.EpsilonMm)
                 return false;
 
             double endMm = startMm + orig.LengthMm;
@@ -766,7 +766,7 @@ public static class BarSequencer
             OrientationState currState = partStates[bestParts[pos]][bestOrients[pos]];
             TransitionEdge edge = EvaluateEdge(prevState, currState, settings);
             double candidateStart = mergedCursor + edge.SeparationMm;
-            if (candidateStart + currState.LeftClearanceMm < settings.StartGapMm - LengthMath.EpsilonMm)
+            if (candidateStart + currState.LeftClearanceMm < settings.EffectiveStartMm - LengthMath.EpsilonMm)
                 return false;
             mergedCursor = candidateStart + builder[pos].LengthMm;
         }

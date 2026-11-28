@@ -373,4 +373,34 @@ public class AppSettingsStoreTests
                 Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void HeadTrimMm_round_trips_participates_in_equality_and_defaults_to_zero_for_legacy_files()
+    {
+        string directory = NewTempDirectory();
+        string path = Path.Combine(directory, "settings.json");
+        try
+        {
+            var withHeadTrim = new AppSettings(PartsDirectory: @"C:\parts", KerfMm: 2, HeadTrimMm: 15.5);
+            var differentHeadTrim = new AppSettings(PartsDirectory: @"C:\parts", KerfMm: 2, HeadTrimMm: 20);
+            Assert.NotEqual(withHeadTrim, differentHeadTrim);
+
+            AppSettingsStore.SaveTo(path, withHeadTrim);
+            AppSettings loaded = AppSettingsStore.LoadFrom(path);
+
+            Assert.Equal(15.5, loaded.HeadTrimMm, 6);
+            Assert.Equal(withHeadTrim, loaded);
+            Assert.Equal(withHeadTrim.GetHashCode(), loaded.GetHashCode());
+
+            // Legacy JSON without HeadTrimMm defaults to 0.
+            File.WriteAllText(path, LegacySettingsJson);
+            AppSettings legacy = AppSettingsStore.LoadFrom(path);
+            Assert.Equal(0.0, legacy.HeadTrimMm);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
 }

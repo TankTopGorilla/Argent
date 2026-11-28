@@ -25,4 +25,22 @@ public class StockBarGeometryTests
         Assert.Equal(403, bars[1].X, 6);
         Assert.True(bars[1].SharedCutBefore);
     }
+
+    [Fact]
+    public void BuildStartZones_ignores_kerf_when_head_trim_is_zero_and_adds_kerf_when_positive()
+    {
+        StockBarStartZones noTrim = StockBarGeometry.BuildStartZones(
+            startGapMm: 100, headTrimMm: 0, kerfMm: 5, stockLengthMm: 1000, viewWidth: 800);
+        Assert.Equal(80.0, noTrim.StartGapWidth, 6);
+        Assert.Equal(80.0, noTrim.HeadTrimX, 6);
+        Assert.Equal(0.0, noTrim.HeadTrimWidth, 6);
+        Assert.Equal(80.0, noTrim.EffectiveStartWidth, 6);
+
+        StockBarStartZones withTrim = StockBarGeometry.BuildStartZones(
+            startGapMm: 100, headTrimMm: 45, kerfMm: 5, stockLengthMm: 1000, viewWidth: 800);
+        Assert.Equal(80.0, withTrim.StartGapWidth, 6);
+        Assert.Equal(80.0, withTrim.HeadTrimX, 6);
+        Assert.Equal(40.0, withTrim.HeadTrimWidth, 6);
+        Assert.Equal(120.0, withTrim.EffectiveStartWidth, 6);
+    }
 }

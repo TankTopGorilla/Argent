@@ -399,6 +399,44 @@ public class ReportWriterTests
         }
     }
 
+    [Fact]
+    public void Head_trim_is_serialized_in_plan_json_and_reported_in_markdown_only_when_positive()
+    {
+        var rowsZero = ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 0));
+        var resultZero = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 2, HeadTrimMm: 0),
+            ImmutableArray.Create(Ready("A", quantity: 1)),
+            ImmutableArray.Create(new JobReport(
+                "J1", "RectangularTube 40x40x4",
+                ImmutableArray.Create(new StockRow(1, rowsZero, WasteMm: 5000, CommonCutCount: 0, RemnantMm: 5000, StockLengthMm: 6000)),
+                ImmutableArray<UnplacedPart>.Empty, 1000.0 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string mdZero = WriteAndRead(resultZero);
+        string jsonZero = WriteAndReadPlan(resultZero);
+        Assert.DoesNotContain("- head trim:", mdZero);
+        Assert.Contains("\"headTrimMm\": 0", jsonZero);
+
+        // With HeadTrimMm = 15, KerfMm = 2, StartGapMm = 10 -> EffectiveStartMm = 27, usable = 5973, leftover = 4973.
+        var rowsTrim = ImmutableArray.Create(new PlacedRow("A#1", "A", 1000, 27));
+        var resultTrim = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 10, 3, 0, "STEP", 2, HeadTrimMm: 15),
+            ImmutableArray.Create(Ready("A", quantity: 1)),
+            ImmutableArray.Create(new JobReport(
+                "J1", "RectangularTube 40x40x4",
+                ImmutableArray.Create(new StockRow(1, rowsTrim, WasteMm: 4973, CommonCutCount: 0, RemnantMm: 4973, StockLengthMm: 6000)),
+                ImmutableArray<UnplacedPart>.Empty, 1000.0 / 5973.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        string mdTrim = WriteAndRead(resultTrim);
+        string jsonTrim = WriteAndReadPlan(resultTrim);
+        Assert.Contains("- head trim: **15** mm (consumes **17** mm with kerf)", mdTrim);
+        Assert.Contains("(5973.000 mm usable - 1000.000 mm used)", mdTrim);
+        Assert.Contains("\"headTrimMm\": 15", jsonTrim);
+    }
+
     /// <summary>
     /// One definition, one job, one stock of the given rows. Waste is the usable length minus
     /// the used span, computed the way <c>PrototypeRunner</c> computes it.

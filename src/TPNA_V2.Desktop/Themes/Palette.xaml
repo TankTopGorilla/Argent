@@ -126,6 +126,7 @@
 
     <!-- Optional stock bar zones drawn on the capacity track beneath parts (muted for dark theme). -->
     <SolidColorBrush x:Key="StartGapZoneBrush" Color="#8C6520" po:Freeze="True" />
+    <SolidColorBrush x:Key="HeadTrimZoneBrush" Color="#9A4E24" po:Freeze="True" />
     <SolidColorBrush x:Key="ClampZoneBrush" Color="#7A303E" po:Freeze="True" />
     <SolidColorBrush x:Key="RemnantZoneBrush" Color="#1D5E4C" po:Freeze="True" />
 

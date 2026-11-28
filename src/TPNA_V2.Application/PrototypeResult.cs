@@ -97,10 +97,17 @@ public sealed record PrototypeRunSettings(
     double KerfMm,
     StockInventory? Inventory = null,
     double RemnantThresholdMm = 300,
-    NestObjective Objective = NestObjective.MinimizeStocks)
+    NestObjective Objective = NestObjective.MinimizeStocks,
+    double HeadTrimMm = 0)
 {
     /// <summary>The rack this run planned against; a null inventory is the unlimited single length.</summary>
     public StockInventory EffectiveInventory => Inventory ?? StockInventory.Unlimited(StockLengthMm);
+
+    /// <summary>Material consumed at the stock start by the optional head trim (<c>HeadTrimMm + KerfMm</c> when positive, else 0).</summary>
+    public double HeadTrimConsumedMm => HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0;
+
+    /// <summary>Effective start X coordinate of the usable bar span (<see cref="StartGapMm"/> + <see cref="HeadTrimConsumedMm"/>).</summary>
+    public double EffectiveStartMm => StartGapMm + HeadTrimConsumedMm;
 }
 
 /// <summary>Everything one prototype run produced.</summary>

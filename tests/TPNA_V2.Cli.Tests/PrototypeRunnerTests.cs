@@ -484,6 +484,91 @@ public class PrototypeRunnerTests
         }
     }
 
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void PrototypeOptions_rejects_invalid_head_trim(double badHeadTrim)
+    {
+        ArgumentException ex = Assert.Throws<ArgumentException>(() => new PrototypeOptions(
+            PartsDirectory: "parts",
+            StockLengthMm: 6000,
+            StartGapMm: 0,
+            InterPartGapMm: 3,
+            RightClampDeadzoneMm: 0,
+            Strategy: "best-fit",
+            Format: "STEP",
+            WorkerPath: "worker.exe",
+            Timeout: TimeSpan.FromSeconds(5),
+            OutputDirectory: "out",
+            HeadTrimMm: badHeadTrim));
+
+        Assert.Equal("HeadTrimMm", ex.ParamName);
+    }
+
+    [Fact]
+    public async Task RunAsync_applies_head_trim_end_to_end_including_profile_stock_racks()
+    {
+        string dir = Directory.CreateTempSubdirectory("tpna-headtrim-run-").FullName;
+        RecognitionCache.Clear();
+        try
+        {
+            string worker = Path.Combine(dir, "worker.exe");
+            File.WriteAllText(worker, "fake-worker");
+
+            string part = Path.Combine(dir, "TubeA.step");
+            File.WriteAllText(part, "ISO-10303-21;tube");
+            RecognitionCache.Set(worker, part, MakeTubeOutcome(part, "TubeA", "TubeA", "SQUARE", 40, 40, 4, 1000));
+
+            var options = new PrototypeOptions(
+                PartsDirectory: dir,
+                StockLengthMm: 6000,
+                StartGapMm: 10,
+                InterPartGapMm: 3,
+                RightClampDeadzoneMm: 50,
+                Strategy: "best-fit",
+                Format: "STEP",
+                WorkerPath: worker,
+                Timeout: TimeSpan.FromSeconds(5),
+                OutputDirectory: Path.Combine(dir, "out"),
+                KerfMm: 2,
+                HeadTrimMm: 15,
+                ProfileStockRacks: ImmutableArray.Create(
+                    new ProfileStockRack(
+                        "40x40x4",
+                        ImmutableArray.Create(new StockBatch(3000, 2)),
+                        MaterialKey: "s235",
+                        Category: StockProfileCategory.RectangularTube)));
+
+            PrototypeResult result = await PrototypeRunner.RunAsync(options, CancellationToken.None);
+
+            Assert.Equal(15.0, result.Settings.HeadTrimMm, 6);
+            Assert.Equal(17.0, result.Settings.HeadTrimConsumedMm, 6);
+            Assert.Equal(27.0, result.Settings.EffectiveStartMm, 6);
+
+            JobReport job = Assert.Single(result.Jobs);
+            StockRow stock = Assert.Single(job.Stocks);
+            Assert.Equal(3000.0, stock.StockLengthMm, 6);
+            PlacedRow placed = Assert.Single(stock.Placements);
+            // EffectiveStartMm = 10 + (15 + 2) = 27 mm; usable = 3000 - 27 - 50 = 2923; leftover = 1923.
+            Assert.Equal(27.0, placed.StartMm, 6);
+            Assert.Equal(1923.0, stock.WasteMm, 6);
+            Assert.Contains(result.Warnings, w => w.Contains("15 mm + 2 mm kerf = 17 mm"));
+
+            // Write reports & verify PlanDocument round-trip.
+            ReportWriter.Write(result, options.OutputDirectory);
+            ExportPlan loaded = PlanDocument.Load(Path.Combine(options.OutputDirectory, "plan.json"));
+            Assert.Equal(15.0, loaded.HeadTrimMm, 6);
+            Assert.Equal(27.0, loaded.EffectiveStartMm, 6);
+        }
+        finally
+        {
+            RecognitionCache.Clear();
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static RecognitionOutcome MakeTubeOutcome(
         string sourcePath,
         string definitionId,

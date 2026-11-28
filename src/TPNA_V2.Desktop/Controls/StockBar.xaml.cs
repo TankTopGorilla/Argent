@@ -62,6 +62,18 @@ public partial class StockBar : UserControl
         typeof(StockBar),
         new PropertyMetadata(0.0, OnStartGapWidthChanged));
 
+    public static readonly DependencyProperty HeadTrimXProperty = DependencyProperty.Register(
+        nameof(HeadTrimX),
+        typeof(double),
+        typeof(StockBar),
+        new PropertyMetadata(0.0));
+
+    public static readonly DependencyProperty HeadTrimWidthProperty = DependencyProperty.Register(
+        nameof(HeadTrimWidth),
+        typeof(double),
+        typeof(StockBar),
+        new PropertyMetadata(0.0, OnHeadTrimWidthChanged));
+
     public static readonly DependencyProperty RightClampXProperty = DependencyProperty.Register(
         nameof(RightClampX),
         typeof(double),
@@ -93,6 +105,14 @@ public partial class StockBar : UserControl
         new PropertyMetadata(Visibility.Collapsed));
 
     public static readonly DependencyProperty StartGapVisibilityProperty = StartGapVisibilityPropertyKey.DependencyProperty;
+
+    private static readonly DependencyPropertyKey HeadTrimVisibilityPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(HeadTrimVisibility),
+        typeof(Visibility),
+        typeof(StockBar),
+        new PropertyMetadata(Visibility.Collapsed));
+
+    public static readonly DependencyProperty HeadTrimVisibilityProperty = HeadTrimVisibilityPropertyKey.DependencyProperty;
 
     private static readonly DependencyPropertyKey RightClampVisibilityPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(RightClampVisibility),
@@ -153,6 +173,18 @@ public partial class StockBar : UserControl
         set => SetValue(StartGapWidthProperty, value);
     }
 
+    public double HeadTrimX
+    {
+        get => (double)GetValue(HeadTrimXProperty);
+        set => SetValue(HeadTrimXProperty, value);
+    }
+
+    public double HeadTrimWidth
+    {
+        get => (double)GetValue(HeadTrimWidthProperty);
+        set => SetValue(HeadTrimWidthProperty, value);
+    }
+
     public double RightClampX
     {
         get => (double)GetValue(RightClampXProperty);
@@ -178,6 +210,8 @@ public partial class StockBar : UserControl
     }
 
     public Visibility StartGapVisibility => (Visibility)GetValue(StartGapVisibilityProperty);
+
+    public Visibility HeadTrimVisibility => (Visibility)GetValue(HeadTrimVisibilityProperty);
 
     public Visibility RightClampVisibility => (Visibility)GetValue(RightClampVisibilityProperty);
 
@@ -240,6 +274,13 @@ public partial class StockBar : UserControl
         var bar = (StockBar)d;
         double width = e.NewValue is double v ? v : 0;
         bar.SetValue(StartGapVisibilityPropertyKey, width > 0 ? Visibility.Visible : Visibility.Collapsed);
+    }
+
+    private static void OnHeadTrimWidthChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var bar = (StockBar)d;
+        double width = e.NewValue is double v ? v : 0;
+        bar.SetValue(HeadTrimVisibilityPropertyKey, width > 0 ? Visibility.Visible : Visibility.Collapsed);
     }
 
     private static void OnRightClampWidthChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

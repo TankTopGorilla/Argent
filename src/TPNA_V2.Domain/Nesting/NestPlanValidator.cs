@@ -82,14 +82,19 @@ public static class NestPlanValidator
                         placement.RollDegrees);
 
                 double leftMaterial = start + EndProfileMath.LeftStockClearance(effectiveLeftProfile);
-                if (leftMaterial < job.Settings.StartGapMm - LengthMath.EpsilonMm)
+                if (leftMaterial < job.Settings.EffectiveStartMm - LengthMath.EpsilonMm)
                 {
+                    string clearanceBreakdown = job.Settings.HeadTrimMm > 0
+                        ? $" (start gap {job.Settings.StartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm + " +
+                          $"head trim {job.Settings.HeadTrimMm.ToString("F3", CultureInfo.InvariantCulture)} mm + " +
+                          $"kerf {job.Settings.KerfMm.ToString("F3", CultureInfo.InvariantCulture)} mm)"
+                        : string.Empty;
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' starts at " +
                         $"{start.ToString("F3", CultureInfo.InvariantCulture)} mm" +
                         DescribeProfileOffset(effectiveLeftProfile.Min, "left end-profile") +
                         $", before the start clearance " +
-                        $"{job.Settings.StartGapMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                        $"{job.Settings.EffectiveStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm{clearanceBreakdown}");
                 }
 
                 double rightMaterial = start + length + EndProfileMath.RightStockOvershoot(effectiveRightProfile);

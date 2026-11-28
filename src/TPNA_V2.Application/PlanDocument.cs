@@ -13,7 +13,13 @@ public sealed record ExportPlan(
     double RightClampDeadzoneMm,
     ImmutableArray<PlanDefinition> Definitions,
     ImmutableArray<PlanJob> Jobs,
-    double KerfMm = 0);
+    double KerfMm = 0,
+    double HeadTrimMm = 0)
+{
+    public double HeadTrimConsumedMm => HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0;
+
+    public double EffectiveStartMm => StartGapMm + HeadTrimConsumedMm;
+}
 
 /// <summary>One definition: its identity, its quantity and the CAD file it was measured from.</summary>
 public sealed record PlanDefinition(string Id, string Name, int Quantity, string? SourcePath, bool PlacementReady);
@@ -108,11 +114,12 @@ public static class PlanDocument
         double startGapMm = ReadGap(settings.StartGapMm, "settings.startGapMm");
         double interPartGapMm = ReadGap(settings.InterPartGapMm, "settings.interPartGapMm");
         double rightClampDeadzoneMm = ReadGap(settings.RightClampDeadzoneMm, "settings.rightClampDeadzoneMm");
-        // A plan written before kerf was recorded has no key at all; zero is the width those
-        // plans were nested with.
+        // A plan written before kerf or head trim was recorded has no key at all; zero is the
+        // width those plans were nested with.
         double kerfMm = ReadGap(settings.KerfMm, "settings.kerfMm");
+        double headTrimMm = ReadGap(settings.HeadTrimMm, "settings.headTrimMm");
 
-        var window = new StockWindow(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm, kerfMm);
+        var window = new StockWindow(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm, kerfMm, headTrimMm);
 
         ImmutableArray<PlanDefinition> definitions = ReadDefinitions(dto.Definitions);
         ImmutableArray<PlanJob> jobs = ReadJobs(dto.Jobs, definitions, window);
@@ -122,7 +129,7 @@ public static class PlanDocument
 
         return new ExportPlan(
             strategy, format, stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm,
-            definitions, jobs, kerfMm);
+            definitions, jobs, kerfMm, headTrimMm);
     }
 
     private static double ReadGap(double? value, string field)
@@ -368,8 +375,14 @@ public static class PlanDocument
         if (!double.IsFinite(startMm) || startMm < 0)
             throw new InvalidDataException($"{where}: start must be finite and non-negative (got {startMm})");
 
-        if (startMm < window.StartGapMm - ContainmentEpsilonMm)
+        if (startMm < window.EffectiveStartMm - ContainmentEpsilonMm)
         {
+            if (window.HeadTrimMm > 0)
+            {
+                throw new InvalidDataException(FormattableString.Invariant(
+                    $"{where} starts at {startMm:F6} mm, inside the start clearance + head trim zone ({window.EffectiveStartMm:F6} mm = start gap {window.StartGapMm:F6} mm + head trim {window.HeadTrimMm:F6} mm + kerf {window.KerfMm:F6} mm)"));
+            }
+
             throw new InvalidDataException(
                 $"{where} starts at {startMm:F6} mm, inside the start gap " +
                 $"({window.StartGapMm:F6} mm)");
@@ -419,8 +432,13 @@ public static class PlanDocument
         double StartGapMm,
         double InterPartGapMm,
         double RightClampDeadzoneMm,
-        double KerfMm)
+        double KerfMm,
+        double HeadTrimMm = 0)
     {
+        public double HeadTrimConsumedMm => HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0;
+
+        public double EffectiveStartMm => StartGapMm + HeadTrimConsumedMm;
+
         public double UsableEndMm => StockLengthMm - RightClampDeadzoneMm;
     }
 
@@ -442,6 +460,7 @@ public static class PlanDocument
         public double? InterPartGapMm { get; set; }
         public double? RightClampDeadzoneMm { get; set; }
         public double? KerfMm { get; set; }
+        public double? HeadTrimMm { get; set; }
     }
 
     private sealed class DefinitionDto

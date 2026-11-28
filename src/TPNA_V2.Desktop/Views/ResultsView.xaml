@@ -200,6 +200,21 @@
                                    VerticalAlignment="Center"
                                    Margin="6,0,0,0" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,18,4"
+                                Visibility="{Binding HasHeadTrim, Converter={StaticResource BoolToVisibility}}">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource HeadTrimZoneBrush}"
+                                   Stroke="{StaticResource TrackStrokeBrush}"
+                                   StrokeThickness="1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding [Results.LegendHeadTrim], Source={x:Static loc:Loc.Current}}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
                         <Rectangle Width="12"
                                    Height="12"
@@ -713,6 +728,8 @@
                                                            SelectedInstanceId="{Binding SelectedInstanceId}"
                                                            SelectSegmentCommand="{Binding SelectInstanceCommand}"
                                                            StartGapWidth="{Binding StartGapWidth}"
+                                                           HeadTrimX="{Binding HeadTrimX}"
+                                                           HeadTrimWidth="{Binding HeadTrimWidth}"
                                                            RightClampX="{Binding RightClampX}"
                                                            RightClampWidth="{Binding RightClampWidth}"
                                                            RemnantX="{Binding RemnantX}"

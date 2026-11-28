@@ -38,7 +38,8 @@ public sealed record JobDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
     string MaterialKey = MaterialEstimator.DefaultMaterialKey,
-    bool AllowUnlistedProfileFallback = true)
+    bool AllowUnlistedProfileFallback = true,
+    double HeadTrimMm = 0)
 {
     /// <summary>The only schema version this build reads and writes.</summary>
     public const int CurrentVersion = 1;
@@ -67,7 +68,8 @@ public sealed record JobDocument(
         && Objective == other.Objective
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
         && string.Equals(MaterialKey, other.MaterialKey, StringComparison.Ordinal)
-        && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback;
+        && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback
+        && HeadTrimMm.Equals(other.HeadTrimMm);
 
     public override int GetHashCode()
     {
@@ -82,6 +84,7 @@ public sealed record JobDocument(
         hash = unchecked((hash * 31) + InterPartGapMm.GetHashCode());
         hash = unchecked((hash * 31) + RightClampDeadzoneMm.GetHashCode());
         hash = unchecked((hash * 31) + KerfMm.GetHashCode());
+        hash = unchecked((hash * 31) + HeadTrimMm.GetHashCode());
 
         foreach (SavedPartEntry part in Parts.IsDefaultOrEmpty ? ImmutableArray<SavedPartEntry>.Empty : Parts)
         {
@@ -233,6 +236,7 @@ public static class JobFileStore
             double interPartGapMm = ReadNonNegativeDouble(root, "interPartGapMm", defaultValue: 3);
             double rightClampDeadzoneMm = ReadNonNegativeDouble(root, "rightClampDeadzoneMm", defaultValue: 0);
             double kerfMm = ReadNonNegativeDouble(root, "kerfMm", defaultValue: 0);
+            double headTrimMm = ReadNonNegativeDouble(root, "headTrimMm", defaultValue: 0);
 
             string strategy = ReadOptionalString(root, "strategy", defaultValue: "best-fit");
             if (string.IsNullOrWhiteSpace(strategy))
@@ -266,7 +270,8 @@ public static class JobFileStore
                 Objective: objective,
                 ProfileStockRacks: profileStockRacks,
                 MaterialKey: materialKey,
-                AllowUnlistedProfileFallback: allowUnlistedProfileFallback);
+                AllowUnlistedProfileFallback: allowUnlistedProfileFallback,
+                HeadTrimMm: headTrimMm);
         }
     }
 

@@ -232,6 +232,35 @@ public class HtmlReportWriterTests
         });
     }
 
+    [Fact]
+    public void Head_trim_renders_zone_legend_and_adjusted_usable_length_only_when_positive()
+    {
+        WithReport(Build(), (_, htmlNoTrim) =>
+        {
+            Assert.DoesNotContain("zone head-trim", htmlNoTrim);
+            Assert.DoesNotContain("swatch head-trim", htmlNoTrim);
+            Assert.DoesNotContain("head trim:", htmlNoTrim);
+        });
+
+        // 1000 mm bar, start gap 20, head trim 28 + kerf 2 = 30 -> effective start 50, usable 950.
+        var rows = ImmutableArray.Create(new PlacedRow("A#1", "A", 450, 50));
+        var stock = new StockRow(1, rows, WasteMm: 500, CommonCutCount: 0, RemnantMm: 500, StockLengthMm: 1000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 1000, StartGapMm: 20, InterPartGapMm: 3, RightClampDeadzoneMm: 0, "STEP", KerfMm: 2, HeadTrimMm: 28),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport("J1", "RectangularTube 40x40x4", ImmutableArray.Create(stock), ImmutableArray<UnplacedPart>.Empty, 450.0 / 950.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        WithReport(result, (_, htmlTrim) =>
+        {
+            Assert.Contains("head trim: 28 mm (30 mm with kerf)", htmlTrim);
+            Assert.Contains("swatch head-trim", htmlTrim);
+            Assert.Contains("<rect class=\"zone head-trim\" x=\"20\" y=\"8\" width=\"30\"", htmlTrim);
+            Assert.Contains("(950.000 mm usable - 450.000 mm used)", htmlTrim);
+        });
+    }
+
     private static int CountOccurrences(string text, string needle)
     {
         int count = 0;

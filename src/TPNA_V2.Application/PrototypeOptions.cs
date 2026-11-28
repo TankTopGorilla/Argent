@@ -33,11 +33,23 @@ public sealed record PrototypeOptions(
     CutAngleDisplayMode CutAngleDisplay = CutAngleDisplayMode.NormalVsAxis,
     string? DefaultMaterialKey = null,
     bool AllowUnlistedProfileFallback = true,
-    IReadOnlyList<PartRepairSpec>? Repairs = null)
+    IReadOnlyList<PartRepairSpec>? Repairs = null,
+    double HeadTrimMm = 0)
 {
     /// <summary>
     /// Optional per-part profile corrections validated through <see cref="ProfileRepair.TryApply"/>
     /// before the binding gate. Defaults to an empty list when omitted.
     /// </summary>
     public IReadOnlyList<PartRepairSpec> Repairs { get; init; } = Repairs ?? Array.Empty<PartRepairSpec>();
+
+    /// <summary>
+    /// Optional head-trim (end-trim / facing cut) allowance removed from the raw stock start (mm).
+    /// Must be finite and non-negative; when positive, consumes <c>HeadTrimMm + KerfMm</c> at bar start.
+    /// </summary>
+    public double HeadTrimMm { get; init; } = ValidateHeadTrimMm(HeadTrimMm);
+
+    private static double ValidateHeadTrimMm(double value) =>
+        double.IsFinite(value) && value >= 0
+            ? value
+            : throw new ArgumentException("Head trim must be finite and non-negative.", nameof(HeadTrimMm));
 }

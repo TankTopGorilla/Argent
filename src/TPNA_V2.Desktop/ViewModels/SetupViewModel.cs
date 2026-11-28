@@ -58,6 +58,7 @@ public sealed class SetupViewModel : ObservableObject
     private ImportPartsResult? _importedParts;
     private string _outputDirectory;
     private double _startGapMm;
+    private double _headTrimMm;
     private double _interPartGapMm;
     private double _rightClampDeadzoneMm;
     private double _kerfMm;
@@ -109,6 +110,7 @@ public sealed class SetupViewModel : ObservableObject
         _partsDirectory = defaults.PartsDirectory;
         _outputDirectory = defaults.OutputDirectory;
         _startGapMm = defaults.StartGapMm;
+        _headTrimMm = defaults.HeadTrimMm;
         _interPartGapMm = defaults.InterPartGapMm;
         _rightClampDeadzoneMm = defaults.RightClampDeadzoneMm;
         _kerfMm = defaults.KerfMm;
@@ -370,6 +372,20 @@ public sealed class SetupViewModel : ObservableObject
             }
         }
     }
+
+    public double HeadTrimMm
+    {
+        get => _headTrimMm;
+        set
+        {
+            if (SetProperty(ref _headTrimMm, value))
+            {
+                RaiseRunStateChanged();
+            }
+        }
+    }
+
+    private double EffectiveStartMm => StartGapMm + (HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0);
 
     public double InterPartGapMm
     {
@@ -1070,7 +1086,8 @@ public sealed class SetupViewModel : ObservableObject
         MaterialUnitPrice: _materialUnitPrice,
         CurrencySymbol: _currencySymbol,
         Language: _language,
-        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback)
+        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
+        HeadTrimMm: HeadTrimMm)
     {
         RecentJobs = _recentJobs,
     };
@@ -1095,7 +1112,8 @@ public sealed class SetupViewModel : ObservableObject
         Objective: Objective,
         ProfileStockRacks: BuildProfileStockRacks(),
         MaterialKey: _materialKey,
-        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback);
+        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
+        HeadTrimMm: HeadTrimMm);
 
     /// <summary>Loads a saved <see cref="JobDocument"/> into Setup, replacing current fields and parts.</summary>
     public void ApplyJobDocument(JobDocument document)
@@ -1105,6 +1123,7 @@ public sealed class SetupViewModel : ObservableObject
         _partsDirectory = document.PartsDirectory ?? string.Empty;
         _outputDirectory = document.OutputDirectory ?? string.Empty;
         _startGapMm = document.StartGapMm;
+        _headTrimMm = document.HeadTrimMm;
         _interPartGapMm = document.InterPartGapMm;
         _rightClampDeadzoneMm = document.RightClampDeadzoneMm;
         _kerfMm = document.KerfMm;
@@ -1150,6 +1169,7 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(PartsSummary));
         OnPropertyChanged(nameof(StockLengthMm));
         OnPropertyChanged(nameof(StartGapMm));
+        OnPropertyChanged(nameof(HeadTrimMm));
         OnPropertyChanged(nameof(InterPartGapMm));
         OnPropertyChanged(nameof(RightClampDeadzoneMm));
         OnPropertyChanged(nameof(KerfMm));
@@ -1249,7 +1269,8 @@ public sealed class SetupViewModel : ObservableObject
         Objective: Objective,
         ProfileStockRacks: BuildProfileStockRacks(),
         DefaultMaterialKey: DefaultMaterialKey,
-        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback);
+        AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
+        HeadTrimMm: HeadTrimMm);
 
     /// <summary>
     /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length (or
@@ -1296,6 +1317,11 @@ public sealed class SetupViewModel : ObservableObject
             return "Start gap must be a finite number of at least 0 mm.";
         }
 
+        if (!double.IsFinite(HeadTrimMm) || HeadTrimMm < 0)
+        {
+            return "Head trim must be a finite number of at least 0 mm.";
+        }
+
         if (!double.IsFinite(InterPartGapMm) || InterPartGapMm < 0)
         {
             return "Inter-part gap must be a finite number of at least 0 mm.";
@@ -1316,9 +1342,11 @@ public sealed class SetupViewModel : ObservableObject
             return "Remnant minimum must be a finite number of at least 0 mm.";
         }
 
-        if (_allowUnlistedProfileFallback && StartGapMm + RightClampDeadzoneMm >= StockLengthMm)
+        if (_allowUnlistedProfileFallback && EffectiveStartMm + RightClampDeadzoneMm >= StockLengthMm)
         {
-            return "Start gap + right clamp must leave a positive usable span.";
+            return HeadTrimMm > 0
+                ? "Start gap + head trim (+ kerf) + right clamp must leave a positive usable span."
+                : "Start gap + right clamp must leave a positive usable span.";
         }
 
         if (!StrategyCatalog.All.Any(option => string.Equals(option.Key, Strategy, StringComparison.OrdinalIgnoreCase)))
@@ -1355,11 +1383,15 @@ public sealed class SetupViewModel : ObservableObject
                         "must be a finite number greater than 0.";
                 }
 
-                if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
+                if (EffectiveStartMm + RightClampDeadzoneMm >= row.LengthMm)
                 {
-                    return string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"Start gap + right clamp leaves no usable span on row {number} ({row.LengthMm:0.###} mm bar).");
+                    return HeadTrimMm > 0
+                        ? string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Start gap + head trim (+ kerf) + right clamp leaves no usable span on row {number} ({row.LengthMm:0.###} mm bar).")
+                        : string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Start gap + right clamp leaves no usable span on row {number} ({row.LengthMm:0.###} mm bar).");
                 }
 
                 if (!row.IsUnlimited && row.Count < 1)
@@ -1398,11 +1430,15 @@ public sealed class SetupViewModel : ObservableObject
                     $"Stock length (row {number}) must be a finite number greater than 0.");
             }
 
-            if (StartGapMm + RightClampDeadzoneMm >= row.LengthMm)
+            if (EffectiveStartMm + RightClampDeadzoneMm >= row.LengthMm)
             {
-                return string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Start gap + right clamp leaves no usable span on stock row {number} ({row.LengthMm:0.###} mm bar).");
+                return HeadTrimMm > 0
+                    ? string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Start gap + head trim (+ kerf) + right clamp leaves no usable span on stock row {number} ({row.LengthMm:0.###} mm bar).")
+                    : string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Start gap + right clamp leaves no usable span on stock row {number} ({row.LengthMm:0.###} mm bar).");
             }
 
             if (!row.IsUnlimited && row.Count < 1)
