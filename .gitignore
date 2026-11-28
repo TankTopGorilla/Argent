@@ -49,6 +49,9 @@ selftest/
 # Headless end-to-end smoke run output (<repo>/smoke/smoke.txt)
 smoke/
 
+# Local agent plans and scratch notes
+.hermes/
+
 # CAD deliberately kept OUT of the baseline (re-review to add later):
 # - SolidWorks authoring sources/assemblies: owner originals, not part of the
 #   approved fixture set (validation runs only on the STEP/IGES fixtures).
