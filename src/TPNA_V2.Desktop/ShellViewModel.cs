@@ -28,6 +28,7 @@ public sealed class ShellViewModel : ObservableObject
     private object _current;
     private ResultsViewModel _results;
     private ExportViewModel _export;
+    private string? _lastPreviewDirectory;
 
     public ShellViewModel(
         Func<string?> pickFolder,
@@ -185,6 +186,7 @@ public sealed class ShellViewModel : ObservableObject
     {
         Setup.IsRunning = false;
         Setup.RecordCompletedRun(result.TotalStocks);
+        _lastPreviewDirectory = Setup.OutputDirectory;
         Results = CreateResults(result, Setup.OutputDirectory);
         Export = CreateExport(result);
         Preview.Refresh();
@@ -310,8 +312,8 @@ public sealed class ShellViewModel : ObservableObject
         IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks,
         CancellationToken cancellationToken)
     {
-        string planPath = Path.Combine(outputDirectory, "plan.json");
-        return await ExportService.RunAsync(
+        string planPath = ResolveExportPlanPath(outputDirectory, Results.Result, Setup.OutputDirectory);
+        ExportRunResult exported = await ExportService.RunAsync(
             planPath,
             outputDirectory,
             WorkerPathResolver.Resolve(null),
@@ -320,6 +322,42 @@ public sealed class ShellViewModel : ObservableObject
             emitPreviewMesh: Setup.PreviewMesh,
             frameConvention: frameConvention,
             selectedStocks: selectedStocks).ConfigureAwait(false);
+
+        if (Setup.PreviewMesh)
+        {
+            _lastPreviewDirectory = outputDirectory;
+        }
+
+        return exported;
+    }
+
+    internal static string ResolveExportPlanPath(
+        string outputDirectory,
+        PrototypeResult? currentResult,
+        string? setupOutputDirectory)
+    {
+        string targetPlanPath = Path.Combine(outputDirectory, "plan.json");
+        if (File.Exists(targetPlanPath))
+        {
+            return targetPlanPath;
+        }
+
+        if (currentResult is not null)
+        {
+            WriteRunOutputs(currentResult, outputDirectory);
+            return targetPlanPath;
+        }
+
+        if (!string.IsNullOrWhiteSpace(setupOutputDirectory))
+        {
+            string setupPlanPath = Path.Combine(setupOutputDirectory, "plan.json");
+            if (File.Exists(setupPlanPath))
+            {
+                return setupPlanPath;
+            }
+        }
+
+        return targetPlanPath;
     }
 
     private async Task GeneratePreviewOnDemandAsync(CancellationToken cancellationToken)
@@ -343,6 +381,8 @@ public sealed class ShellViewModel : ObservableObject
             TimeSpan.FromMinutes(10),
             cancellationToken,
             emitPreviewMesh: true).ConfigureAwait(false);
+
+        _lastPreviewDirectory = outputDirectory;
     }
 
     /// <summary>
@@ -351,9 +391,23 @@ public sealed class ShellViewModel : ObservableObject
     /// reported rather than replaced by the last picture.
     /// </summary>
     private PreviewViewModel CreatePreview() => new(
-        () => PreviewMeshJson.Read(Path.Combine(Setup.OutputDirectory, PreviewMeshFormat.FileName)),
+        () => PreviewMeshJson.Read(ResolvePreviewMeshPath()),
         () => Results.Result,
         _generatePreview);
+
+    private string ResolvePreviewMeshPath()
+    {
+        if (!string.IsNullOrWhiteSpace(_lastPreviewDirectory))
+        {
+            string lastPath = Path.Combine(_lastPreviewDirectory, PreviewMeshFormat.FileName);
+            if (File.Exists(lastPath))
+            {
+                return lastPath;
+            }
+        }
+
+        return Path.Combine(Setup.OutputDirectory, PreviewMeshFormat.FileName);
+    }
 
     private ResultsViewModel CreateResults(PrototypeResult? result, string? outputDirectory) => new(
         result,

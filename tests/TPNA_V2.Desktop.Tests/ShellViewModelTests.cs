@@ -490,6 +490,51 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.True(runVm.HasError);
     }
 
+    [Fact]
+    public void ResolveExportPlanPath_materializes_plan_into_new_empty_folder_when_run_result_is_in_memory()
+    {
+        string chosenExportDir = Path.Combine(_directory, "fresh-export-folder");
+        PrototypeResult result = ResultsFixture.Create();
+
+        string resolvedPlan = ShellViewModel.ResolveExportPlanPath(
+            chosenExportDir,
+            result,
+            setupOutputDirectory: Path.Combine(_directory, "setup-out"));
+
+        string expectedPlanPath = Path.Combine(chosenExportDir, "plan.json");
+        Assert.Equal(expectedPlanPath, resolvedPlan);
+        Assert.True(File.Exists(expectedPlanPath), "Exporting to a new folder after a run must materialize plan.json there.");
+        Assert.True(File.Exists(Path.Combine(chosenExportDir, "report.md")));
+    }
+
+    [Fact]
+    public void ResolveExportPlanPath_falls_back_to_setup_plan_when_no_in_memory_result_exists_and_reports_missing_otherwise()
+    {
+        string setupOutDir = Path.Combine(_directory, "setup-out-with-plan");
+        string emptyChosenDir = Path.Combine(_directory, "chosen-empty");
+        Directory.CreateDirectory(emptyChosenDir);
+
+        ShellViewModel.WriteRunOutputs(ResultsFixture.Create(), setupOutDir);
+        string setupPlanPath = Path.Combine(setupOutDir, "plan.json");
+
+        string resolvedFromSetup = ShellViewModel.ResolveExportPlanPath(
+            emptyChosenDir,
+            currentResult: null,
+            setupOutputDirectory: setupOutDir);
+
+        Assert.Equal(setupPlanPath, resolvedFromSetup);
+        Assert.False(File.Exists(Path.Combine(emptyChosenDir, "plan.json")));
+
+        string missingSetupDir = Path.Combine(_directory, "setup-out-missing");
+        string unresolved = ShellViewModel.ResolveExportPlanPath(
+            emptyChosenDir,
+            currentResult: null,
+            setupOutputDirectory: missingSetupDir);
+
+        Assert.Equal(Path.Combine(emptyChosenDir, "plan.json"), unresolved);
+        Assert.False(File.Exists(unresolved));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))
