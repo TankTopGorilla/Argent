@@ -758,28 +758,41 @@ public static class BarSequencer
         if (!settings.AllowCommonCuts)
             return false;
 
-        // Compute merged right material span when AllowCommonCuts is true.
-        double mergedCursor = builder[0].StartMm + builder[0].LengthMm;
+        // Compute exact merged right material span when AllowCommonCuts is true.
+        double prevMergedStart = builder[0].StartMm;
+        double mergedCursor = prevMergedStart + builder[0].LengthMm;
+        double maxMergedRightMaterial = mergedCursor + partStates[bestParts[0]][bestOrients[0]].RightOvershootMm;
         for (int pos = 1; pos < n; pos++)
         {
             OrientationState prevState = partStates[bestParts[pos - 1]][bestOrients[pos - 1]];
             OrientationState currState = partStates[bestParts[pos]][bestOrients[pos]];
             TransitionEdge edge = EvaluateEdge(prevState, currState, settings);
-            double candidateStart = mergedCursor + edge.SeparationMm;
+            double reqAdv = EndProfileMath.RequiredProfileAdvance(prevState.RightProfile, currState.LeftProfile);
+            double conservativeSep = Math.Max(settings.SeparationMm, reqAdv + settings.SeparationMm);
+            double effectiveSep = edge.IsMated && edge.SeparationMm <= conservativeSep + LengthMath.EpsilonMm
+                ? edge.SeparationMm
+                : conservativeSep;
+
+            double candidateStart = mergedCursor + effectiveSep;
+            if (candidateStart < prevMergedStart)
+                return false;
             if (candidateStart + currState.LeftClearanceMm < settings.EffectiveStartMm - LengthMath.EpsilonMm)
                 return false;
+
+            prevMergedStart = candidateStart;
             mergedCursor = candidateStart + builder[pos].LengthMm;
+            double rightMat = mergedCursor + currState.RightOvershootMm;
+            if (rightMat > maxMergedRightMaterial)
+                maxMergedRightMaterial = rightMat;
         }
 
-        if (!LengthMath.LessEquals(mergedCursor + lastState.RightOvershootMm, rightClampStartMm))
+        if (!LengthMath.LessEquals(maxMergedRightMaterial, rightClampStartMm))
             return false;
 
-        // Use merged stations minus nothing? Wait: CommonCutMerger asserts input separation >= kerfMm.
-        // If unmerged conservative span exceeded rightClampStartMm ONLY because common cuts saved space,
-        // clamp spacing at edge.SeparationMm for mated boundaries EXCEPT CommonCutMerger handles that
-        // automatically if we pass separation >= kerfMm? No, if miter overlap is negative, SeparationMm < kerfMm!
-        // Therefore, for that rare case, place at exact merged stations directly or start unmerged only when fitting!
-        // Since TubePlan already fit all parts unmerged in arrival order, conservative stations ALWAYS fit!
-        return false;
+        // Return conservative pre-merge stations (every separation >= SeparationMm >= KerfMm)
+        // so CommonCutMerger.Merge compacts all mated boundaries cleanly inside
+        // [EffectiveStartMm, rightClampStartMm].
+        reflowed = builder.MoveToImmutable();
+        return true;
     }
 }

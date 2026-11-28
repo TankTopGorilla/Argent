@@ -104,8 +104,23 @@ public static class Nester
         int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm,
         CommonCutPair? CommonCut, bool IsReversed = false, double RollDegrees = 0);
 
-    /// <summary>One open bar: its fit state plus the length of the bar it was cut from.</summary>
-    private readonly record struct AllocatedTube(TubePlan Plan, double StockLengthMm);
+    /// <summary>One open bar: its fit state, stock length, and the inventory batch index it came from.</summary>
+    private readonly record struct AllocatedTube(TubePlan Plan, double StockLengthMm, int BatchIndex);
+
+    /// <summary>Mutable bar state used during cross-bar common-cut compaction.</summary>
+    private sealed class CompactedBar
+    {
+        public AllocatedTube Tube { get; set; }
+        public ImmutableArray<MergeSlot> Slots { get; set; }
+
+        public CompactedBar(AllocatedTube tube, ImmutableArray<MergeSlot> slots)
+        {
+            Tube = tube;
+            Slots = slots;
+        }
+
+        public double UsedSpanMm => ComputeUsedSpan(Slots);
+    }
 
     private static NestOutcome RunJob(
         Job job,
@@ -115,7 +130,7 @@ public static class Nester
     {
         var tubes = new List<AllocatedTube>();
         var placements = new List<PlanSlot>();
-        var unplaced = ImmutableArray.CreateBuilder<UnplacedPart>();
+        var unplaced = new List<UnplacedPart>();
 
         // What the rack still has, per declared batch. int.MaxValue stays MaxValue: an unlimited
         // batch is never counted down to a shortage.
@@ -209,9 +224,524 @@ public static class Nester
                         updated.RollDegrees);
                 }
             }
+
+            if (job.Settings.AllowCommonCuts)
+            {
+                CompactAcrossBars(job, tubes, placements, unplaced, remaining, ends, sequencerEnds);
+            }
         }
 
-        return Build(job, tubes, placements, unplaced.ToImmutable());
+        return Build(job, tubes, placements, unplaced.ToImmutableArray());
+    }
+
+    /// <summary>
+    /// Deterministic common-cut-aware cross-bar compaction post-pass (runs strictly when
+    /// <see cref="JobSettings.AllowCommonCuts"/> is true):
+    /// <list type="bullet">
+    /// <item><b>Pass A (Unplaced rescue):</b> attempts to rescue unplaced parts onto existing bars using shared-cut savings.</item>
+    /// <item><b>Pass B (Whole-bar elimination):</b> attempts atomic relocation of every part from low-utilization/tail bars onto surviving bars, crediting freed rack supply.</item>
+    /// <item><b>Pass C (Shortest-feasible rack downsizing):</b> swaps surviving bars onto strictly shorter available stock batches when their merged layout fits.</item>
+    /// </list>
+    /// </summary>
+    private static void CompactAcrossBars(
+        Job job,
+        List<AllocatedTube> tubes,
+        List<PlanSlot> placements,
+        List<UnplacedPart> unplaced,
+        int[] remaining,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+    {
+        var bars = new List<CompactedBar>(tubes.Count);
+        for (int t = 0; t < tubes.Count; t++)
+        {
+            ImmutableArray<MergeSlot> barSlots = placements
+                .Where(p => p.TubeIndex == t)
+                .OrderBy(p => p.StartMm)
+                .Select(p => new MergeSlot(p.InstanceId, p.StartMm, p.LengthMm, p.CommonCut, p.IsReversed, 0, p.RollDegrees))
+                .ToImmutableArray();
+            if (barSlots.Length > 0)
+            {
+                bars.Add(new CompactedBar(tubes[t], barSlots));
+            }
+        }
+
+        if (bars.Count == 0)
+            return;
+
+        // Pass A: Rescue unplaced parts onto existing bars using common-cut savings.
+        RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds);
+
+        // Pass B: Eliminate whole bars by atomically relocating all parts onto surviving bars.
+        bool anyBarEliminated = EliminateWholeBars(job, bars, remaining, ends, sequencerEnds);
+
+        // If Pass B freed rack bars while unplaced parts still remain, try opening freed bars
+        // and rescuing any remaining unplaced parts onto them.
+        if (anyBarEliminated && unplaced.Count > 0)
+        {
+            TryPlaceUnplacedIntoFreedStock(job, bars, unplaced, remaining, ends, sequencerEnds);
+            RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds);
+        }
+
+        // Pass C: Downsize surviving bars onto the shortest feasible available stock batch.
+        DownsizeBarsToShorterBatches(job, bars, remaining, ends, sequencerEnds);
+
+        // Rebuild tubes and placements from surviving compacted bars.
+        tubes.Clear();
+        placements.Clear();
+        for (int t = 0; t < bars.Count; t++)
+        {
+            tubes.Add(bars[t].Tube);
+            foreach (MergeSlot slot in bars[t].Slots)
+            {
+                placements.Add(new PlanSlot(
+                    t,
+                    slot.InstanceId,
+                    slot.StartMm,
+                    slot.LengthMm,
+                    slot.CommonCut,
+                    slot.IsReversed,
+                    slot.RollDegrees));
+            }
+        }
+    }
+
+    private static void RescueUnplacedOntoExistingBars(
+        Job job,
+        List<CompactedBar> bars,
+        List<UnplacedPart> unplaced,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+    {
+        if (unplaced.Count == 0 || bars.Count == 0)
+            return;
+
+        bool rescuedAny;
+        do
+        {
+            rescuedAny = false;
+            int[] candidateOrder = Enumerable.Range(0, unplaced.Count)
+                .OrderByDescending(i => unplaced[i].LengthMm)
+                .ThenBy(i => unplaced[i].InstanceId.Value, StringComparer.Ordinal)
+                .ToArray();
+
+            foreach (int uIdx in candidateOrder)
+            {
+                UnplacedPart candidate = unplaced[uIdx];
+                int bestBar = -1;
+                ImmutableArray<MergeSlot> bestMerged = default;
+                (double DeltaUsed, double Leftover, int BarIndex) bestScore = default;
+
+                for (int b = 0; b < bars.Count; b++)
+                {
+                    var parts = new List<(PartInstanceId InstanceId, double LengthMm)>(bars[b].Slots.Length + 1);
+                    foreach (MergeSlot s in bars[b].Slots)
+                        parts.Add((s.InstanceId, s.LengthMm));
+                    parts.Add((candidate.InstanceId, candidate.LengthMm));
+
+                    if (!TrySequenceAndMergeBar(
+                            parts, bars[b].Tube.StockLengthMm, job, ends, sequencerEnds,
+                            out ImmutableArray<MergeSlot> merged, out double usedSpan))
+                    {
+                        continue;
+                    }
+
+                    double deltaUsed = Math.Round(usedSpan - bars[b].UsedSpanMm, 6);
+                    double leftover = Math.Round(
+                        Math.Max(0, job.Settings.UsableLengthFor(bars[b].Tube.StockLengthMm) - usedSpan), 6);
+                    var score = (deltaUsed, leftover, b);
+
+                    if (bestBar < 0 || score.CompareTo(bestScore) < 0)
+                    {
+                        bestBar = b;
+                        bestMerged = merged;
+                        bestScore = score;
+                    }
+                }
+
+                if (bestBar >= 0)
+                {
+                    bars[bestBar].Slots = bestMerged;
+                    unplaced.RemoveAt(uIdx);
+                    rescuedAny = true;
+                    break;
+                }
+            }
+        }
+        while (rescuedAny && unplaced.Count > 0);
+    }
+
+    private static bool EliminateWholeBars(
+        Job job,
+        List<CompactedBar> bars,
+        int[] remaining,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+    {
+        bool anyEliminatedOverall = false;
+        if (bars.Count < 2)
+            return false;
+
+        bool eliminatedAny;
+        do
+        {
+            eliminatedAny = false;
+            int[] candidateOrder = Enumerable.Range(0, bars.Count)
+                .OrderBy(i =>
+                {
+                    double usable = job.Settings.UsableLengthFor(bars[i].Tube.StockLengthMm);
+                    return usable > 0 ? Math.Round(bars[i].UsedSpanMm / usable, 6) : 1.0;
+                })
+                .ThenByDescending(i => bars[i].Tube.StockLengthMm)
+                .ThenByDescending(i => i)
+                .ToArray();
+
+            foreach (int c in candidateOrder)
+            {
+                var partsToRelocate = bars[c].Slots
+                    .Select(s => (s.InstanceId, s.LengthMm))
+                    .OrderByDescending(p => p.LengthMm)
+                    .ThenBy(p => p.InstanceId.Value, StringComparer.Ordinal)
+                    .ToList();
+
+                var tentative = new Dictionary<int, ImmutableArray<MergeSlot>>();
+                bool allRelocated = true;
+
+                foreach ((PartInstanceId partId, double partLen) in partsToRelocate)
+                {
+                    int bestTarget = -1;
+                    ImmutableArray<MergeSlot> bestMerged = default;
+                    (double DeltaUsed, double Leftover, int BarIndex) bestScore = default;
+
+                    for (int t = 0; t < bars.Count; t++)
+                    {
+                        if (t == c) continue;
+
+                        ImmutableArray<MergeSlot> targetSlots = tentative.TryGetValue(t, out ImmutableArray<MergeSlot> updated)
+                            ? updated
+                            : bars[t].Slots;
+
+                        var parts = new List<(PartInstanceId InstanceId, double LengthMm)>(targetSlots.Length + 1);
+                        foreach (MergeSlot s in targetSlots)
+                            parts.Add((s.InstanceId, s.LengthMm));
+                        parts.Add((partId, partLen));
+
+                        if (!TrySequenceAndMergeBar(
+                                parts, bars[t].Tube.StockLengthMm, job, ends, sequencerEnds,
+                                out ImmutableArray<MergeSlot> merged, out double usedSpan))
+                        {
+                            continue;
+                        }
+
+                        double oldUsed = ComputeUsedSpan(targetSlots);
+                        double deltaUsed = Math.Round(usedSpan - oldUsed, 6);
+                        double leftover = Math.Round(
+                            Math.Max(0, job.Settings.UsableLengthFor(bars[t].Tube.StockLengthMm) - usedSpan), 6);
+                        var score = (deltaUsed, leftover, t);
+
+                        if (bestTarget < 0 || score.CompareTo(bestScore) < 0)
+                        {
+                            bestTarget = t;
+                            bestMerged = merged;
+                            bestScore = score;
+                        }
+                    }
+
+                    if (bestTarget < 0)
+                    {
+                        allRelocated = false;
+                        break;
+                    }
+
+                    tentative[bestTarget] = bestMerged;
+                }
+
+                if (!allRelocated)
+                    continue;
+
+                // Atomic commit: update all target bars, credit freed batch, and drop emptied bar.
+                foreach (KeyValuePair<int, ImmutableArray<MergeSlot>> kvp in tentative)
+                {
+                    bars[kvp.Key].Slots = kvp.Value;
+                }
+
+                int freedBatch = bars[c].Tube.BatchIndex;
+                if (remaining[freedBatch] != int.MaxValue)
+                    remaining[freedBatch]++;
+
+                bars.RemoveAt(c);
+                eliminatedAny = true;
+                anyEliminatedOverall = true;
+                break;
+            }
+        }
+        while (eliminatedAny && bars.Count >= 2);
+
+        return anyEliminatedOverall;
+    }
+
+    private static void TryPlaceUnplacedIntoFreedStock(
+        Job job,
+        List<CompactedBar> bars,
+        List<UnplacedPart> unplaced,
+        int[] remaining,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+    {
+        bool openedAny;
+        do
+        {
+            openedAny = false;
+            int[] candidateOrder = Enumerable.Range(0, unplaced.Count)
+                .OrderByDescending(i => unplaced[i].LengthMm)
+                .ThenBy(i => unplaced[i].InstanceId.Value, StringComparer.Ordinal)
+                .ToArray();
+
+            foreach (int uIdx in candidateOrder)
+            {
+                UnplacedPart candidate = unplaced[uIdx];
+                if (!TryOpenStock(job, remaining, candidate.LengthMm, out int batch, out AllocatedTube tube, out _, out _))
+                    continue;
+
+                var singlePart = new[] { (candidate.InstanceId, candidate.LengthMm) };
+                if (!TrySequenceAndMergeBar(
+                        singlePart, tube.StockLengthMm, job, ends, sequencerEnds,
+                        out ImmutableArray<MergeSlot> merged, out _))
+                {
+                    continue;
+                }
+
+                if (remaining[batch] != int.MaxValue)
+                    remaining[batch]--;
+
+                bars.Add(new CompactedBar(tube, merged));
+                unplaced.RemoveAt(uIdx);
+                openedAny = true;
+                break;
+            }
+        }
+        while (openedAny && unplaced.Count > 0);
+    }
+
+    private static void DownsizeBarsToShorterBatches(
+        Job job,
+        List<CompactedBar> bars,
+        int[] remaining,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+    {
+        StockInventory inventory = job.Settings.Inventory;
+        if (inventory.Batches.Length <= 1 || bars.Count == 0)
+            return;
+
+        int[] batchesByLength = Enumerable.Range(0, inventory.Batches.Length)
+            .OrderBy(i => inventory.Batches[i].LengthMm)
+            .ThenBy(i => i)
+            .ToArray();
+
+        bool downsizedAny;
+        do
+        {
+            downsizedAny = false;
+            int[] barOrder = Enumerable.Range(0, bars.Count)
+                .OrderBy(i => Math.Round(bars[i].UsedSpanMm, 6))
+                .ThenByDescending(i => bars[i].Tube.StockLengthMm)
+                .ThenBy(i => i)
+                .ToArray();
+
+            foreach (int b in barOrder)
+            {
+                double currentLength = bars[b].Tube.StockLengthMm;
+                int currentBatch = bars[b].Tube.BatchIndex;
+                var parts = bars[b].Slots
+                    .Select(s => (s.InstanceId, s.LengthMm))
+                    .ToList();
+
+                foreach (int candBatch in batchesByLength)
+                {
+                    double candLength = inventory.Batches[candBatch].LengthMm;
+                    if (candLength >= currentLength - LengthMath.EpsilonMm)
+                        break;
+
+                    if (remaining[candBatch] <= 0)
+                        continue;
+
+                    if (!TryNewTube(job.Settings, candLength, out TubePlan candPlan))
+                        continue;
+
+                    if (!TrySequenceAndMergeBar(
+                            parts, candLength, job, ends, sequencerEnds,
+                            out ImmutableArray<MergeSlot> merged, out _))
+                    {
+                        continue;
+                    }
+
+                    if (remaining[currentBatch] != int.MaxValue)
+                        remaining[currentBatch]++;
+                    if (remaining[candBatch] != int.MaxValue)
+                        remaining[candBatch]--;
+
+                    bars[b].Tube = new AllocatedTube(candPlan, candLength, candBatch);
+                    bars[b].Slots = merged;
+                    downsizedAny = true;
+                    break;
+                }
+
+                if (downsizedAny)
+                    break;
+            }
+        }
+        while (downsizedAny);
+    }
+
+    private static bool TrySequenceAndMergeBar(
+        IReadOnlyList<(PartInstanceId InstanceId, double LengthMm)> parts,
+        double stockLengthMm,
+        Job job,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        out ImmutableArray<MergeSlot> mergedSlots,
+        out double usedSpanMm)
+    {
+        mergedSlots = ImmutableArray<MergeSlot>.Empty;
+        usedSpanMm = 0;
+
+        if (parts.Count == 0)
+            return false;
+
+        JobSettings settings = job.Settings;
+        double rightClampStartMm = settings.RightClampStartFor(stockLengthMm);
+        if (!double.IsFinite(rightClampStartMm) || rightClampStartMm <= settings.EffectiveStartMm)
+            return false;
+
+        var arrival = new MergeSlot[parts.Count];
+        double cursor = 0;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            (PartInstanceId id, double len) = parts[i];
+            var info = ends[id];
+            double startMm;
+            if (i == 0)
+            {
+                double leftClearance = EndProfileMath.LeftStockClearance(info.LeftProfile);
+                startMm = Math.Max(settings.EffectiveStartMm, settings.EffectiveStartMm - leftClearance);
+            }
+            else
+            {
+                var prevInfo = ends[parts[i - 1].InstanceId];
+                double reqAdv = EndProfileMath.RequiredProfileAdvance(prevInfo.RightProfile, info.LeftProfile);
+                double sep = Math.Max(settings.SeparationMm, reqAdv + settings.SeparationMm);
+                startMm = cursor + sep;
+            }
+
+            arrival[i] = new MergeSlot(id, startMm, len, null, IsReversed: false, ProfileAdvanceMm: 0, RollDegrees: 0);
+            cursor = startMm + len;
+        }
+
+        ImmutableArray<BarSequencer.SequencedBarSlot> sequenced = BarSequencer.Sequence(
+            arrival, stockLengthMm, settings, job.CrossSection, sequencerEnds);
+
+        MergeSlot[] mergeInput = sequenced
+            .Select(s => new MergeSlot(s.InstanceId, s.StartMm, s.LengthMm, null, s.IsReversed, 0, s.RollDegrees))
+            .ToArray();
+
+        ImmutableArray<MergeSlot> candidate = settings.AllowCommonCuts && mergeInput.Length >= 2
+            ? CommonCutMerger.Merge(mergeInput, ends, settings.KerfMm, settings.EffectiveStartMm)
+            : mergeInput.ToImmutableArray();
+
+        if (!IsBarPlacementValid(candidate, stockLengthMm, settings, ends))
+            return false;
+
+        mergedSlots = candidate;
+        usedSpanMm = ComputeUsedSpan(candidate);
+        return true;
+    }
+
+    private static bool IsBarPlacementValid(
+        ImmutableArray<MergeSlot> slots,
+        double stockLengthMm,
+        JobSettings settings,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
+    {
+        if (slots.IsDefaultOrEmpty)
+            return false;
+
+        double rightClampStartMm = settings.RightClampStartFor(stockLengthMm);
+        double previousEnd = double.NegativeInfinity;
+        EndCut? previousRightCut = null;
+        EndProfile previousRightProfile = EndProfile.Constant;
+
+        for (int i = 0; i < slots.Length; i++)
+        {
+            MergeSlot slot = slots[i];
+            if (!double.IsFinite(slot.StartMm) || slot.StartMm < 0)
+                return false;
+
+            if (i > 0 && slot.StartMm < slots[i - 1].StartMm)
+                return false;
+
+            var info = ends[slot.InstanceId];
+            (EndCut effectiveLeftCut, EndCut effectiveRightCut, EndProfile effectiveLeftProfile, EndProfile effectiveRightProfile) =
+                EndProfileMath.TransformEnds(
+                    info.Left, info.Right,
+                    info.LeftProfile, info.RightProfile,
+                    slot.IsReversed, slot.RollDegrees);
+
+            double leftMaterial = slot.StartMm + EndProfileMath.LeftStockClearance(effectiveLeftProfile);
+            if (leftMaterial < settings.EffectiveStartMm - LengthMath.EpsilonMm)
+                return false;
+
+            double rightMaterial = slot.StartMm + slot.LengthMm + EndProfileMath.RightStockOvershoot(effectiveRightProfile);
+            if (!LengthMath.LessEquals(rightMaterial, rightClampStartMm))
+                return false;
+
+            if (i > 0)
+            {
+                double actual = slot.StartMm - previousEnd;
+                double profileAdvance = EndProfileMath.RequiredProfileAdvance(previousRightProfile, effectiveLeftProfile);
+                double required = profileAdvance + (slot.CommonCut is not null ? settings.KerfMm : settings.SeparationMm);
+                if (!LengthMath.GreaterEquals(actual, required))
+                    return false;
+            }
+
+            if (slot.CommonCut is CommonCutPair pair)
+            {
+                if (i == 0
+                    || slots[i - 1].InstanceId != pair.PartnerId
+                    || pair.ThisEnd != PartEnd.Left
+                    || pair.PartnerEnd != PartEnd.Right
+                    || previousRightCut is null)
+                {
+                    return false;
+                }
+
+                bool compatible =
+                    (previousRightCut is SquareEndCut && effectiveLeftCut is SquareEndCut)
+                    || EndProfileMath.TryCheckSharedCutMating(
+                        previousRightCut, previousRightProfile,
+                        effectiveLeftCut, effectiveLeftProfile,
+                        settings.KerfMm).CanMate;
+                if (!compatible)
+                    return false;
+            }
+
+            previousRightCut = effectiveRightCut;
+            previousRightProfile = effectiveRightProfile;
+            previousEnd = slot.StartMm + slot.LengthMm;
+        }
+
+        return true;
+    }
+
+    private static double ComputeUsedSpan(ImmutableArray<MergeSlot> slots)
+    {
+        if (slots.IsDefaultOrEmpty)
+            return 0;
+
+        double used = slots[0].LengthMm;
+        for (int i = 1; i < slots.Length; i++)
+            used += slots[i].LengthMm + (slots[i].StartMm - (slots[i - 1].StartMm + slots[i - 1].LengthMm));
+        return used;
     }
 
     /// <summary>
@@ -258,7 +788,7 @@ public static class Nester
                 continue;
 
             openedBatch = batch;
-            tube = new AllocatedTube(plan, inventory.Batches[batch].LengthMm);
+            tube = new AllocatedTube(plan, inventory.Batches[batch].LengthMm, batch);
             startMm = start;
             return true;
         }
