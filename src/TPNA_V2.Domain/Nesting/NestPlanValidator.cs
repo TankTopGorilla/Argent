@@ -52,6 +52,7 @@ public static class NestPlanValidator
 
             List<Placement> ordered = stock.Placements.OrderBy(p => p.StartXMm).ToList();
             double previousEnd = double.NegativeInfinity;
+            EndCut? previousRightCut = null;
             EndProfile previousRightProfile = EndProfile.Constant;
 
             for (int i = 0; i < ordered.Count; i++)
@@ -71,7 +72,7 @@ public static class NestPlanValidator
 
                 double length = definition.LengthMm!.Value;
                 double start = placement.StartXMm;
-                (_, _, EndProfile effectiveLeftProfile, EndProfile effectiveRightProfile) =
+                (EndCut effectiveLeftCut, EndCut effectiveRightCut, EndProfile effectiveLeftProfile, EndProfile effectiveRightProfile) =
                     EndProfileMath.TransformEnds(
                         definition.LeftEnd,
                         definition.RightEnd,
@@ -102,6 +103,7 @@ public static class NestPlanValidator
                         $"{rightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
                 }
 
+                string? boundaryProfileProblem = null;
                 if (i > 0)
                 {
                     double actual = start - previousEnd;
@@ -110,7 +112,6 @@ public static class NestPlanValidator
                     // surface as a violation (the plan is uncertifiable), never as an exception
                     // escaping the validator.
                     double profileAdvance = 0;
-                    string? profileProblem = null;
                     try
                     {
                         profileAdvance = EndProfileMath.RequiredProfileAdvance(
@@ -119,14 +120,14 @@ public static class NestPlanValidator
                     }
                     catch (ArgumentException ex)
                     {
-                        profileProblem = ex.Message;
+                        boundaryProfileProblem = ex.Message;
                     }
 
-                    if (profileProblem is not null)
+                    if (boundaryProfileProblem is not null)
                     {
                         violations.Add(
                             $"stock {stock.Index}: '{placement.InstanceId}' cannot be certified against " +
-                            $"'{ordered[i - 1].InstanceId}' — {profileProblem}");
+                            $"'{ordered[i - 1].InstanceId}' — {boundaryProfileProblem}");
                     }
                     else
                     {
@@ -164,8 +165,25 @@ public static class NestPlanValidator
                             $"stock {stock.Index}: '{placement.InstanceId}' shared cut must record " +
                             "ThisEnd = Left and PartnerEnd = Right");
                     }
+                    else if (previousRightCut is not null && boundaryProfileProblem is null)
+                    {
+                        bool compatible =
+                            (previousRightCut is SquareEndCut && effectiveLeftCut is SquareEndCut)
+                            || EndProfileMath.TryCheckSharedCutMating(
+                                previousRightCut, previousRightProfile,
+                                effectiveLeftCut, effectiveLeftProfile,
+                                job.Settings.KerfMm).CanMate;
+
+                        if (!compatible)
+                        {
+                            violations.Add(
+                                $"stock {stock.Index}: '{placement.InstanceId}' records a shared cut with " +
+                                $"'{pair.PartnerId}' but the facing ends are not compatible for a shared cut");
+                        }
+                    }
                 }
 
+                previousRightCut = effectiveRightCut;
                 previousRightProfile = effectiveRightProfile;
                 previousEnd = start + length;
             }

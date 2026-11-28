@@ -441,8 +441,8 @@ public static class SolidMeasurement
         Phase2ADiag.Count("ends.faces", endFaces);
         Phase2ADiag.Count("ends.nearEndFacesTried", endCandidates);
         double[]? outerRadii = ToSupportRadii(sectionOuterWidths);
-        return (ClassifyEnd(facesA, axis, outerRadii, tMin, isLeftEnd: true),
-                ClassifyEnd(facesB, axis, outerRadii, tMax, isLeftEnd: false));
+        return (ClassifyEnd(solid, facesA, axis, outerRadii, tMin, isLeftEnd: true),
+                ClassifyEnd(solid, facesB, axis, outerRadii, tMax, isLeftEnd: false));
     }
 
     /// <summary>
@@ -540,6 +540,7 @@ public static class SolidMeasurement
     /// boundary; the caller then leaves the profile UNMEASURED rather than filling a guess.</para>
     /// </summary>
     private static bool TryBuildBoundaryProfile(
+        Shape solid,
         List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)> faces,
         (double X, double Y, double Z) axis,
         double datumMm,
@@ -560,51 +561,73 @@ public static class SolidMeasurement
         }
 
         var (u, v) = SectionBasis(axis);
-        const int PerEdge = 32;
+        var (uMin, uMax) = Stations(solid, u);
+        var (vMin, vMax) = Stations(solid, v);
+        double centerU = 0.5 * (uMin + uMax);
+        double centerV = 0.5 * (vMin + vMax);
+
+        const int EdgeSampleCount = 360;
         int patches = 0, evaluated = 0;
 
+        void RecordPoint(double px, double py, double pz)
+        {
+            double x = (px * u.X + py * u.Y + pz * u.Z) - centerU;
+            double y = (px * v.X + py * v.Y + pz * v.Z) - centerV;
+            if ((x * x + y * y) < 1e-6)
+                return;
+
+            double t = px * axis.X + py * axis.Y + pz * axis.Z;
+            if (!double.IsFinite(t))
+                return;
+
+            int bin = (int)Math.Round(Math.Atan2(y, x) / (2 * Math.PI) * count);
+            bin = ((bin % count) + count) % count;
+
+            if (t < lo[bin]) lo[bin] = t;
+            if (t > hi[bin]) hi[bin] = t;
+            evaluated++;
+        }
+
+        // Sample ONLY the trimmed cut faces (dense boundary curves + trimmed triangulation
+        // vertices). Evaluating the untrimmed UV bounding box via EvaluateFace(u, v) visits
+        // phantom points inside the hollow bore and outside the outer wall, flattening curved
+        // saddle profiles into near-constant disks.
+        var edgePts = new List<(double X, double Y, double Z)>(EdgeSampleCount + 8);
         foreach (var face in faces)
         {
             if (face.Face is not Shape shape) continue;
-            FaceSurfaceSnapshot snap;
-            try { snap = shape.GetFaceSurfaceSnapshot(); }
-            catch (Exception ex) when (ex is not NativeEnvironmentException) { continue; }
 
-            double u0 = snap.FirstUParameter, u1 = snap.LastUParameter;
-            double v0 = snap.FirstVParameter, v1 = snap.LastVParameter;
-            if (!double.IsFinite(u0) || !double.IsFinite(u1) ||
-                !double.IsFinite(v0) || !double.IsFinite(v1) ||
-                Math.Abs(u1 - u0) < 1e-12 || Math.Abs(v1 - v0) < 1e-12)
+            int before = evaluated;
+            foreach (Shape vertex in shape.GetSubShapes(ShapeKind.Vertex))
             {
-                continue;
+                var p = VertexPoint(vertex);
+                RecordPoint(p.X, p.Y, p.Z);
             }
 
-            patches++;
-            for (int i = 0; i <= PerEdge; i++)
+            foreach (Shape edge in shape.GetSubShapes(ShapeKind.Edge))
             {
-                double uu = u0 + (u1 - u0) * i / PerEdge;
-                for (int j = 0; j <= PerEdge; j++)
-                {
-                    double vv = v0 + (v1 - v0) * j / PerEdge;
-                    SurfaceEvaluation eval;
-                    try { eval = shape.EvaluateFace(uu, vv); }
-                    catch (Exception ex) when (ex is not NativeEnvironmentException) { continue; }
-
-                    var pt = (eval.Point.X, eval.Point.Y, eval.Point.Z);
-                    double t = pt.X * axis.X + pt.Y * axis.Y + pt.Z * axis.Z;
-                    double x = pt.X * u.X + pt.Y * u.Y + pt.Z * u.Z;
-                    double y = pt.X * v.X + pt.Y * v.Y + pt.Z * v.Z;
-                    int bin = (int)Math.Round(Math.Atan2(y, x) / (2 * Math.PI) * count);
-                    bin = ((bin % count) + count) % count;
-
-                    if (t < lo[bin]) lo[bin] = t;
-                    if (t > hi[bin]) hi[bin] = t;
-                    evaluated++;
-                }
+                edgePts.Clear();
+                EdgeSamples(edge, EdgeSampleCount, edgePts);
+                foreach (var p in edgePts)
+                    RecordPoint(p.X, p.Y, p.Z);
             }
+
+            try
+            {
+                MeshSnapshot mesh = shape.CreateMesh(0.25, 0.2);
+                foreach (MeshVertex mv in mesh.Vertices)
+                    RecordPoint(mv.X, mv.Y, mv.Z);
+            }
+            catch (Exception ex) when (ex is not NativeEnvironmentException)
+            {
+                // Boundary edge samples above remain valid if meshing declines a sliver face.
+            }
+
+            if (evaluated > before)
+                patches++;
         }
 
-        if (patches == 0 || evaluated < 4 * count)
+        if (patches == 0 || evaluated < count)
         {
             failure = $"curved cut end: {patches} patch(es) sampled, {evaluated} surface point(s) — " +
                       "too little boundary evidence (profile UNMEASURED)";
@@ -612,6 +635,7 @@ public static class SolidMeasurement
         }
 
         var result = new double[count];
+        var hasBin = new bool[count];
         int holes = 0;
         for (int i = 0; i < count; i++)
         {
@@ -622,6 +646,7 @@ public static class SolidMeasurement
                 continue;
             }
 
+            hasBin[i] = true;
             // Left end: material boundary is the nearest material to the start datum (min station).
             // Right end: the furthest material (max station). Both relative to their own datum.
             if (isLeftEnd)
@@ -643,10 +668,10 @@ public static class SolidMeasurement
 
             for (int i = 0; i < count; i++)
             {
-                if (result[i] != 0 || (double.IsFinite(lo[i]) || double.IsFinite(hi[i]))) continue;
+                if (hasBin[i]) continue;
                 int a = i, b = i;
-                while (result[((a - 1) + count) % count] == 0 && (a > i - count)) a--;
-                while (result[(b + 1) % count] == 0 && (b < i + count)) b++;
+                while (!hasBin[((a - 1) + count) % count] && (a > i - count)) a--;
+                while (!hasBin[(b + 1) % count] && (b < i + count)) b++;
                 double va = result[((a - 1) + count) % count];
                 double vb = result[(b + 1) % count];
                 result[i] = 0.5 * (va + vb);
@@ -658,6 +683,7 @@ public static class SolidMeasurement
     }
 
     private static EndObservation ClassifyEnd(
+        Shape solid,
         List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)> faces,
         (double X, double Y, double Z) axis,
         double[]? outerRadii,
@@ -691,7 +717,7 @@ public static class SolidMeasurement
             // The whole END is sampled (every admitted cut face), not one cluster: the cope's
             // saddle is split into two normal clusters, and a single patch covers only half the
             // circumference (1089 points = one face), which failed closed at 1 patch.
-            if (TryBuildBoundaryProfile(allCutFaces, axis, datumMm, isLeftEnd,
+            if (TryBuildBoundaryProfile(solid, allCutFaces, axis, datumMm, isLeftEnd,
                                         out double[]? boundarySamples, out string? boundaryFailure))
             {
                 return new EndObservation("COMPLEX", null, boundaryRegions,

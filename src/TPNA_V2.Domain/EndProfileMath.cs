@@ -104,6 +104,12 @@ public static class EndProfileMath
 
     /// <summary>Maximum allowed perimeter flatness error between two facing miter planes (mm).</summary>
     public const double MiterFlatnessToleranceMm = 0.5;
+
+    /// <summary>Maximum allowed perimeter flatness error between two facing complementary cope/saddle profiles (mm).</summary>
+    public const double CopeFlatnessToleranceMm = 0.5;
+
+    /// <summary>Required sample count for a measured 360-bin <c>BOUNDARY</c> cope/saddle profile.</summary>
+    public const int ExpectedProfileSamples = 360;
     /// <summary>
     /// Profile offset below which a difference between two facing ends is treated as measurement
     /// resolution rather than a protrusion (mm). A saw trim removes material, so residue this small
@@ -289,6 +295,106 @@ public static class EndProfileMath
     }
 
     /// <summary>
+    /// Checks whether two facing <see cref="ComplexEndCut"/> ends (copes / saddles) have
+    /// complementary measured 360-sample <c>BOUNDARY</c> profiles across the whole perimeter and
+    /// can therefore share a single radial cut of width <paramref name="kerfMm"/>.
+    ///
+    /// <para>Requires both cuts to be <see cref="ComplexEndCut"/>, both profiles non-constant with
+    /// exactly <see cref="ExpectedProfileSamples"/> (360) measured samples (so unmeasured or
+    /// constant complex ends are strictly rejected), and
+    /// <c>flatness = max(d) - min(d) &lt;= CopeFlatnessToleranceMm</c> where
+    /// <c>d[i] = leftNeighbourRightProfile.At(i) - rightNeighbourLeftProfile.At(i)</c>. When
+    /// complementary, <c>ProfileAdvanceMm = max(d)</c> (typically negative, recovering the
+    /// interlocked cope reach with zero protrusion at every θ) and <c>AxialKerfMm = kerfMm</c>.</para>
+    /// </summary>
+    public static MiterMatingResult TryCheckCopeMating(
+        EndCut leftNeighbourRightCut,
+        EndProfile leftNeighbourRightProfile,
+        EndCut rightNeighbourLeftCut,
+        EndProfile rightNeighbourLeftProfile,
+        double kerfMm)
+    {
+        ArgumentNullException.ThrowIfNull(leftNeighbourRightCut);
+        ArgumentNullException.ThrowIfNull(leftNeighbourRightProfile);
+        ArgumentNullException.ThrowIfNull(rightNeighbourLeftCut);
+        ArgumentNullException.ThrowIfNull(rightNeighbourLeftProfile);
+        if (!double.IsFinite(kerfMm) || kerfMm < 0)
+            throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
+
+        if (leftNeighbourRightCut is not ComplexEndCut
+            || rightNeighbourLeftCut is not ComplexEndCut)
+        {
+            return new MiterMatingResult(false, 0, 0, double.PositiveInfinity);
+        }
+
+        if (leftNeighbourRightProfile.IsConstant
+            || rightNeighbourLeftProfile.IsConstant
+            || leftNeighbourRightProfile.Count != ExpectedProfileSamples
+            || rightNeighbourLeftProfile.Count != ExpectedProfileSamples)
+        {
+            return new MiterMatingResult(false, 0, 0, double.PositiveInfinity);
+        }
+
+        int count = leftNeighbourRightProfile.Count;
+        double minD = double.PositiveInfinity;
+        double maxD = double.NegativeInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            double d = leftNeighbourRightProfile.At(i) - rightNeighbourLeftProfile.At(i);
+            if (d < minD) minD = d;
+            if (d > maxD) maxD = d;
+        }
+
+        double flatness = maxD - minD;
+        if (!double.IsFinite(flatness) || flatness > CopeFlatnessToleranceMm)
+        {
+            return new MiterMatingResult(false, 0, 0, flatness);
+        }
+
+        double profileAdvance = maxD > 0 && maxD < ResolutionMm ? 0 : maxD;
+        return new MiterMatingResult(true, profileAdvance, kerfMm, flatness);
+    }
+
+    /// <summary>
+    /// Unified shared-cut mating check for non-square facing ends: dispatches planar miter/miter
+    /// pairs to <see cref="TryCheckMiterMating"/> and measured cope/saddle pairs to
+    /// <see cref="TryCheckCopeMating"/>. Rejects mismatched end kinds (e.g. square+cope or
+    /// miter+cope) and unmeasured/constant profiles.
+    /// </summary>
+    public static MiterMatingResult TryCheckSharedCutMating(
+        EndCut leftNeighbourRightCut,
+        EndProfile leftNeighbourRightProfile,
+        EndCut rightNeighbourLeftCut,
+        EndProfile rightNeighbourLeftProfile,
+        double kerfMm)
+    {
+        ArgumentNullException.ThrowIfNull(leftNeighbourRightCut);
+        ArgumentNullException.ThrowIfNull(leftNeighbourRightProfile);
+        ArgumentNullException.ThrowIfNull(rightNeighbourLeftCut);
+        ArgumentNullException.ThrowIfNull(rightNeighbourLeftProfile);
+        if (!double.IsFinite(kerfMm) || kerfMm < 0)
+            throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
+
+        if (leftNeighbourRightCut is SimpleEndCut && rightNeighbourLeftCut is SimpleEndCut)
+        {
+            return TryCheckMiterMating(
+                leftNeighbourRightCut, leftNeighbourRightProfile,
+                rightNeighbourLeftCut, rightNeighbourLeftProfile,
+                kerfMm);
+        }
+
+        if (leftNeighbourRightCut is ComplexEndCut && rightNeighbourLeftCut is ComplexEndCut)
+        {
+            return TryCheckCopeMating(
+                leftNeighbourRightCut, leftNeighbourRightProfile,
+                rightNeighbourLeftCut, rightNeighbourLeftProfile,
+                kerfMm);
+        }
+
+        return new MiterMatingResult(false, 0, 0, double.PositiveInfinity);
+    }
+
+    /// <summary>
     /// Returns the legal rigid orientations inside the canonical stock frame for
     /// <paramref name="identity"/>, ordered by increasing shop-floor effort (identity, Z-flip,
     /// roll, roll+Z-flip).
@@ -418,8 +524,7 @@ public static class EndProfileMath
     /// Searches <paramref name="candidateRightOrientations"/> for an orientation of the right-hand
     /// part that mates its effective Left end flush with
     /// (<paramref name="leftNeighbourEffectiveRightCut"/>, <paramref name="leftNeighbourEffectiveRightProfile"/>).
-    /// Prefers lower flatness error, breaking flatness ties (within 1e-3 mm) by lowest shop-floor
-    /// effort rank.
+    /// Prefers lowest shop-floor effort rank, breaking ties by lowest flatness error.
     /// </summary>
     public static MiterMatingSearchResult FindBestMiterMating(
         EndCut leftNeighbourEffectiveRightCut,
@@ -429,7 +534,80 @@ public static class EndProfileMath
         EndCut rightRawRightCut,
         EndProfile rightRawRightProfile,
         IReadOnlyList<PartAxialOrientation> candidateRightOrientations,
-        double kerfMm)
+        double kerfMm) =>
+        FindBestMating(
+            leftNeighbourEffectiveRightCut,
+            leftNeighbourEffectiveRightProfile,
+            rightRawLeftCut,
+            rightRawLeftProfile,
+            rightRawRightCut,
+            rightRawRightProfile,
+            candidateRightOrientations,
+            kerfMm,
+            TryCheckMiterMating);
+
+    /// <summary>
+    /// Searches <paramref name="candidateRightOrientations"/> for an orientation of the right-hand
+    /// part that mates its effective Left <see cref="ComplexEndCut"/> end complementarily with
+    /// (<paramref name="leftNeighbourEffectiveRightCut"/>, <paramref name="leftNeighbourEffectiveRightProfile"/>).
+    /// Prefers lowest shop-floor effort rank, breaking ties by lowest flatness error.
+    /// </summary>
+    public static MiterMatingSearchResult FindBestCopeMating(
+        EndCut leftNeighbourEffectiveRightCut,
+        EndProfile leftNeighbourEffectiveRightProfile,
+        EndCut rightRawLeftCut,
+        EndProfile rightRawLeftProfile,
+        EndCut rightRawRightCut,
+        EndProfile rightRawRightProfile,
+        IReadOnlyList<PartAxialOrientation> candidateRightOrientations,
+        double kerfMm) =>
+        FindBestMating(
+            leftNeighbourEffectiveRightCut,
+            leftNeighbourEffectiveRightProfile,
+            rightRawLeftCut,
+            rightRawLeftProfile,
+            rightRawRightCut,
+            rightRawRightProfile,
+            candidateRightOrientations,
+            kerfMm,
+            TryCheckCopeMating);
+
+    /// <summary>
+    /// Searches <paramref name="candidateRightOrientations"/> for an orientation of the right-hand
+    /// part that mates its effective Left end with
+    /// (<paramref name="leftNeighbourEffectiveRightCut"/>, <paramref name="leftNeighbourEffectiveRightProfile"/>)
+    /// under either miter/miter or complementary cope/cope mating.
+    /// </summary>
+    public static MiterMatingSearchResult FindBestSharedCutMating(
+        EndCut leftNeighbourEffectiveRightCut,
+        EndProfile leftNeighbourEffectiveRightProfile,
+        EndCut rightRawLeftCut,
+        EndProfile rightRawLeftProfile,
+        EndCut rightRawRightCut,
+        EndProfile rightRawRightProfile,
+        IReadOnlyList<PartAxialOrientation> candidateRightOrientations,
+        double kerfMm) =>
+        FindBestMating(
+            leftNeighbourEffectiveRightCut,
+            leftNeighbourEffectiveRightProfile,
+            rightRawLeftCut,
+            rightRawLeftProfile,
+            rightRawRightCut,
+            rightRawRightProfile,
+            candidateRightOrientations,
+            kerfMm,
+            TryCheckSharedCutMating);
+
+    private static MiterMatingSearchResult FindBestMating(
+        EndCut leftNeighbourEffectiveRightCut,
+        EndProfile leftNeighbourEffectiveRightProfile,
+        EndCut rightRawLeftCut,
+        EndProfile rightRawLeftProfile,
+        EndCut rightRawRightCut,
+        EndProfile rightRawRightProfile,
+        IReadOnlyList<PartAxialOrientation> candidateRightOrientations,
+        double kerfMm,
+        Func<EndCut, EndProfile, EndCut, EndProfile, double, MiterMatingResult> checker)
     {
         ArgumentNullException.ThrowIfNull(leftNeighbourEffectiveRightCut);
         ArgumentNullException.ThrowIfNull(leftNeighbourEffectiveRightProfile);
@@ -438,19 +616,32 @@ public static class EndProfileMath
         ArgumentNullException.ThrowIfNull(rightRawRightCut);
         ArgumentNullException.ThrowIfNull(rightRawRightProfile);
         ArgumentNullException.ThrowIfNull(candidateRightOrientations);
+        if (!double.IsFinite(kerfMm) || kerfMm < 0)
+            throw new ArgumentException("Kerf must be finite and non-negative.", nameof(kerfMm));
 
         MiterMatingResult bestMating = new(false, 0, 0, double.PositiveInfinity);
         PartAxialOrientation bestOrientation = PartAxialOrientation.Identity;
         int bestPenalty = int.MaxValue;
 
+        if (leftNeighbourEffectiveRightProfile.IsConstant)
+            return new MiterMatingSearchResult(bestMating, bestOrientation);
+
         foreach (PartAxialOrientation orientation in candidateRightOrientations)
         {
+            EndCut candidateFacingCut = orientation.IsReversed ? rightRawRightCut : rightRawLeftCut;
+            if (candidateFacingCut.Kind != leftNeighbourEffectiveRightCut.Kind)
+                continue;
+
+            EndProfile candidateFacingRaw = orientation.IsReversed ? rightRawRightProfile : rightRawLeftProfile;
+            if (candidateFacingRaw.IsConstant)
+                continue;
+
             (EndCut effLeftCut, _, EndProfile effLeftProfile, _) = TransformEnds(
                 rightRawLeftCut, rightRawRightCut,
                 rightRawLeftProfile, rightRawRightProfile,
                 orientation.IsReversed, orientation.RollDegrees);
 
-            MiterMatingResult result = TryCheckMiterMating(
+            MiterMatingResult result = checker(
                 leftNeighbourEffectiveRightCut, leftNeighbourEffectiveRightProfile,
                 effLeftCut, effLeftProfile, kerfMm);
 

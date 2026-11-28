@@ -8,6 +8,7 @@ namespace TPNA_V2.Cli.Tests;
 /// Drives the real entry point: `Main` is internal (not private) so the command surface can be
 /// tested without reflection. Console redirection is process-wide, so every case is serialised.
 /// </summary>
+[Collection("RecognitionCache")]
 public class ProgramTests
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);

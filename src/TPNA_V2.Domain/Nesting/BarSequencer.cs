@@ -8,8 +8,8 @@ namespace TPNA_V2.Domain;
 /// section-legal axial roll) to maximize:
 /// <list type="number">
 /// <item>Square cut at station 0 (avoiding an angled trim cut against the raw mill bar end);</item>
-/// <item>Count of shared / matching adjacent boundaries (<c>Square↔Square</c> and parallel miter pairs);</item>
-/// <item>Recovered miter overlap (mm);</item>
+/// <item>Count of shared / matching adjacent boundaries (<c>Square↔Square</c>, parallel miter pairs, and complementary measured cope/saddle pairs);</item>
+/// <item>Recovered miter/cope overlap (mm);</item>
 /// <item>Square cut at the trailing bar end (leaving a square remnant face);</item>
 /// <item>Minimal flips and axial rolls, breaking remaining ties by original arrival order.</item>
 /// </list>
@@ -247,26 +247,47 @@ public static class BarSequencer
         EndProfile rawRightProfile,
         HashSet<int> rollAngles)
     {
-        if (targetCut is not SimpleEndCut || targetProfile.IsConstant)
+        if (targetProfile.IsConstant)
             return;
 
-        if (rawLeftCut is SimpleEndCut && !rawLeftProfile.IsConstant)
+        bool isMiter = targetCut is SimpleEndCut;
+        bool isCope = targetCut is ComplexEndCut && targetProfile.Count == EndProfileMath.ExpectedProfileSamples;
+        if (!isMiter && !isCope)
+            return;
+
+        double toleranceMm = isMiter
+            ? EndProfileMath.MiterFlatnessToleranceMm
+            : EndProfileMath.CopeFlatnessToleranceMm;
+
+        bool leftCompatible = isMiter
+            ? rawLeftCut is SimpleEndCut && !rawLeftProfile.IsConstant
+            : rawLeftCut is ComplexEndCut
+              && !rawLeftProfile.IsConstant
+              && rawLeftProfile.Count == EndProfileMath.ExpectedProfileSamples;
+
+        if (leftCompatible)
         {
-            int bestUnflipped = FindBestCyclicRoll(targetProfile, rawLeftProfile);
+            int bestUnflipped = FindBestCyclicRoll(targetProfile, rawLeftProfile, toleranceMm);
             if (bestUnflipped >= 0)
                 rollAngles.Add(bestUnflipped);
         }
 
-        if (rawRightCut is SimpleEndCut && !rawRightProfile.IsConstant)
+        bool rightCompatible = isMiter
+            ? rawRightCut is SimpleEndCut && !rawRightProfile.IsConstant
+            : rawRightCut is ComplexEndCut
+              && !rawRightProfile.IsConstant
+              && rawRightProfile.Count == EndProfileMath.ExpectedProfileSamples;
+
+        if (rightCompatible)
         {
             EndProfile revRight = EndProfileMath.ReverseAxial(rawRightProfile);
-            int bestFlipped = FindBestCyclicRoll(targetProfile, revRight);
+            int bestFlipped = FindBestCyclicRoll(targetProfile, revRight, toleranceMm);
             if (bestFlipped >= 0)
                 rollAngles.Add((360 - bestFlipped) % 360);
         }
     }
 
-    private static int FindBestCyclicRoll(EndProfile targetRight, EndProfile sourceLeft)
+    private static int FindBestCyclicRoll(EndProfile targetRight, EndProfile sourceLeft, double toleranceMm)
     {
         int count = targetRight.Count;
         if (sourceLeft.Count != count || count == 0)
@@ -293,7 +314,7 @@ public static class BarSequencer
             }
         }
 
-        return bestFlatness <= EndProfileMath.MiterFlatnessToleranceMm
+        return bestFlatness <= toleranceMm
             ? (int)Math.Round(bestShift * 360.0 / count) % 360
             : -1;
     }
@@ -314,7 +335,7 @@ public static class BarSequencer
                 SeparationMm: settings.AllowCommonCuts ? settings.KerfMm : unmergedSep);
         }
 
-        MiterMatingResult mating = EndProfileMath.TryCheckMiterMating(
+        MiterMatingResult mating = EndProfileMath.TryCheckSharedCutMating(
             leftState.RightCut, leftState.RightProfile,
             rightState.LeftCut, rightState.LeftProfile,
             settings.KerfMm);

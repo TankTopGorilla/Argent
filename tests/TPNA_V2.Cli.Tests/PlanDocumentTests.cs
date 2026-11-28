@@ -14,6 +14,7 @@ namespace TPNA_V2.Cli.Tests;
 /// (or any plan whose placements cannot be trusted) with a message an operator can act on.
 /// Every test writes its own temp plan — nothing here depends on <c>out/</c>.
 /// </summary>
+[Collection("RecognitionCache")]
 public class PlanDocumentTests
 {
     private static readonly string SourceA = Path.GetFullPath(Path.Combine("parts", "A.step"));

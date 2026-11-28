@@ -536,7 +536,7 @@ public static class Nester
 
         ImmutableArray<string> warnings = ImmutableArray.Create(
             "kerf is modelled as separation gap + kerf; stock ends are assumed square (no end trim)",
-            "shared cuts support square/square and parallel miter/miter facing ends; cope shared cuts are not modelled",
+            "shared cuts support square/square, parallel miter/miter, and complementary measured cope/saddle facing ends; unmeasured or non-complementary copes remain separate",
             "stock-frame transforms are nominal: the part-local CAD frame is not established");
 
         return NestOutcome.Success(result, unplaced, warnings);

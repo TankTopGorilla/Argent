@@ -19,11 +19,12 @@ public readonly record struct MergeSlot(
 
 /// <summary>
 /// Deterministic common-cut pass over one stock's ordered placements. A boundary is merged when
-/// facing ends are both <see cref="SquareEndCut"/> (separation drops to one kerf) or when both
-/// facing ends are parallel <see cref="SimpleEndCut"/> miters verified across the full perimeter
-/// by <see cref="EndProfileMath.TryCheckMiterMating"/> (optionally flipping the right-hand part
-/// 180° about +Z when <c>AllowFlip</c> permits). No search is rerun; recovered space is left as
-/// leftover/remnant.
+/// facing ends are both <see cref="SquareEndCut"/> (separation drops to one kerf), when both
+/// facing ends are parallel <see cref="SimpleEndCut"/> miters, or when both facing ends are
+/// complementary measured <see cref="ComplexEndCut"/> copes/saddles verified across the full
+/// perimeter by <see cref="EndProfileMath.TryCheckSharedCutMating"/> (optionally flipping or
+/// rolling the right-hand part within legal orientations). No search is rerun; recovered space is
+/// left as leftover/remnant.
 /// </summary>
 public static class CommonCutMerger
 {
@@ -182,10 +183,10 @@ public static class CommonCutMerger
             double preMergeRightBound = originalStarts[i] + result[i].LengthMm
                                         + EndProfileMath.RightStockOvershoot(currRightProfile);
 
-            // 2. Try incoming orientation first for parallel miter/miter mating.
-            MiterMatingResult incomingMating = EndProfileMath.TryCheckMiterMating(
+            // 2. Try incoming orientation first for parallel miter/miter or complementary cope/cope mating.
+            MiterMatingResult incomingMating = EndProfileMath.TryCheckSharedCutMating(
                 prevRightCut, prevRightProfile, currLeftCut, currLeftProfile, kerfMm);
-            if (TryAcceptMiterMerge(
+            if (TryAcceptSharedCutMerge(
                     incomingMating,
                     originalStarts[i],
                     separation,
@@ -217,11 +218,32 @@ public static class CommonCutMerger
             bool mergedViaSearch = false;
             if (currInfo.AllowedOrientations is { Count: > 0 } allowed
                 && !incomingOrientation.IsReversed
-                && incomingOrientation.NormalizedRollDegrees == 0)
+                && incomingOrientation.NormalizedRollDegrees == 0
+                && (prevRightCut is SimpleEndCut or ComplexEndCut)
+                && !prevRightProfile.IsConstant)
             {
+                double origRightBound = originalStarts[i] + result[i].LengthMm
+                                        + EndProfileMath.RightStockOvershoot(currInfo.RightProfile);
+
+                bool hasBest = false;
+                PartAxialOrientation bestCandidate = default;
+                MiterMatingResult bestMating = default;
+                double bestShift = shift;
+                double bestStart = 0;
+                int bestPenalty = int.MaxValue;
+
                 foreach (PartAxialOrientation candidate in allowed)
                 {
                     if (!candidate.IsReversed && candidate.NormalizedRollDegrees == 0)
+                        continue;
+
+                    int penalty = candidate.EffortPenalty;
+                    if (hasBest && penalty > bestPenalty)
+                        continue;
+
+                    EndCut rawFacingCut = candidate.IsReversed ? currInfo.Right : currInfo.Left;
+                    EndProfile rawFacingProfile = candidate.IsReversed ? currInfo.RightProfile : currInfo.LeftProfile;
+                    if (rawFacingCut.Kind != prevRightCut.Kind || rawFacingProfile.IsConstant)
                         continue;
 
                     (EndCut candLeftCut, _, EndProfile candLeftProfile, EndProfile candRightProfile) =
@@ -230,10 +252,10 @@ public static class CommonCutMerger
                             currInfo.LeftProfile, currInfo.RightProfile,
                             candidate.IsReversed, candidate.RollDegrees);
 
-                    MiterMatingResult mating = EndProfileMath.TryCheckMiterMating(
+                    MiterMatingResult mating = EndProfileMath.TryCheckSharedCutMating(
                         prevRightCut, prevRightProfile, candLeftCut, candLeftProfile, kerfMm);
 
-                    if (!TryAcceptMiterMerge(
+                    if (!TryAcceptSharedCutMerge(
                             mating,
                             originalStarts[i],
                             separation,
@@ -246,24 +268,36 @@ public static class CommonCutMerger
                         continue;
                     }
 
-                    double origRightBound = originalStarts[i] + result[i].LengthMm
-                                            + EndProfileMath.RightStockOvershoot(currInfo.RightProfile);
                     double candRightBound = candStart + result[i].LengthMm
                                             + EndProfileMath.RightStockOvershoot(candRightProfile);
                     if (candRightBound > origRightBound + LengthMath.EpsilonMm)
                         continue;
 
-                    shift = candShift;
+                    if (!hasBest
+                        || penalty < bestPenalty
+                        || (penalty == bestPenalty && mating.FlatnessErrorMm < bestMating.FlatnessErrorMm - 1e-6))
+                    {
+                        hasBest = true;
+                        bestCandidate = candidate;
+                        bestMating = mating;
+                        bestShift = candShift;
+                        bestStart = candStart;
+                        bestPenalty = penalty;
+                    }
+                }
+
+                if (hasBest)
+                {
+                    shift = bestShift;
                     result[i] = result[i] with
                     {
-                        StartMm = candStart,
+                        StartMm = bestStart,
                         CommonCut = new CommonCutPair(result[i - 1].InstanceId, PartEnd.Left, PartEnd.Right),
-                        IsReversed = candidate.IsReversed,
-                        RollDegrees = candidate.NormalizedRollDegrees,
-                        ProfileAdvanceMm = mating.ProfileAdvanceMm,
+                        IsReversed = bestCandidate.IsReversed,
+                        RollDegrees = bestCandidate.NormalizedRollDegrees,
+                        ProfileAdvanceMm = bestMating.ProfileAdvanceMm,
                     };
                     mergedViaSearch = true;
-                    break;
                 }
             }
 
@@ -276,7 +310,7 @@ public static class CommonCutMerger
         return result.ToImmutableArray();
     }
 
-    private static bool TryAcceptMiterMerge(
+    private static bool TryAcceptSharedCutMerge(
         MiterMatingResult mating,
         double originalStartMm,
         double originalSeparationMm,
