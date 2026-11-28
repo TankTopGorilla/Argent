@@ -358,6 +358,36 @@ public class OpenProfileFacingRuleTests
         Assert.False(string.IsNullOrWhiteSpace(unknownWhy));
     }
 
+    [Fact]
+    public void An_IBeam_orients_flanges_horizontal_for_both_wide_flange_HEA_and_narrow_flange_IPE()
+    {
+        // Wide-flange HE100A (B=100 > H=96): flanges run along longAxis (short+ and short- are full),
+        // mouths on long+ and long- measure 16/96 = 0.1667.
+        Assert.True(OpenProfileFacingRule.TryThinDirectionAngleDeg(
+            OpenProfileFamily.IBeam, 1.0, 0.0, 1.0000, 1.0000, 0.1667, 0.1667,
+            out double heaAngle, out string? heaRefusal));
+        Assert.Null(heaRefusal);
+        // Short axis of (1, 0) is (0, 1) -> +90 deg so flange normals map to ±Z.
+        Assert.Equal(90.0, heaAngle, 9);
+
+        // Narrow-flange IPE200 (H=200 > B=100): flanges run along shortAxis (long+ and long- are full),
+        // mouths on short+ and short- measure 17/200 = 0.0850.
+        Assert.True(OpenProfileFacingRule.TryThinDirectionAngleDeg(
+            OpenProfileFamily.IBeam, 1.0, 0.0, 0.0850, 0.0850, 1.0000, 1.0000,
+            out double ipeAngle, out string? ipeRefusal));
+        Assert.Null(ipeRefusal);
+        // Long axis of (1, 0) is (1, 0) -> 0 deg so flange normals map to ±Z.
+        Assert.Equal(0.0, ipeAngle, 9);
+
+        // Negative controls for IBeam: adjacent full sides (angle), 3 full sides (channel), shallow notch (> 0.50).
+        Assert.False(OpenProfileFacingRule.TryThinDirectionAngleDeg(
+            OpenProfileFamily.IBeam, 1.0, 0.0, 1.0, 0.02, 1.0, 0.02, out _, out _));
+        Assert.False(OpenProfileFacingRule.TryThinDirectionAngleDeg(
+            OpenProfileFamily.IBeam, 1.0, 0.0, 1.0, 0.05, 1.0, 1.0, out _, out _));
+        Assert.False(OpenProfileFacingRule.TryThinDirectionAngleDeg(
+            OpenProfileFamily.IBeam, 1.0, 0.0, 1.0, 1.0, 0.70, 0.70, out _, out _));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /// <summary><c>StockFrameBuilder.Build</c>'s own arithmetic: direction = cos(angle)*u + sin(angle)*v.</summary>

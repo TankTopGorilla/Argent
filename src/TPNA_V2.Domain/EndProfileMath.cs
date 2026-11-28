@@ -313,6 +313,7 @@ public static class EndProfileMath
         {
             SectionShape.Angle => ChiralOrientations,
             SectionShape.Channel => ChannelOrientations,
+            SectionShape.IBeam => RectangularOrientations,
             SectionShape.RoundPipe => RoundOrientations,
             SectionShape.RectangularTube when dimensions is TubeProfileDimensions tube &&
                 Math.Abs((double)(tube.WidthMm - tube.HeightMm)) <= SquareAspectToleranceMm => SquareOrientations,

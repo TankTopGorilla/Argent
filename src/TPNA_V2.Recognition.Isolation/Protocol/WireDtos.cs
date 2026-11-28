@@ -113,7 +113,7 @@ public sealed record SectionWireDto(
 /// that, and relaxing those fields would let a malformed tube payload through as well.</para>
 /// </summary>
 public sealed record OpenSectionWireDto(
-    /// <summary>"CHANNEL" | "ANGLE".</summary>
+    /// <summary>"CHANNEL" | "ANGLE" | "IBEAM".</summary>
     string Family,
     double HeightMm,
     double WidthMm,

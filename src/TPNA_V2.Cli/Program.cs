@@ -385,8 +385,10 @@ internal static class Program
                 SectionShape.Channel,
             "angle" or "l-angle" or "langle" =>
                 SectionShape.Angle,
+            "ibeam" or "i-beam" or "hbeam" or "h-beam" or "ipe" or "hea" or "heb" =>
+                SectionShape.IBeam,
             _ => throw new ArgumentException(
-                $"--repair for '{partId}' has unknown shape '{raw}'; expected RectangularTube, SigmaProfile, RoundPipe, Channel, or Angle"),
+                $"--repair for '{partId}' has unknown shape '{raw}'; expected RectangularTube, SigmaProfile, RoundPipe, Channel, Angle, or IBeam"),
         };
 
     private static ProfileDimensions ParseRepairDimsShorthand(string partId, SectionShape? shape, string dimsRaw)
@@ -452,7 +454,7 @@ internal static class Program
             return new PipeProfileDimensions(od, wall);
         }
 
-        if (hasOpenKey || shape is SectionShape.Channel or SectionShape.Angle)
+        if (hasOpenKey || shape is SectionShape.Channel or SectionShape.Angle or SectionShape.IBeam)
         {
             foreach (string disallowed in new[] { "od", "wall" })
             {
@@ -470,10 +472,10 @@ internal static class Program
                     $"--repair for '{partId}' Angle profiles have no web thickness; omit 'web'");
             }
 
-            if (shape == SectionShape.Channel && !fields.ContainsKey("web"))
+            if (shape is SectionShape.Channel or SectionShape.IBeam && !fields.ContainsKey("web"))
             {
                 throw new ArgumentException(
-                    $"--repair for '{partId}' Channel profiles require web=<mm>");
+                    $"--repair for '{partId}' {shape} profiles require web=<mm>");
             }
 
             decimal height = ParseRequiredPositiveDecimal(partId, fields, "height");
@@ -673,6 +675,7 @@ internal static class Program
                                        --qty <stem>=0 SKIPS that part.
               --repair <spec>          profile correction for one part, repeatable. Syntax:
                                        <stem>:<key>=<value>[,...] with reason=<text> and shape=<family>
+                                       (RectangularTube|SigmaProfile|RoundPipe|Channel|Angle|IBeam)
                                        and/or dimensions (dims=<W>x<H>x<wall> | dims=<OD>x<wall>, or
                                        width/height/wall, od/wall, height/width/flange/[web]/[taper]/clear-span).
                                        Validated against the measured solid within 0.05 mm.

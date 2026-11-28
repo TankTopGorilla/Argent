@@ -118,6 +118,17 @@ public static partial class MaterialEstimator
 
         string trimmed = crossSection.Trim();
 
+        Match ibeam = IBeamPattern().Match(trimmed);
+        if (ibeam.Success
+            && TryParsePositive(ibeam.Groups["h"].Value, out double ibH)
+            && TryParsePositive(ibeam.Groups["w"].Value, out double ibW)
+            && TryParsePositive(ibeam.Groups["f"].Value, out double ibF)
+            && TryParsePositive(ibeam.Groups["web"].Value, out double ibWeb))
+        {
+            areaMm2 = ChannelAreaMm2(ibH, ibW, ibF, ibWeb);
+            return areaMm2 > 0;
+        }
+
         Match channel = ChannelPattern().Match(trimmed);
         if (channel.Success
             && TryParsePositive(channel.Groups["h"].Value, out double chH)
@@ -336,6 +347,11 @@ public static partial class MaterialEstimator
         public double TotalLengthM;
         public double TotalWeightKg;
     }
+
+    [GeneratedRegex(
+        @"^(?:ibeam|i-beam|hbeam|h-beam|ipe|hea|heb|hem|inp)\s+(?<h>\d+(?:\.\d+)?)\s*[x×]\s*(?<w>\d+(?:\.\d+)?)\s*[x×]\s*(?<f>\d+(?:\.\d+)?)\s*w\s*(?<web>\d+(?:\.\d+)?)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IBeamPattern();
 
     [GeneratedRegex(
         @"^(?:channel|unp|c)\s+(?<h>\d+(?:\.\d+)?)\s*[x×]\s*(?<w>\d+(?:\.\d+)?)\s*[x×]\s*(?<f>\d+(?:\.\d+)?)\s*w\s*(?<web>\d+(?:\.\d+)?)$",

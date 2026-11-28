@@ -1,6 +1,6 @@
 namespace TPNA_V2.Domain;
 
-/// <summary>The two open-section families the stock orientation rule supports.</summary>
+/// <summary>The open-section families the stock orientation rule supports.</summary>
 public enum OpenProfileFamily
 {
     /// <summary>A C-channel / UNP: one web, two flanges, one mouth.</summary>
@@ -8,6 +8,9 @@ public enum OpenProfileFamily
 
     /// <summary>An L-profile: two legs, one open corner. No web.</summary>
     Angle = 1,
+
+    /// <summary>An I-beam / H-beam (IPE / HEA / HEB): two opposite flanges, one centered web, two mouths.</summary>
+    IBeam = 2,
 }
 
 /// <summary>
@@ -65,6 +68,15 @@ public static class OpenProfileFacingRule
     /// angle's 0.0273 (the fillet toes), so a tighter bound would misread both fixtures.
     /// </summary>
     public const double BareFraction = 0.10;
+
+    /// <summary>
+    /// Maximum outline coverage of an I-beam / H-beam mouth side. Unlike a tapered C-channel whose
+    /// flange toes are chamfered down to ~0.05 of the mouth, a parallel-flange I-beam has two full-
+    /// thickness flange edges lying on each mouth side (<c>2 * tf / H</c>: 0.1667 on HE100A, 0.2000 on
+    /// HE100B, up to ~0.44 on jumbo HD columns). Half-side coverage separates every real rolled I/H
+    /// beam from a shallow notch or closed side while staying far below <see cref="FullFraction"/>.
+    /// </summary>
+    public const double IBeamMouthMaxFraction = 0.50;
 
     /// <summary>
     /// The orientation of an open section, as the thin-direction angle <c>StockFrameBuilder.Build</c>
@@ -196,20 +208,59 @@ public static class OpenProfileFacingRule
                 return true;
             }
 
+            // ---- I-BEAM / H-BEAM — two OPPOSITE full flange sides with the two perpendicular mouth
+            // sides open (covered only by the two flange outer edges, <= IBeamMouthMaxFraction).
+            // LOCKED RULE: the flanges sit horizontally as the top (+Z) and bottom (−Z) faces with the
+            // web vertical along Z and the two mouths opening along ±Y. Handles both narrow-flange
+            // profiles (IPE, H > B, flanges on long+/long−) and wide-flange profiles (HEA/HEB, B >= H,
+            // flanges on short+/short−).
+            case OpenProfileFamily.IBeam:
+            {
+                bool flangesAlongLong =
+                    fullShortPlus && fullShortMinus &&
+                    occupancyAtLongPlus <= IBeamMouthMaxFraction &&
+                    occupancyAtLongMinus <= IBeamMouthMaxFraction;
+                bool flangesAlongShort =
+                    fullLongPlus && fullLongMinus &&
+                    occupancyAtShortPlus <= IBeamMouthMaxFraction &&
+                    occupancyAtShortMinus <= IBeamMouthMaxFraction;
+
+                if (full != 2 || !(flangesAlongLong ^ flangesAlongShort))
+                {
+                    failure = Refusal(family, occupancyAtShortPlus, occupancyAtShortMinus,
+                        occupancyAtLongPlus, occupancyAtLongMinus, full,
+                        "an I-beam is two OPPOSITE full flange sides with the two perpendicular mouth " +
+                        "sides open (<= 0.50 coverage)");
+                    return false;
+                }
+
+                // Flange normals map to ±Z (top/bottom flanges horizontal, web vertical along Z).
+                double thinU = flangesAlongLong ? shortU : longAxisU;
+                double thinV = flangesAlongLong ? shortV : longAxisV;
+                thinDirectionAngleDeg = Degrees(Math.Atan2(thinV, thinU));
+                return true;
+            }
+
             default:
-                failure = Inv($"open-profile family '{family}' has no facing rule: only {OpenProfileFamily.Channel} and {OpenProfileFamily.Angle} are supported, so no orientation is issued");
+                failure = Inv($"open-profile family '{family}' has no facing rule: only {OpenProfileFamily.Channel}, {OpenProfileFamily.Angle} and {OpenProfileFamily.IBeam} are supported, so no orientation is issued");
                 return false;
         }
 
-        // The refusal text names the measured occupancy and BOTH supported patterns, so the shape that
+        // The refusal text names the measured occupancy and supported patterns, so the shape that
         // was refused is visible without a debugger and the reader sees what would have been accepted.
         string Refusal(
             OpenProfileFamily refusedFamily,
             double shortPlus, double shortMinus, double longPlus, double longMinus, int fullCount,
             string expected)
         {
-            string asked = refusedFamily == OpenProfileFamily.Channel ? "channel" : "angle";
-            return Inv($"side occupancy [short+={shortPlus:F4} short-={shortMinus:F4} long+={longPlus:F4} long-={longMinus:F4}] has {fullCount} full side(s), which is not the {asked} pattern asked for: {expected}. Neither supported open profile matches: a channel is three full sides plus one BARE mouth, and an angle is two ADJACENT full sides with the two opposite sides bare. No orientation is issued - an unsupported profile is refused by name rather than exported in an arbitrary orientation");
+            string asked = refusedFamily switch
+            {
+                OpenProfileFamily.Channel => "channel",
+                OpenProfileFamily.Angle => "angle",
+                OpenProfileFamily.IBeam => "I-beam",
+                _ => refusedFamily.ToString(),
+            };
+            return Inv($"side occupancy [short+={shortPlus:F4} short-={shortMinus:F4} long+={longPlus:F4} long-={longMinus:F4}] has {fullCount} full side(s), which is not the {asked} pattern asked for: {expected}. Neither supported open profile matches: a channel is three full sides plus one BARE mouth, an angle is two ADJACENT full sides with the two opposite sides bare, and an I-beam is two OPPOSITE full flange sides with two open mouths. No orientation is issued - an unsupported profile is refused by name rather than exported in an arbitrary orientation");
         }
     }
 

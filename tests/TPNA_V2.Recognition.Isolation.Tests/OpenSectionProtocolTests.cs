@@ -245,4 +245,50 @@ public class OpenSectionProtocolTests
         Assert.Null(t.GetProperty("Wall1Mm"));
         Assert.Null(t.GetProperty("Wall2Mm"));
     }
+
+    [Fact]
+    public void An_IBeam_payload_round_trips_and_requires_a_web()
+    {
+        double[] he100aLoop =
+        {
+            -50, -48, 50, -48, 50, -40, 2.5, -40, 2.5, 40, 50, 40,
+            50, 48, -50, 48, -50, 40, -2.5, 40, -2.5, -40, -50, -40,
+        };
+        var ibeam = new OpenSectionWireDto(
+            Family: "IBEAM",
+            HeightMm: 96.000,
+            WidthMm: 100.000,
+            WebThicknessMm: 5.000,
+            FlangeThicknessMm: 8.000,
+            TaperDeg: 0.0,
+            ClearSpanMm: 80.000,
+            OuterWidths: Array.Empty<double>(),
+            StationMm: 450.0,
+            LoopMm: he100aLoop);
+
+        ProtocolValidationResult valid = ResponseValidator.Validate(
+            ResponseWith("I/P1#1", open: ibeam), "corr-open", new[] { "I/P1#1" });
+        Assert.True(valid.IsSuccess, string.Join(" | ", valid.Failures.Select(f => f.Message)));
+
+        ProtocolValidationResult missingWeb = ResponseValidator.Validate(
+            ResponseWith("I/P1#1", open: ibeam with { WebThicknessMm = null }), "corr-open", new[] { "I/P1#1" });
+        Assert.False(missingWeb.IsSuccess);
+        Assert.Contains(missingWeb.Failures, f => f.Message.Contains("IBEAM must carry", StringComparison.Ordinal));
+
+        var parsed = JsonSerializer.Deserialize<RecognitionResponse>(
+            ResponseWith("I/P1#1", open: ibeam), RecognitionProtocol.SharedOptions)!;
+        PartObservation obs = WireObservations.ToObservation(parsed.Results[0]) with { LengthMm = 900.0 };
+        var assigned = TPNA_V2.Geometry.Recognition.ContourEvidence.Assign(new[] { obs });
+        RecognitionOutcome outcome = DomainMapper.ToOutcome(
+            assigned[0], new TPNA_V2.Domain.PartDefinitionId("I/P1"), "P1");
+
+        Assert.False(outcome.IsReview, outcome.ReviewReason);
+        Assert.NotNull(outcome.Definition);
+        Assert.Equal(TPNA_V2.Domain.SectionShape.IBeam, outcome.Definition!.Profile.Measured.Shape);
+        var dims = Assert.IsType<TPNA_V2.Domain.OpenProfileDimensions>(outcome.Definition.Profile.Measured.Dimensions);
+        Assert.Equal(96.000m, dims.HeightMm);
+        Assert.Equal(100.000m, dims.WidthMm);
+        Assert.Equal(5.000m, dims.WebThicknessMm);
+        Assert.Equal(8.000m, dims.FlangeThicknessMm);
+    }
 }

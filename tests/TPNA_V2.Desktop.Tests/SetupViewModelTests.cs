@@ -477,6 +477,10 @@ public sealed class SetupViewModelTests
         row.ProfileLabel = "Angle 110x110x9";
         Assert.Equal(StockProfileCategory.Angle, row.Category);
         Assert.Equal("110x110x9", row.DimensionsSpec);
+
+        row.ProfileLabel = "IBeam 96x100x8w5";
+        Assert.Equal(StockProfileCategory.IBeam, row.Category);
+        Assert.Equal("100x96x8w5", row.DimensionsSpec);
     }
 
     [Fact]
@@ -490,7 +494,8 @@ public sealed class SetupViewModelTests
 
         Assert.Equal("s355", vm.DefaultMaterialKey);
         Assert.Equal(7, vm.MaterialPresets.Length);
-        Assert.Equal(4, vm.ProfileCategoryOptions.Count);
+        Assert.Equal(5, vm.ProfileCategoryOptions.Count);
+        Assert.Contains(vm.ProfileCategoryOptions, o => o.Value == StockProfileCategory.IBeam);
 
         vm.DefaultMaterialKey = "ss304";
         Assert.Equal("ss304", vm.DefaultMaterialKey);

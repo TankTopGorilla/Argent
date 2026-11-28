@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using OcctSharp;
+using TPNA_V2.Domain;
 
 namespace TPNA_V2.Geometry.Recognition;
 
@@ -112,6 +113,14 @@ public static class ContourSectionReader
     /// measured legs rather than being silently called "equal".
     /// </summary>
     public const string FamilyAngle = "Angle";
+
+    /// <summary>
+    /// Open I-beam / H-beam family (IPE, HEA, HEB, HEM, INP): two symmetric opposite flanges joined
+    /// by a single centered web, presenting two open mouths. <c>HeightMm</c> is overall depth H
+    /// (between outer flange faces) and <c>WidthMm</c> is flange width B (which may exceed H on
+    /// wide-flange profiles such as HE100A).
+    /// </summary>
+    public const string FamilyIBeam = "IBeam";
 
     /// <summary>Support-profile samples: the section scan's own 360-ray basis, so a contour
     /// profile and a ray profile are comparable sample-by-sample.</summary>
@@ -762,14 +771,21 @@ public static class ContourSectionReader
     /// </summary>
     private static string DescribeOpen(OpenSectionMeasurement open)
     {
-        bool channel = open.Family == FamilyChannel;
-        string dimensions =
-            $"{Fmt(open.HeightMm, "F3")} x {Fmt(open.WidthMm, "F3")} mm " +
-            (channel
-                ? $"web {Fmt(open.WebThicknessMm, "F3")} mm, flange {Fmt(open.FlangeThicknessMm, "F3")} mm " +
-                  $"at mid-depth, clear mouth {Fmt(open.ClearSpanMm, "F3")} mm " +
-                  $"(clear between legs at mid-depth {Fmt(open.ClearSpanAtMidDepthMm, "F3")} mm)"
-                : $"legs {Fmt(open.FlangeThicknessMm, "F3")} mm, inner flat {Fmt(open.ClearSpanMm, "F3")} mm");
+        string dimensions = open.Family switch
+        {
+            FamilyChannel =>
+                $"{Fmt(open.HeightMm, "F3")} x {Fmt(open.WidthMm, "F3")} mm " +
+                $"web {Fmt(open.WebThicknessMm, "F3")} mm, flange {Fmt(open.FlangeThicknessMm, "F3")} mm " +
+                $"at mid-depth, clear mouth {Fmt(open.ClearSpanMm, "F3")} mm " +
+                $"(clear between legs at mid-depth {Fmt(open.ClearSpanAtMidDepthMm, "F3")} mm)",
+            FamilyIBeam =>
+                $"{Fmt(open.HeightMm, "F3")} x {Fmt(open.WidthMm, "F3")} mm (depth x flange width) " +
+                $"web {Fmt(open.WebThicknessMm, "F3")} mm, flange {Fmt(open.FlangeThicknessMm, "F3")} mm " +
+                $"at mid-wing, clear between flanges {Fmt(open.ClearSpanMm, "F3")} mm",
+            _ =>
+                $"{Fmt(open.HeightMm, "F3")} x {Fmt(open.WidthMm, "F3")} mm " +
+                $"legs {Fmt(open.FlangeThicknessMm, "F3")} mm, inner flat {Fmt(open.ClearSpanMm, "F3")} mm",
+        };
 
         string taper = open.TaperDeg >= 0.05
             ? $" The leg faces are DRAFTED {Fmt(open.TaperDeg, "F3")} deg (measured), so the flange is not " +
@@ -889,13 +905,19 @@ public static class ContourSectionReader
         measurement = null;
 
         int mouths = CountReflexRuns(loop);
-        if (mouths != 1)
+        if (mouths == 0)
         {
             reason = Refuse(
-                $"{mouths} reflex run(s) in the outline: an open profile has exactly ONE mouth, so this " +
-                (mouths == 0
-                    ? "is a closed outline, not an open profile"
-                    : $"is a {mouths}-mouth silhouette (an I-beam or similar), not a channel or angle"));
+                "0 reflex run(s) in the outline: an open profile has 1 or 2 mouths, so this " +
+                "is a closed outline, not an open profile");
+            return false;
+        }
+
+        if (mouths > 2)
+        {
+            reason = Refuse(
+                $"{mouths} reflex run(s) in the outline: an open profile has 1 or 2 mouths, so this " +
+                $"is a {mouths}-mouth silhouette, not a channel, angle or I-beam");
             return false;
         }
 
@@ -926,6 +948,17 @@ public static class ContourSectionReader
         Array.Sort(occupancies);
         string occupancy = "sideOccupancy[desc " +
             string.Join(" ", occupancies.Reverse().Select(o => Fmt(o, "F4"))) + "]";
+
+        if (mouths == 2)
+        {
+            return TryMeasureIBeam(
+                frame,
+                occAp, occAm, occBp, occBm,
+                full, fullAp, fullAm, fullBp, fullBm,
+                occupancy,
+                out measurement,
+                out reason);
+        }
 
         // ---- CHANNEL: three sides full, and exactly one of the two LONG sides is the BARE mouth ------
         // The mouth side is named by (fullAp ^ fullAm): exactly one long side is full, so the OTHER long
@@ -1042,17 +1075,248 @@ public static class ContourSectionReader
     }
 
     /// <summary>
-    /// Maximal cyclic runs of REFLEX vertices — the mouths of the outline. Reuses Phase 1's predicate and
-    /// its <see cref="SectionContourMath.ConvexityDepthToleranceMm"/>; no second epsilon.
+    /// Classifies and measures a 2-mouth concave contour as an I-beam / H-beam (IPE, HEA, HEB, HEM,
+    /// INP). Supports both narrow-flange profiles (<c>DepthMm &gt; WidthMm</c>, e.g. IPE) and
+    /// wide-flange profiles (<c>WidthMm &gt;= DepthMm</c>, e.g. HE100A where H=96, B=100).
+    /// </summary>
+    private static bool TryMeasureIBeam(
+        OpenFrame frame,
+        double occAp, double occAm, double occBp, double occBm,
+        int full, bool fullAp, bool fullAm, bool fullBp, bool fullBm,
+        string occupancy,
+        out OpenSectionMeasurement? measurement,
+        out string? reason)
+    {
+        measurement = null;
+
+        bool flangesAlongLong = fullAp && fullAm && !fullBp && !fullBm;
+        bool flangesAlongShort = fullBp && fullBm && !fullAp && !fullAm;
+        if (full != 2 || !(flangesAlongLong ^ flangesAlongShort))
+        {
+            reason = Refuse(
+                $"{full} full side(s) on a 2-mouth outline ({occupancy}): not a channel or angle, " +
+                "and not an I-beam (an I-beam has exactly two opposite full flange sides and two open mouth sides)");
+            return false;
+        }
+
+        // Depth H = distance between outer flange faces; Width B = flange width.
+        // Wide-flange H-beams (e.g. HE100A: H=96, B=100) have WidthMm > DepthMm, so we never
+        // assume depth is the longer axis.
+        double flangeWidthMm = flangesAlongLong ? frame.LongLengthMm : frame.ShortLengthMm;
+        double depthMm = flangesAlongLong ? frame.ShortLengthMm : frame.LongLengthMm;
+        double halfB = 0.5 * flangeWidthMm;
+        double halfH = 0.5 * depthMm;
+        double mouthOccPlus = flangesAlongLong ? occBp : occAp;
+        double mouthOccMinus = flangesAlongLong ? occBm : occAm;
+
+        // ---- 1. Single centered web joining the two flanges -----------------------------------
+        // Sweep across the flange-span axis at mid-depth and corroborate slightly above/below
+        // mid-depth so a slanted/Z web or a split/boxed section is rejected.
+        bool sweepAlongFlangeAxis = !flangesAlongLong;
+        List<(double A, double B)> webMid = Sweep(frame, sweepAlongShortAxis: sweepAlongFlangeAxis, stationOverride: 0.0);
+        if (webMid.Count != 1)
+        {
+            reason = Refuse(
+                $"2-mouth outline has {webMid.Count} material interval(s) at mid-depth ({occupancy}): " +
+                "not a channel or angle, and not an I-beam (expected a single centered web)");
+            return false;
+        }
+
+        double web = webMid[0].B - webMid[0].A;
+        double webCenter = 0.5 * (webMid[0].A + webMid[0].B);
+        if (!double.IsFinite(web) || web <= 0 || web >= 0.5 * flangeWidthMm)
+        {
+            reason = Refuse(
+                $"2-mouth outline web thickness {Fmt(web)} mm is unusable for flange width {Fmt(flangeWidthMm)} mm " +
+                $"({occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        double maxWebOffset = Math.Max(0.5, 0.05 * flangeWidthMm);
+        if (Math.Abs(webCenter) > maxWebOffset)
+        {
+            reason = Refuse(
+                $"2-mouth outline web is off-center by {Fmt(Math.Abs(webCenter))} mm (limit {Fmt(maxWebOffset)} mm; " +
+                $"{occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        double webCheckDepth = 0.15 * halfH;
+        List<(double A, double B)> webUpper = Sweep(frame, sweepAlongShortAxis: sweepAlongFlangeAxis, stationOverride: +webCheckDepth);
+        List<(double A, double B)> webLower = Sweep(frame, sweepAlongShortAxis: sweepAlongFlangeAxis, stationOverride: -webCheckDepth);
+        if (webUpper.Count != 1 || webLower.Count != 1)
+        {
+            reason = Refuse(
+                $"2-mouth outline does not carry a continuous centered web across mid-depth ({occupancy}): " +
+                "not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        double webUpperCenter = 0.5 * (webUpper[0].A + webUpper[0].B);
+        double webLowerCenter = 0.5 * (webLower[0].A + webLower[0].B);
+        if (Math.Abs(webUpperCenter - webCenter) > maxWebOffset ||
+            Math.Abs(webLowerCenter - webCenter) > maxWebOffset)
+        {
+            reason = Refuse(
+                $"2-mouth outline web tilts off-center (centers {Fmt(webLowerCenter)}/{Fmt(webCenter)}/{Fmt(webUpperCenter)} mm; " +
+                $"{occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        // ---- 2. Both symmetric flanges probed on the flange wings (clear of web + root fillets) --
+        // Probing at flangeCoord = 0 hits the central web (reading full depth H); probing at ±wingPos
+        // sits cleanly on each flange overhang past the root fillets and inside any toe chamfers.
+        double wingPos = Math.Clamp(0.60 * halfB, 0.5 * (halfB + 0.5 * web), 0.75 * halfB);
+        bool sweepAlongDepthAxis = flangesAlongLong;
+        List<(double A, double B)> plusWing = Sweep(frame, sweepAlongShortAxis: sweepAlongDepthAxis, stationOverride: +wingPos);
+        List<(double A, double B)> minusWing = Sweep(frame, sweepAlongShortAxis: sweepAlongDepthAxis, stationOverride: -wingPos);
+
+        if (plusWing.Count != 2 || minusWing.Count != 2)
+        {
+            reason = Refuse(
+                $"2-mouth outline does not present two facing flanges on both wings at +/-{Fmt(wingPos)} mm " +
+                $"(intervals {plusWing.Count}/{minusWing.Count}; {occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        if (Math.Abs(plusWing[0].A + halfH) > SideOnLineToleranceMm ||
+            Math.Abs(plusWing[1].B - halfH) > SideOnLineToleranceMm ||
+            Math.Abs(minusWing[0].A + halfH) > SideOnLineToleranceMm ||
+            Math.Abs(minusWing[1].B - halfH) > SideOnLineToleranceMm)
+        {
+            reason = Refuse(
+                $"2-mouth outline flange wings do not sit on the opposite outer faces ({occupancy}): " +
+                "not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        double fBotPlus = plusWing[0].B - plusWing[0].A;
+        double fTopPlus = plusWing[1].B - plusWing[1].A;
+        double fBotMinus = minusWing[0].B - minusWing[0].A;
+        double fTopMinus = minusWing[1].B - minusWing[1].A;
+        double flange = 0.25 * (fBotPlus + fTopPlus + fBotMinus + fTopMinus);
+        double minFlange = Math.Min(Math.Min(fBotPlus, fTopPlus), Math.Min(fBotMinus, fTopMinus));
+        double maxFlange = Math.Max(Math.Max(fBotPlus, fTopPlus), Math.Max(fBotMinus, fTopMinus));
+
+        if (!double.IsFinite(flange) || minFlange <= 0 || 2.0 * flange >= depthMm)
+        {
+            reason = Refuse(
+                $"2-mouth outline flange thickness is unusable (wings {Fmt(fBotPlus)}/{Fmt(fTopPlus)}/{Fmt(fBotMinus)}/{Fmt(fTopMinus)} mm " +
+                $"on depth {Fmt(depthMm)} mm; {occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        double maxFlangeSpread = Math.Max(0.25, 0.15 * flange);
+        if (maxFlange - minFlange > maxFlangeSpread)
+        {
+            reason = Refuse(
+                $"2-mouth outline flanges are asymmetric ({Fmt(minFlange)}..{Fmt(maxFlange)} mm, spread > {Fmt(maxFlangeSpread)} mm; " +
+                $"{occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        // ---- 3. Mouth occupancy gate ----------------------------------------------------------
+        // On a parallel-flange I-beam the two flange outer edges cover (2 * flange / depthMm) of each
+        // mouth side (e.g. 16 / 96 = 0.1667 on HE100A), so compare against (2 * tf / H) + bare margin,
+        // capped at OpenProfileFacingRule.IBeamMouthMaxFraction so every accepted profile is orientable.
+        double maxMouthOcc = Math.Min(
+            OpenProfileFacingRule.IBeamMouthMaxFraction,
+            (2.0 * flange / depthMm) + OccupancyBareFraction);
+        if (mouthOccPlus > maxMouthOcc || mouthOccMinus > maxMouthOcc)
+        {
+            reason = Refuse(
+                $"2-mouth outline mouth occupancies ({Fmt(mouthOccPlus, "F4")}/{Fmt(mouthOccMinus, "F4")}) " +
+                $"exceed I-beam gate {Fmt(maxMouthOcc, "F4")} ({occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        double taperDeg = MeasureIBeamFlangeTaperDeg(frame, flangesAlongLong, halfB, 0.5 * web);
+        double clearPlus = LargestBareGap(frame, +1, runsAlongLongAxis: !flangesAlongLong);
+        double clearMinus = LargestBareGap(frame, -1, runsAlongLongAxis: !flangesAlongLong);
+        double clearSpan = Math.Min(clearPlus, clearMinus);
+        double clearAtWing = 0.5 * ((plusWing[1].A - plusWing[0].B) + (minusWing[1].A - minusWing[0].B));
+
+        if (!double.IsFinite(clearSpan) || clearSpan <= 0 || !double.IsFinite(clearAtWing) || clearAtWing <= 0)
+        {
+            reason = Refuse(
+                $"2-mouth outline has no positive clear span between flanges ({Fmt(clearSpan)}/{Fmt(clearAtWing)} mm; " +
+                $"{occupancy}): not a channel or angle, and not an I-beam");
+            return false;
+        }
+
+        measurement = new OpenSectionMeasurement(
+            FamilyIBeam,
+            HeightMm: depthMm,
+            WidthMm: flangeWidthMm,
+            WebThicknessMm: web,
+            FlangeThicknessMm: flange,
+            TaperDeg: taperDeg,
+            ClearSpanMm: clearSpan,
+            ClearSpanAtMidDepthMm: clearAtWing,
+            WebSide: "web: centered between two opposite flanges",
+            Evidence: $"{occupancy} flange+={Fmt(0.5 * (fBotPlus + fTopPlus))} flange-={Fmt(0.5 * (fBotMinus + fTopMinus))} " +
+                      $"web={Fmt(web)} taperDeg={Fmt(taperDeg, "F3")} flangesAlong={(flangesAlongLong ? "long" : "short")}")
+        {
+            LongAxisU = frame.LongAxisU,
+            LongAxisV = frame.LongAxisV,
+            SideOccupancy = ImmutableArray.Create(occAp, occAm, occBp, occBm),
+        };
+        reason = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Draft angle (degrees) of an I-beam's inner flange faces, measured across the outer wing zone
+    /// clear of root fillets and toe chamfers. Returns 0 for parallel flanges (IPE/HEA/HEB).
+    /// </summary>
+    private static double MeasureIBeamFlangeTaperDeg(
+        OpenFrame frame, bool flangesAlongLong, double halfB, double halfWeb)
+    {
+        double lo = Math.Max(0.50 * halfB, halfWeb + 0.35 * (halfB - halfWeb));
+        double hi = 0.85 * halfB;
+        if (!(hi > lo + 1e-6)) return 0;
+
+        const int steps = 24;
+        var samples = new List<(double Dist, double Thickness)>(steps * 2);
+        for (int s = 0; s <= steps; s++)
+        {
+            double dist = lo + (hi - lo) * s / steps;
+            foreach (int sign in new[] { +1, -1 })
+            {
+                List<(double A, double B)> intervals =
+                    Sweep(frame, sweepAlongShortAxis: flangesAlongLong, stationOverride: sign * dist);
+                if (intervals.Count != 2) continue;
+                double meanTf = 0.5 * ((intervals[0].B - intervals[0].A) + (intervals[1].B - intervals[1].A));
+                samples.Add((dist, meanTf));
+            }
+        }
+
+        if (samples.Count < 6) return 0;
+
+        double meanD = samples.Average(t => t.Dist);
+        double meanT = samples.Average(t => t.Thickness);
+        double num = samples.Sum(t => (t.Dist - meanD) * (t.Thickness - meanT));
+        double den = samples.Sum(t => (t.Dist - meanD) * (t.Dist - meanD));
+        if (!(den > 1e-12)) return 0;
+
+        double degrees = Math.Atan(Math.Abs(num / den)) * 180.0 / Math.PI;
+        return degrees < 0.05 ? 0 : degrees;
+    }
+
+    /// <summary>
+    /// Maximal cyclic runs of REFLEX vertices separated by strictly CONVEX vertices — the mouths
+    /// (concave pockets) of the outline. Collinear straight-edge vertices (such as IGES 64-sample
+    /// BSpline straight edges along an I-beam web) are ignored so STEP, IGES, and synthetic rings
+    /// report the exact same mouth count. Reuses <see cref="SectionContourMath.ConvexityDepthToleranceMm"/>.
     /// </summary>
     private static int CountReflexRuns(ContourLoop loop)
     {
-        (double, double)[] ring = loop.Points.Select(p => (p.U, p.V)).ToArray();
+        (double U, double V)[] ring = loop.Points.Select(p => (p.U, p.V)).ToArray();
         int n = ring.Length;
         if (n < 4) return 0;
 
         int winding = SectionContourMath.SignedArea(loop) >= 0 ? 1 : -1;
-        var reflex = new bool[n];
+        var turns = new List<int>(n);
         for (int i = 0; i < n; i++)
         {
             (double aU, double aV) = ring[(i - 1 + n) % n];
@@ -1063,24 +1327,31 @@ public static class ContourSectionReader
             double chordU = cU - aU, chordV = cV - aV;
             double chord = Math.Sqrt(chordU * chordU + chordV * chordV);
             if (!(chord > 0)) continue;
-            if (cross / chord < -SectionContourMath.ConvexityDepthToleranceMm) reflex[i] = true;
+            double depth = cross / chord;
+            if (depth < -SectionContourMath.ConvexityDepthToleranceMm)
+                turns.Add(-1);
+            else if (depth > SectionContourMath.ConvexityDepthToleranceMm)
+                turns.Add(+1);
         }
 
-        int first = Array.IndexOf(reflex, false);
-        if (first < 0) return 0;
+        int m = turns.Count;
+        if (m == 0) return 0;
+
+        int firstConvex = turns.IndexOf(+1);
+        if (firstConvex < 0) return 0;
 
         int count = 0, walked = 0;
-        while (walked < n)
+        while (walked < m)
         {
-            int index = (first + walked) % n;
-            if (!reflex[index])
+            int index = (firstConvex + walked) % m;
+            if (turns[index] != -1)
             {
                 walked++;
                 continue;
             }
 
             int length = 0;
-            while (reflex[(index + length) % n]) length++;
+            while (length < m && turns[(index + length) % m] == -1) length++;
             count++;
             walked += length;
         }

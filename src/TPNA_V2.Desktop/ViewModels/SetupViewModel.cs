@@ -44,7 +44,8 @@ public sealed class SetupViewModel : ObservableObject
         new ProfileCategoryOption(StockProfileCategory.RectangularTube, "Rect / Square Tube"),
         new ProfileCategoryOption(StockProfileCategory.RoundPipe, "Round Pipe"),
         new ProfileCategoryOption(StockProfileCategory.Channel, "C-Channel (UNP)"),
-        new ProfileCategoryOption(StockProfileCategory.Angle, "L-Angle"));
+        new ProfileCategoryOption(StockProfileCategory.Angle, "L-Angle"),
+        new ProfileCategoryOption(StockProfileCategory.IBeam, "I / H Beam (IPE / HEA / HEB)"));
 
     private readonly Func<string?> _pickFolder;
     private readonly Action<AppSettings>? _persist;

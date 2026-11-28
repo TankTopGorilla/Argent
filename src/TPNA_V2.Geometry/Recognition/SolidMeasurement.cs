@@ -678,6 +678,15 @@ public static class SolidMeasurement
 
         if (!allTruePlanes)
         {
+            var boundaryRegions = faces
+                .Select(f => new CutFaceRegion(Math.Min(Math.Max(f.AngleDeg, 0.0), 89.999), f.Area > 0 ? f.Area : 1))
+                .OrderBy(r => r.NormalAngleDeg)
+                .ToImmutableArray();
+            if (boundaryRegions.Length < 2)
+            {
+                boundaryRegions = boundaryRegions.Add(new CutFaceRegion(0, 1));
+            }
+
             // CURVED/BOUNDARY end: measure the end's material boundary from the patch surfaces.
             // The whole END is sampled (every admitted cut face), not one cluster: the cope's
             // saddle is split into two normal clusters, and a single patch covers only half the
@@ -685,22 +694,15 @@ public static class SolidMeasurement
             if (TryBuildBoundaryProfile(allCutFaces, axis, datumMm, isLeftEnd,
                                         out double[]? boundarySamples, out string? boundaryFailure))
             {
-                var boundaryRegions = faces
-                    .Select(f => new CutFaceRegion(Math.Min(f.AngleDeg, 89.999), f.Area > 0 ? f.Area : 1))
-                    .OrderBy(r => r.NormalAngleDeg)
-                    .ToImmutableArray();
-                if (boundaryRegions.Length < 2)
-                {
-                    boundaryRegions = boundaryRegions.Add(new CutFaceRegion(0, 1));
-                }
-
                 return new EndObservation("COMPLEX", null, boundaryRegions,
                     $"{faces.Count} non-planar cut patch(es), boundary-measured across {EndProfileBuilder.Samples} θ bins",
                     ProfileMm: ImmutableArray.CreateRange(boundarySamples!), ProfileKind: "BOUNDARY");
             }
 
-            // A curved end whose boundary cannot be resolved is never approximated by a plane.
-            return new EndObservation("COMPLEX", null, ImmutableArray<CutFaceRegion>.Empty,
+            // A curved/coped end whose 360° boundary cannot be resolved is never approximated by a plane;
+            // keep its measured cut-face regions so it remains a valid COMPLEX end with a conservative
+            // UNMEASURED (constant-datum) profile rather than failing protocol validation with 0 regions.
+            return new EndObservation("COMPLEX", null, boundaryRegions,
                 boundaryFailure ?? "curved cut end with no measurable boundary",
                 ProfileKind: "UNMEASURED");
         }

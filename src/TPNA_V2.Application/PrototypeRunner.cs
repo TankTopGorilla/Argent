@@ -784,6 +784,16 @@ public static class PrototypeRunner
                 $"{pipe.OutsideDiameterMm.ToString("0.####", CultureInfo.InvariantCulture)}x" +
                 $"{pipe.WallThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}",
 
+            // An I-beam carries HeightMm = depth H and WidthMm = flange width B (which may exceed H
+            // on wide-flange profiles like HE100A: 96x100x8w5), so preserve H x B order explicitly.
+            OpenProfileDimensions open when shape == SectionShape.IBeam =>
+                $"{open.HeightMm.ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{open.WidthMm.ToString("0.####", CultureInfo.InvariantCulture)}x" +
+                $"{open.FlangeThicknessMm.ToString("0.####", CultureInfo.InvariantCulture)}" +
+                (open.WebThicknessMm is { } web
+                    ? "w" + web.ToString("0.####", CultureInfo.InvariantCulture)
+                    : string.Empty),
+
             // An open profile has no wall, so its label states the extent pair plus the flange — the two
             // numbers a machinist works from. A web is appended only when there IS one, so a channel is
             // never labelled as though it were an angle of the same size.

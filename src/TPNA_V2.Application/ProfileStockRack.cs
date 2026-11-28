@@ -16,6 +16,7 @@ public enum StockProfileCategory
     RoundPipe = 1,
     Channel = 2,
     Angle = 3,
+    IBeam = 4,
 }
 
 /// <summary>
@@ -171,6 +172,12 @@ public sealed partial record ProfileStockRack(
                 && Math.Abs(rack.D3 - job.D3) <= OpenProfileToleranceMm
                 && (!rack.D4.HasValue || !job.D4.HasValue || Math.Abs(rack.D4.Value - job.D4.Value) <= OpenProfileToleranceMm),
 
+            StockProfileCategory.IBeam =>
+                Math.Abs(rack.D1 - job.D1) <= OpenProfileToleranceMm
+                && Math.Abs(rack.D2 - job.D2) <= OpenProfileToleranceMm
+                && Math.Abs(rack.D3 - job.D3) <= OpenProfileToleranceMm
+                && (!rack.D4.HasValue || !job.D4.HasValue || Math.Abs(rack.D4.Value - job.D4.Value) <= OpenProfileToleranceMm),
+
             StockProfileCategory.Angle =>
                 Math.Abs(rack.D1 - job.D1) <= OpenProfileToleranceMm
                 && Math.Abs(rack.D2 - job.D2) <= OpenProfileToleranceMm
@@ -219,6 +226,20 @@ public sealed partial record ProfileStockRack(
             case "l-angle":
             case "l":
                 category = StockProfileCategory.Angle;
+                return true;
+
+            case "ibeam":
+            case "i-beam":
+            case "hbeam":
+            case "h-beam":
+            case "ipe":
+            case "hea":
+            case "heb":
+            case "hem":
+            case "inp":
+            case "i":
+            case "h":
+                category = StockProfileCategory.IBeam;
                 return true;
 
             default:
@@ -326,6 +347,7 @@ public sealed partial record ProfileStockRack(
             }
 
             case StockProfileCategory.Channel:
+            case StockProfileCategory.IBeam:
             {
                 Match m = ChannelDimPattern().Match(dimsPart);
                 if (!m.Success
@@ -345,7 +367,7 @@ public sealed partial record ProfileStockRack(
                 }
 
                 parsed = new ParsedProfile(
-                    StockProfileCategory.Channel,
+                    category,
                     Math.Max(a, b),
                     Math.Min(a, b),
                     flange,
@@ -413,7 +435,7 @@ public sealed partial record ProfileStockRack(
             $"{Fmt(parsed.D1)}x{Fmt(parsed.D2)}x{Fmt(parsed.D3)}",
         StockProfileCategory.RoundPipe =>
             $"{Fmt(parsed.D1)}x{Fmt(parsed.D2)}",
-        StockProfileCategory.Channel =>
+        StockProfileCategory.Channel or StockProfileCategory.IBeam =>
             $"{Fmt(parsed.D1)}x{Fmt(parsed.D2)}x{Fmt(parsed.D3)}" +
             (parsed.D4 is { } web ? "w" + Fmt(web) : string.Empty),
         StockProfileCategory.Angle =>
@@ -429,7 +451,7 @@ public sealed partial record ProfileStockRack(
         && value > 0;
 
     [GeneratedRegex(
-        @"^(?<prefix>rectangulartube|rectangular-tube|squaretube|sigmaprofile|roundpipe|round-pipe|c-channel|l-angle|channel|square|round|angle|tube|pipe|unp|rhs|shs|chs|u|c|l)\s+(?<rest>.+)$",
+        @"^(?<prefix>rectangulartube|rectangular-tube|squaretube|sigmaprofile|roundpipe|round-pipe|c-channel|l-angle|i-beam|h-beam|channel|square|round|angle|ibeam|hbeam|tube|pipe|unp|rhs|shs|chs|ipe|hea|heb|hem|inp|u|c|l|i|h)\s+(?<rest>.+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PrefixPattern();
 

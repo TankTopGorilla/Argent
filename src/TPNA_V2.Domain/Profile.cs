@@ -37,6 +37,14 @@ public enum SectionShape
     /// are their own members.
     /// </summary>
     Angle,
+
+    /// <summary>
+    /// Open I-beam / H-beam structural profile (IPE, HEA, HEB, HEM, INP): two symmetric opposite
+    /// flanges joined by one centered web, presenting two open mouths. Like <see cref="Channel"/> and
+    /// <see cref="Angle"/> it has no closed bore, so it carries <see cref="OpenProfileDimensions"/>
+    /// (with a required web thickness) and an outline contour proof.
+    /// </summary>
+    IBeam,
 }
 
 /// <summary>
@@ -173,6 +181,7 @@ public static class SectionShapeRules
             // An open profile is the one pair where the tolerant arm would be a lie: a channel carrying
             // tube dimensions would hand a wall to a market that has none.
             SectionShape.Channel or SectionShape.Angle => dimensions is OpenProfileDimensions,
+            SectionShape.IBeam => dimensions is OpenProfileDimensions { WebThicknessMm: not null },
             _ => false,
         };
 
@@ -181,7 +190,7 @@ public static class SectionShapeRules
     /// closed contour identity must consult this and refuse rather than receive a fabricated value.
     /// </summary>
     public static bool IsOpen(SectionShape shape) =>
-        shape is SectionShape.Channel or SectionShape.Angle;
+        shape is SectionShape.Channel or SectionShape.Angle or SectionShape.IBeam;
 }
 
 /// <summary>What recognition measured from the solid (distinct from any correction).</summary>

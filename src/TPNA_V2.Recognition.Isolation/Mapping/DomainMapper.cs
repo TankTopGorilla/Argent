@@ -137,23 +137,25 @@ public static class DomainMapper
         {
             "CHANNEL" => SectionShape.Channel,
             "ANGLE" => SectionShape.Angle,
+            "IBEAM" => SectionShape.IBeam,
             _ => (SectionShape)(-1),
         };
 
         if (shape == (SectionShape)(-1))
         {
             return new RecognitionOutcome(observation, null,
-                $"open section family '{open.Family}' is not one of CHANNEL | ANGLE, so no profile is " +
+                $"open section family '{open.Family}' is not one of CHANNEL | ANGLE | IBEAM, so no profile is " +
                 "issued rather than a fabricated one");
         }
 
         // OpenProfileDimensions validates every value itself (positive extents/flange/clear span, positive
-        // web WHEN PRESENT). A NaN or non-positive measurement throws there; convert it into a review
-        // reason so a bad observation never crashes the run and never becomes a definition.
-        ProfileDimensions dimensions;
+        // web WHEN PRESENT), and MeasuredProfile enforces shape/dimension agreement (e.g. IBeam requires web).
+        // A NaN or non-positive measurement throws there; convert it into a review reason so a bad
+        // observation never crashes the run and never becomes a definition.
+        MeasuredProfile measuredProfile;
         try
         {
-            dimensions = new OpenProfileDimensions(
+            ProfileDimensions dimensions = new OpenProfileDimensions(
                 DomainValue.FromMillimeters(open.HeightMm),
                 DomainValue.FromMillimeters(open.WidthMm),
                 // An angle has NO web: the wire spells absence as null, and a measured zero must never be
@@ -164,6 +166,7 @@ public static class DomainMapper
                 DomainValue.FromMillimeters(open.FlangeThicknessMm),
                 DomainValue.FromMillimeters(open.TaperDeg),
                 DomainValue.FromMillimeters(open.ClearSpanMm));
+            measuredProfile = new MeasuredProfile(shape, dimensions);
         }
         catch (ArgumentException ex)
         {
@@ -173,7 +176,7 @@ public static class DomainMapper
         }
 
         var profile = new ProfileData(
-            new MeasuredProfile(shape, dimensions),
+            measuredProfile,
             correction: null,
             ProfileValidationStatus.Verified);
 

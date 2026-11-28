@@ -445,6 +445,44 @@ public sealed class OpenSectionVerdictTests : IDisposable
         Assert.Empty(open.OuterWidths);
     }
 
+    [Fact]
+    public void P1_through_P4_HE100A_I_beams_recognize_and_group_into_one_section_with_empty_OuterWidths()
+    {
+        string[] filesInPoseOrder =
+        {
+            Fixture("I Profile", "STEP", "P1-Hea HE100A(1)[1].step"),
+            Fixture("I Profile", "STEP", "P2-Hea HE100A(1)[2].step"),
+            Fixture("I Profile", "STEP", "P3-Hea HE100A(1)[5].step"),
+            Fixture("I Profile", "STEP", "P4-Hea HE100A(1)[7].step"),
+        };
+
+        var batch = filesInPoseOrder
+            .Select(p => (new PartDefinitionId(Path.GetFileNameWithoutExtension(p)), Path.GetFileNameWithoutExtension(p), p))
+            .ToArray();
+
+        IReadOnlyList<RecognitionOutcome> outcomes = PartRecognizer.RecognizeBatch(batch);
+        Assert.Equal(4, outcomes.Count);
+        foreach (RecognitionOutcome outcome in outcomes)
+        {
+            Assert.Equal(RecognitionStatus.Observed, outcome.Observation.Status);
+            Assert.Null(outcome.ReviewReason);
+            Assert.NotNull(outcome.Definition);
+            Assert.Equal(SectionShape.IBeam, outcome.Definition!.Profile.Measured.Shape);
+            Assert.Empty(outcome.Observation.OpenSection!.OuterWidths);
+            Assert.Equal("IBEAM", outcome.Observation.OpenSection.Family);
+            Assert.Equal(96.000, outcome.Observation.OpenSection.HeightMm, 0.02);
+            Assert.Equal(100.000, outcome.Observation.OpenSection.WidthMm, 0.02);
+            Assert.Equal(5.000, outcome.Observation.OpenSection.WebThicknessMm!.Value, 0.02);
+            Assert.Equal(8.000, outcome.Observation.OpenSection.FlangeThicknessMm, 0.02);
+        }
+
+        GroupingOutcome grouping = CrossSectionGrouper.Group(outcomes.Select(o => o.Definition!));
+        Assert.Empty(grouping.Reviews);
+        CrossSectionGroup single = Assert.Single(grouping.Groups);
+        Assert.Equal(4, single.Definitions.Length);
+        Assert.Equal(SectionShape.IBeam, single.Identity.Shape);
+    }
+
     // ============================================== 4. the regression this phase must not break
 
     [Fact]

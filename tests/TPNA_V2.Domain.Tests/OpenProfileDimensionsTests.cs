@@ -21,6 +21,11 @@ public class OpenProfileDimensionsTests
         heightMm: 110.000m, widthMm: 110.000m, webThicknessMm: null,
         flangeThicknessMm: 9.000m, taperDeg: 0m, clearSpanMm: 101.000m);
 
+    /// <summary>A wide-flange I-beam (HE100A: depth 96, flange width 100 > depth, web 5, flange 8).</summary>
+    private static OpenProfileDimensions IBeam() => new(
+        heightMm: 96.000m, widthMm: 100.000m, webThicknessMm: 5.000m,
+        flangeThicknessMm: 8.000m, taperDeg: 0m, clearSpanMm: 80.000m);
+
     [Fact]
     public void A_channel_keeps_every_measured_number()
     {
@@ -67,6 +72,9 @@ public class OpenProfileDimensionsTests
         // The right pair, for each open member.
         Assert.True(SectionShapeRules.Accepts(SectionShape.Channel, Channel()));
         Assert.True(SectionShapeRules.Accepts(SectionShape.Angle, Angle()));
+        Assert.True(SectionShapeRules.Accepts(SectionShape.IBeam, IBeam()));
+        // An I-beam requires a web thickness; absent web is rejected.
+        Assert.False(SectionShapeRules.Accepts(SectionShape.IBeam, Angle()));
 
         // The tolerant arm would be a lie: an open SHAPE given tube dimensions would hand it a wall.
         Assert.False(SectionShapeRules.Accepts(
@@ -74,10 +82,13 @@ public class OpenProfileDimensionsTests
         Assert.False(SectionShapeRules.Accepts(
             SectionShape.Angle, new TubeProfileDimensions(110.000m, 110.000m, 9.000m)));
         Assert.False(SectionShapeRules.Accepts(
+            SectionShape.IBeam, new TubeProfileDimensions(96.000m, 100.000m, 8.000m)));
+        Assert.False(SectionShapeRules.Accepts(
             SectionShape.Channel, new PipeProfileDimensions(32.000m, 2.000m)));
 
         // And a closed shape must not accept open dimensions, or a tube would lose its wall.
         Assert.False(SectionShapeRules.Accepts(SectionShape.RectangularTube, Channel()));
+        Assert.False(SectionShapeRules.Accepts(SectionShape.RectangularTube, IBeam()));
         Assert.False(SectionShapeRules.Accepts(SectionShape.RoundPipe, Channel()));
     }
 
@@ -89,10 +100,25 @@ public class OpenProfileDimensionsTests
     {
         Assert.True(SectionShapeRules.IsOpen(SectionShape.Channel));
         Assert.True(SectionShapeRules.IsOpen(SectionShape.Angle));
+        Assert.True(SectionShapeRules.IsOpen(SectionShape.IBeam));
 
         Assert.False(SectionShapeRules.IsOpen(SectionShape.RoundPipe));
         Assert.False(SectionShapeRules.IsOpen(SectionShape.RectangularTube));
         Assert.False(SectionShapeRules.IsOpen(SectionShape.SigmaProfile));
+    }
+
+    [Fact]
+    public void IBeam_allowed_orientations_match_2_fold_roll_and_end_reversal_symmetry()
+    {
+        IReadOnlyList<PartAxialOrientation> orientations =
+            EndProfileMath.AllowedOrientations(SectionShape.IBeam, IBeam());
+
+        Assert.Equal(4, orientations.Count);
+        Assert.Contains(new PartAxialOrientation(false, 0), orientations);
+        Assert.Contains(new PartAxialOrientation(true, 0), orientations);
+        Assert.Contains(new PartAxialOrientation(false, 180), orientations);
+        Assert.Contains(new PartAxialOrientation(true, 180), orientations);
+        Assert.DoesNotContain(orientations, o => Math.Abs(o.NormalizedRollDegrees - 90.0) < 1e-6);
     }
 
     /// <summary>A measured profile cannot be built from a mismatched pair — the guard is not advisory.</summary>

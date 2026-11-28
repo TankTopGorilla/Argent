@@ -158,7 +158,7 @@ public sealed record ContourEvidenceRecord(
 /// <see cref="PreviewPalette"/> lives here.</para>
 /// </summary>
 public sealed record OpenSectionObservation(
-    /// <summary>"CHANNEL" | "ANGLE" — the open-profile family vocabulary.</summary>
+    /// <summary>"CHANNEL" | "ANGLE" | "IBEAM" — the open-profile family vocabulary.</summary>
     string Family,
     /// <summary>Overall extent along the profile's long axis, mm (a channel's mouth, an angle's leg).</summary>
     double HeightMm,

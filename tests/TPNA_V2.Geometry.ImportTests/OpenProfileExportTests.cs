@@ -83,6 +83,9 @@ public class OpenProfileExportTests
     private static string AngleStep(string file = AngleP1) =>
         Fixture("TestFiles", "L Profile", "STEP", file);
 
+    private static string IBeamStep(string file) =>
+        Fixture("TestFiles", "I Profile", "STEP", file);
+
     // ============================================================ 1. no ray scan (THE assertion)
 
     [Fact]
@@ -778,4 +781,71 @@ public class OpenProfileExportTests
 
     private static double Volume(Shape shape) =>
         shape.InspectProperties(InspectionPropertyKind.Volume).Mass;
+
+    [Fact]
+    public void Exported_HE100A_IBeam_stock_frames_with_zero_ray_scans_consistent_orientation_and_zero_interference()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "tpna-p2-ibeam", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string p1 = IBeamStep("P1-Hea HE100A(1)[1].step");
+            string p2 = IBeamStep("P2-Hea HE100A(1)[2].step");
+            string p3 = IBeamStep("P3-Hea HE100A(1)[5].step");
+            string p4 = IBeamStep("P4-Hea HE100A(1)[7].step");
+            string stockPath = Path.Combine(dir, "ibeam-stock.step");
+
+            PartExporter.ResetSectionTally();
+            ExportStockOutcome stock = PartExporter.WriteStock(
+                1, "ibeam-test", stockPath,
+                new[]
+                {
+                    new ExportPartInput("P3#1", p3, StartMm: 0.0, ExpectedLengthMm: 1693.235294),
+                    new ExportPartInput("P2#1", p2, StartMm: 1696.235294, ExpectedLengthMm: 1600.0),
+                    new ExportPartInput("P1#1", p1, StartMm: 3196.235294, ExpectedLengthMm: 900.0, AllowedOverlapBeforeMm: 100.0),
+                    new ExportPartInput("P4#1", p4, StartMm: 4099.235294, ExpectedLengthMm: 1357.735027),
+                },
+                StockLengthMm);
+
+            Assert.Equal(ExportStockOutcome.Written, stock.Status);
+            Assert.Null(stock.FailureReason);
+            Assert.Equal(4, stock.SolidCount);
+            Assert.Equal(0, PartExporter.SectionTally.RayScan);
+            Assert.Equal(4, PartExporter.SectionTally.OpenProfile);
+
+            // Re-open the exported STEP and verify every solid sits with flanges horizontal
+            // (Z in [-48, +48], Y in [-50, +50]) and ZERO pairwise 3D boolean interference.
+            using Shape compound = ShapeExchange.ReadStep(stockPath);
+            Shape[] solids = compound.GetSubShapes(ShapeKind.Solid);
+            Assert.Equal(4, solids.Length);
+
+            for (int i = 0; i < solids.Length; i++)
+            {
+                StockSection section = ReadStockSection(stockPath, solidIndex: i);
+                Assert.Equal(100.000, section.ExtentYMm, 0.05);
+                Assert.Equal(96.000, section.ExtentZMm, 0.05);
+                Assert.True(section.OccupancyAtPlusZMm >= FullFraction,
+                    $"solid[{i}] top flange (+Z) must be full, got {section.OccupancyAtPlusZMm:F4}");
+                Assert.True(section.OccupancyAtMinusZMm >= FullFraction,
+                    $"solid[{i}] bottom flange (-Z) must be full, got {section.OccupancyAtMinusZMm:F4}");
+            }
+
+            // Pairwise boolean intersection volume across all placed solids must be 0 mm^3
+            // (including the 45-degree miter common cut between P2#1 and P1#1!).
+            for (int i = 0; i < solids.Length; i++)
+            {
+                for (int j = i + 1; j < solids.Length; j++)
+                {
+                    using Shape common = solids[i].Common(solids[j]);
+                    double overlapVol = common.GetSubShapes(ShapeKind.Solid).Sum(Volume);
+                    Assert.True(overlapVol <= 1e-3,
+                        $"exported I-beam solids[{i}] and [{j}] interfere with volume {overlapVol:F6} mm^3");
+                }
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
 }

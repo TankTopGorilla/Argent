@@ -272,10 +272,10 @@ public static class ResponseValidator
             return;
         }
 
-        if (section.Family is not ("CHANNEL" or "ANGLE"))
+        if (section.Family is not ("CHANNEL" or "ANGLE" or "IBEAM"))
         {
             failures.Add(new ProtocolViolation(ProtocolViolationCode.UnsupportedSectionFamily,
-                $"Open section family '{section.Family}' is not one of CHANNEL | ANGLE."));
+                $"Open section family '{section.Family}' is not one of CHANNEL | ANGLE | IBEAM."));
             return;
         }
 
@@ -315,11 +315,13 @@ public static class ResponseValidator
             return;
         }
 
-        if (section.Family == "CHANNEL" &&
+        if (section.Family is "CHANNEL" or "IBEAM" &&
             (section.WebThicknessMm is not { } web || !double.IsFinite(web) || web <= 0))
         {
             failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidSectionPayload,
-                "A CHANNEL must carry a finite, strictly positive web thickness."));
+                section.Family == "CHANNEL"
+                    ? "A CHANNEL must carry a finite, strictly positive web thickness."
+                    : "An IBEAM must carry a finite, strictly positive web thickness."));
             return;
         }
 

@@ -297,11 +297,10 @@ public sealed class OpenProfileRecognitionTests : IDisposable
     }
 
     [Fact]
-    public void C_a_real_I_beam_is_REFUSED_by_its_second_mouth_not_accepted_as_an_open_profile()
+    public void C_a_real_I_beam_HE100A_is_classified_as_IBeam_with_accurate_measured_dimensions()
     {
-        // The real HE100A fixture from the same TestFiles set. It is one concave loop — so a naive
-        // "concave means channel" classifier accepts it — but it has TWO reflex runs (measured:
-        // 128 + 128 vertices), i.e. two mouths: an I-beam, which D3 puts out of scope.
+        // The real HE100A fixture from TestFiles/I Profile/STEP. Wide-flange profile (B=100 > H=96)
+        // with two open mouths (16/96 = 0.1667 mouth occupancy) and R=12 root fillets.
         string path = Fixture("I Profile", "STEP", "P1-Hea HE100A(1)[1].step");
         Assert.True(File.Exists(path), $"fixture missing: {path}");
         using ImportedSolid? solid = CadImporter.TryImport(path, out string failure, out _);
@@ -314,9 +313,86 @@ public sealed class OpenProfileRecognitionTests : IDisposable
         ContourLoop only = Assert.Single(contour!.Loops);
         Assert.False(SectionContourMath.IsConvex(only));
 
-        string reason = Refusal(only);
-        Assert.Contains("2 reflex", reason, StringComparison.Ordinal);
-        Assert.Contains("not a channel or angle", reason, StringComparison.Ordinal);
+        OpenSectionMeasurement m = Classify(only);
+        Assert.Equal(ContourSectionReader.FamilyIBeam, m.Family);
+        Assert.Equal(96.000, m.HeightMm, 0.02);
+        Assert.Equal(100.000, m.WidthMm, 0.02);
+        Assert.Equal(5.000, m.WebThicknessMm, 0.02);
+        Assert.Equal(8.000, m.FlangeThicknessMm, 0.02);
+        Assert.Equal(0.0, m.TaperDeg, 0.05);
+        Assert.Equal(80.000, m.ClearSpanMm, 0.05);
+    }
+
+    [Fact]
+    public void C_synthetic_IPE200_HEB100_and_tapered_IBeams_classify_accurately_across_poses()
+    {
+        // Narrow-flange IPE200 (H=200 > B=100, tw=5.6, tf=8.5)
+        var ipe200 = Sampled(new[]
+        {
+            (-50.0, -100.0), (50.0, -100.0), (50.0, -91.5), (2.8, -91.5),
+            (2.8, 91.5), (50.0, 91.5), (50.0, 100.0), (-50.0, 100.0),
+            (-50.0, 91.5), (-2.8, 91.5), (-2.8, -91.5), (-50.0, -91.5),
+        }, samplesPerEdge: 6);
+
+        OpenSectionMeasurement ipe = Classify(Loop(ipe200));
+        Assert.Equal(ContourSectionReader.FamilyIBeam, ipe.Family);
+        Assert.Equal(200.0, ipe.HeightMm, 0.02);
+        Assert.Equal(100.0, ipe.WidthMm, 0.02);
+        Assert.Equal(5.6, ipe.WebThicknessMm, 0.02);
+        Assert.Equal(8.5, ipe.FlangeThicknessMm, 0.02);
+        Assert.Equal(0.0, ipe.TaperDeg, 0.05);
+        Assert.Equal(183.0, ipe.ClearSpanMm, 0.05);
+
+        // Pose invariance: rotate IPE200 by 37 degrees and verify identical measurements.
+        double rad = 37.0 * Math.PI / 180.0;
+        double cos = Math.Cos(rad), sin = Math.Sin(rad);
+        var rotated = ImmutableArray.CreateRange(
+            ipe200.Select(p => (p.U * cos - p.V * sin, p.U * sin + p.V * cos)));
+        OpenSectionMeasurement ipeRot = Classify(Loop(rotated));
+        Assert.Equal(ContourSectionReader.FamilyIBeam, ipeRot.Family);
+        Assert.Equal(ipe.HeightMm, ipeRot.HeightMm, 0.02);
+        Assert.Equal(ipe.WidthMm, ipeRot.WidthMm, 0.02);
+        Assert.Equal(ipe.WebThicknessMm, ipeRot.WebThicknessMm, 0.02);
+        Assert.Equal(ipe.FlangeThicknessMm, ipeRot.FlangeThicknessMm, 0.02);
+
+        // Square-aspect HEB100 (H=100, B=100, tw=6, tf=10)
+        var heb100 = Sampled(new[]
+        {
+            (-50.0, -50.0), (50.0, -50.0), (50.0, -40.0), (3.0, -40.0),
+            (3.0, 40.0), (50.0, 40.0), (50.0, 50.0), (-50.0, 50.0),
+            (-50.0, 40.0), (-3.0, 40.0), (-3.0, -40.0), (-50.0, -40.0),
+        }, samplesPerEdge: 6);
+        OpenSectionMeasurement heb = Classify(Loop(heb100));
+        Assert.Equal(ContourSectionReader.FamilyIBeam, heb.Family);
+        Assert.Equal(100.0, heb.HeightMm, 0.02);
+        Assert.Equal(100.0, heb.WidthMm, 0.02);
+        Assert.Equal(6.0, heb.WebThicknessMm, 0.02);
+        Assert.Equal(10.0, heb.FlangeThicknessMm, 0.02);
+
+        // Tapered-flange I-beam (INP-style: H=120, B=60, tw=5, flange tapers from 9 mm near web to 5 mm at toe -> ~8.13 deg)
+        var tapered = Sampled(new[]
+        {
+            (-30.0, -60.0), (30.0, -60.0), (30.0, -55.0), (2.5, -51.0),
+            (2.5, 51.0), (30.0, 55.0), (30.0, 60.0), (-30.0, 60.0),
+            (-30.0, 55.0), (-2.5, 51.0), (-2.5, -51.0), (-30.0, -55.0),
+        }, samplesPerEdge: 6);
+        OpenSectionMeasurement inp = Classify(Loop(tapered));
+        Assert.Equal(ContourSectionReader.FamilyIBeam, inp.Family);
+        Assert.Equal(120.0, inp.HeightMm, 0.02);
+        Assert.Equal(60.0, inp.WidthMm, 0.02);
+        Assert.Equal(5.0, inp.WebThicknessMm, 0.02);
+        Assert.True(inp.TaperDeg > 7.5 && inp.TaperDeg < 9.0, $"expected ~8.27 deg taper, got {inp.TaperDeg:F3}");
+
+        // 4-mouth cross (+) is refused by mouth count with clear message.
+        var cross = Sampled(new[]
+        {
+            (-10.0, -50.0), (10.0, -50.0), (10.0, -10.0), (50.0, -10.0),
+            (50.0, 10.0), (10.0, 10.0), (10.0, 50.0), (-10.0, 50.0),
+            (-10.0, 10.0), (-50.0, 10.0), (-50.0, -10.0), (-10.0, -10.0),
+        }, samplesPerEdge: 4);
+        string crossWhy = Refusal(Loop(cross));
+        Assert.Contains("4 reflex", crossWhy, StringComparison.Ordinal);
+        Assert.Contains("not a channel, angle or I-beam", crossWhy, StringComparison.Ordinal);
     }
 
     [Fact]

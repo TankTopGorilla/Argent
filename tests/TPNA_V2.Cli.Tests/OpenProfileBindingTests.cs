@@ -155,4 +155,40 @@ public class OpenProfileBindingTests
         Assert.Contains("w5.5", channelLabel, StringComparison.Ordinal);
         Assert.DoesNotContain("w", angleLabel, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void An_IBeam_labels_computes_area_matches_stock_rack_and_parses_cli_repair()
+    {
+        var he100a = new OpenProfileDimensions(96.000m, 100.000m, 5.000m, 8.000m, 0m, 80.000m);
+        var identity = new CrossSectionIdentity(
+            SectionShape.IBeam,
+            he100a,
+            new ContourProof.Open(ChannelContour()));
+
+        string label = PrototypeRunner.CrossSectionLabel(identity);
+        Assert.Equal("IBeam 96x100x8w5", label);
+
+        // Area = 2 * 100 * 8 + (96 - 16) * 5 = 2000 mm2
+        double area = MaterialEstimator.ComputeCrossSectionAreaMm2(he100a);
+        Assert.Equal(2000.0, area, 6);
+        Assert.True(MaterialEstimator.TryParseCrossSectionAreaMm2(label, out double parsedArea));
+        Assert.Equal(2000.0, parsedArea, 6);
+
+        // Stock rack matching: matches regardless of 96x100 vs 100x96 or HEA/IPE/IBeam prefix.
+        var rack = new ProfileStockRack("HEA 100x96x8w5", System.Collections.Immutable.ImmutableArray.Create(new StockBatch(6000, 10)), Category: StockProfileCategory.IBeam);
+        Assert.True(rack.Matches(label));
+        Assert.True(new ProfileStockRack("IBeam 96x100x8", System.Collections.Immutable.ImmutableArray.Create(new StockBatch(6000, 10))).Matches(label));
+        Assert.False(new ProfileStockRack("Channel 96x100x8w5", System.Collections.Immutable.ImmutableArray.Create(new StockBatch(6000, 10))).Matches(label));
+
+        // CLI --repair supports ibeam / hea / ipe / heb aliases.
+        PrototypeOptions opts = TPNA_V2.Cli.Program.ParseNest(new[]
+        {
+            "--parts", @"C:\parts",
+            "--repair", "P1:shape=hea,height=96,width=100,flange=8,web=5,clear-span=80,reason=confirmed HE100A",
+        });
+        PartRepairSpec repair = Assert.Single(opts.Repairs);
+        Assert.Equal(SectionShape.IBeam, repair.Correction.Shape);
+        var repairedDims = Assert.IsType<OpenProfileDimensions>(repair.Correction.Dimensions);
+        Assert.Equal(5m, repairedDims.WebThicknessMm);
+    }
 }

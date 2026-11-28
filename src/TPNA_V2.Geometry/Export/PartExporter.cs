@@ -622,11 +622,11 @@ public static class PartExporter
         {
             if (!ContourSectionReader.TryClassifyOpen(contour, out open, out openWhy) || open is null)
             {
-                // The contour was cut and read, but it is NOT a channel or an angle. That is a verdict
+                // The contour was cut and read, but it is NOT a supported open profile. That is a verdict
                 // about the part, so it is a refusal by name - never a licence to scan.
                 Interlocked.Increment(ref _unusableProfiles);
                 return ParametricExportSectionResult.Refused(
-                    openWhy ?? "the section contour is an open outline that is not a channel or an angle");
+                    openWhy ?? "the section contour is an open outline that is not a channel, angle, or I-beam");
             }
         }
         catch (NativeEnvironmentException)
@@ -669,6 +669,7 @@ public static class PartExporter
         {
             ContourSectionReader.FamilyChannel => OpenProfileFamily.Channel,
             ContourSectionReader.FamilyAngle => OpenProfileFamily.Angle,
+            ContourSectionReader.FamilyIBeam => OpenProfileFamily.IBeam,
             _ => null,
         };
 
@@ -719,8 +720,16 @@ public static class PartExporter
         double height = Math.Max(open.HeightMm, open.WidthMm);
         double width = Math.Min(open.HeightMm, open.WidthMm);
 
+        string exportFamily = family.Value switch
+        {
+            OpenProfileFamily.Channel => "CHANNEL",
+            OpenProfileFamily.Angle => "ANGLE",
+            OpenProfileFamily.IBeam => "IBEAM",
+            _ => throw new ArgumentOutOfRangeException(nameof(open), open.Family, "unknown open-profile family"),
+        };
+
         return ParametricExportSectionResult.FromSection(new SectionObservation(
-            family == OpenProfileFamily.Channel ? "CHANNEL" : "ANGLE",
+            exportFamily,
             D1Mm: width,
             D2Mm: height,
             // An open profile has NO wall and no bore. Zero, deliberately, and never read as a wall:

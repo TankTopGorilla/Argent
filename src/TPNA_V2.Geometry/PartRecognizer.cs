@@ -798,28 +798,72 @@ public static class PartRecognizer
                     // boundary"). That throw was being swallowed by the contour `catch` below, which
                     // silently dropped the part into the 360-ray scan — +23 s per angle, 150x on the
                     // real fixture. So the profile is OPTIONAL evidence here: measured when it can be,
-                    // absent when the geometry cannot support a centroid ray.
+                    // Keep OpenSectionObservation.OuterWidths EMPTY for all open profiles: the open
+                    // identity basis is the measured contour loop (LoopMm), and centroid support widths
+                    // are impossible on channels/angles and never used for open contour equivalence.
                     double[] outer = Array.Empty<double>();
-                    if (mid.Contour is { Loops.Length: 1 } c0 && TrySafeSupportWidths(c0.Loops[0], out double[] w))
+
+                    string openWireFamily = openProfile.Family switch
                     {
-                        outer = w;
-                    }
+                        ContourSectionReader.FamilyChannel => "CHANNEL",
+                        ContourSectionReader.FamilyAngle => "ANGLE",
+                        ContourSectionReader.FamilyIBeam => "IBEAM",
+                        _ => throw new ArgumentOutOfRangeException(
+                            nameof(openProfile), openProfile.Family,
+                            "unknown open-profile family"),
+                    };
+
+                    OpenProfileFamily facingFamily = openProfile.Family switch
+                    {
+                        ContourSectionReader.FamilyChannel => OpenProfileFamily.Channel,
+                        ContourSectionReader.FamilyAngle => OpenProfileFamily.Angle,
+                        ContourSectionReader.FamilyIBeam => OpenProfileFamily.IBeam,
+                        _ => throw new ArgumentOutOfRangeException(
+                            nameof(openProfile), openProfile.Family,
+                            "unknown open-profile family"),
+                    };
+
+                    double thinAngleDeg = 0;
+                    bool hasFacing = !openProfile.SideOccupancy.IsDefaultOrEmpty
+                        && openProfile.SideOccupancy.Length == 4
+                        && OpenProfileFacingRule.TryThinDirectionAngleDeg(
+                            facingFamily,
+                            openProfile.LongAxisU,
+                            openProfile.LongAxisV,
+                            openProfile.SideOccupancy[0],
+                            openProfile.SideOccupancy[1],
+                            openProfile.SideOccupancy[2],
+                            openProfile.SideOccupancy[3],
+                            out thinAngleDeg,
+                            out _);
+
+                    // For centrally symmetric I-beams, compute a local 360-sample convex-hull support
+                    // width array ONLY for AnalyzeEnds (never stored on OpenSectionObservation.OuterWidths)
+                    // so miter planes and complex ends solve accurate 360° profiles for common-cut mating
+                    // and clearance without touching the empty OuterWidths contract.
+                    double[]? endOuterWidths = openProfile.Family == ContourSectionReader.FamilyIBeam
+                        && mid.Contour is { Loops.Length: 1 } ibeamContour
+                        ? ConvexHullSupportWidths(ibeamContour.Loops[0], EndProfileBuilder.Samples)
+                        : null;
 
                     // ENDS: kind and normal angle ARE measurable for an open profile — they come from
-                    // the cut faces, not from a section support contour. Only the 360 axial profile is
-                    // unmeasured, and AnalyzeEnds is called with no section widths so it fails closed on
-                    // the profile rather than inventing one (measured: note='no measured 360-sample
-                    // section contour was supplied'). A missing end is never fabricated: if the call
-                    // throws, the observation carries no end and the mapper reports review, as before.
+                    // the cut faces, not from a section support contour. For I-beams we also supply
+                    // the convex-hull outer envelope so planar miters yield canonical stock-basis profiles.
                     (EndObservation? EndA, EndObservation? EndB) openEnds;
                     try
                     {
-                        var (measuredA, measuredB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax);
+                        var (measuredA, measuredB) = SolidMeasurement.AnalyzeEnds(
+                            shape, axis, tMin, tMax, endOuterWidths);
+                        if (hasFacing && openProfile.Family == ContourSectionReader.FamilyIBeam)
+                        {
+                            measuredA = CanonicalizeEndProfile(measuredA, thinAngleDeg);
+                            measuredB = CanonicalizeEndProfile(measuredB, thinAngleDeg);
+                        }
+
                         openEnds = (measuredA, measuredB);
                         evidence.Add($"openEnds: A={measuredA.Kind}{AngleText(measuredA)} " +
                                      $"B={measuredB.Kind}{AngleText(measuredB)} " +
-                                     $"(kind and angle are measured from the cut faces; the 360 axial " +
-                                     $"profile is UNMEASURED because an open section has no support contour)");
+                                     $"profiles=({measuredA.ProfileKind}/{measuredB.ProfileKind})");
                     }
                     catch (NativeEnvironmentException)
                     {
@@ -832,19 +876,21 @@ public static class PartRecognizer
                                      "review rather than being assumed square");
                     }
 
+                    // Canonical right-handed stock-plane projection of LoopMm:
+                    // Z0 = cos(φ)·u + sin(φ)·v, Y0 = Z0 × axis = sin(φ)·u − cos(φ)·v (det = +1).
+                    // Strictly proper (no reflection), so chiral L-angles never mirror while parts of
+                    // the same open profile modeled in different 3D poses share one canonical loop basis.
+                    ImmutableArray<(double X, double Y)> canonicalLoop = hasFacing
+                        ? ProjectLoopToCanonicalStockPlane(mid.Contour!.Loops[0].Points, thinAngleDeg)
+                        : ImmutableArray.CreateRange(
+                            mid.Contour!.Loops[0].Points.Select(p => (X: p.U, Y: p.V)));
+
                     openMeasurement = new PartObservation(
-                        // The ends are RECOGNISER-MEASURED, not absent: AnalyzeEnds is asked for the
-                        // kind and normal angle of each cut face, which needs no section support
-                        // contour. Only the 360-sample axial PROFILE is omitted, because it is solved
-                        // against a section contour an open profile cannot produce (the area centroid
-                        // sits outside the steel). Withholding the whole end would report a
-                        // measured MITER as "requires review" and block the part at the binding gate.
                         path, format, RecognitionStatus.Observed, null,
                         null, openEnds.EndA, openEnds.EndB, true, null, span, evidence.ToImmutable())
                     {
                         OpenSection = new OpenSectionObservation(
-                            Family: openProfile.Family == ContourSectionReader.FamilyChannel
-                                ? "CHANNEL" : "ANGLE",
+                            Family: openWireFamily,
                             HeightMm: openProfile.HeightMm,
                             WidthMm: openProfile.WidthMm,
                             // NaN on the record means "no web at all" (an angle); the wire spells absence
@@ -857,13 +903,9 @@ public static class PartRecognizer
                             OuterWidths: outer,
                             StationMm: tMin + 0.5 * span)
                         {
-                            // THE IDENTITY BASIS: the measured outline of the section's single loop.
-                            // Carried as raw points, not resampled — the parent normalises it exactly
-                            // once, through OpenContourIdentity.TryCreate, so both processes derive the
-                            // same basis from the same evidence. Re-normalising a 360 resample is not
-                            // idempotent (measured drift 0.1467-0.2091 mm, past the 0.1 mm rule).
-                            LoopMm = ImmutableArray.CreateRange(
-                                mid.Contour!.Loops[0].Points.Select(p => (X: p.U, Y: p.V))),
+                            // THE IDENTITY BASIS: the measured outline of the section's single loop,
+                            // projected into the canonical right-handed stock cross-section plane.
+                            LoopMm = canonicalLoop,
                         },
                     };
                     return ContourAttempt.Measured;
@@ -927,14 +969,21 @@ public static class PartRecognizer
     /// </summary>
     private static string DescribeOpenProfile(OpenSectionMeasurement open)
     {
-        bool channel = open.Family == ContourSectionReader.FamilyChannel;
-        string dimensions = channel
-            ? $"{open.HeightMm:F3} x {open.WidthMm:F3} mm (mouth x flange projection), web " +
-              $"{open.WebThicknessMm:F3} mm, flange {open.FlangeThicknessMm:F3} mm at mid-depth, clear " +
-              $"mouth {open.ClearSpanMm:F3} mm, clear between legs at mid-depth " +
-              $"{open.ClearSpanAtMidDepthMm:F3} mm"
-            : $"{open.HeightMm:F3} x {open.WidthMm:F3} mm legs, {open.FlangeThicknessMm:F3} mm thick, " +
-              $"inner flat {open.ClearSpanMm:F3} mm";
+        string dimensions = open.Family switch
+        {
+            ContourSectionReader.FamilyChannel =>
+                $"{open.HeightMm:F3} x {open.WidthMm:F3} mm (mouth x flange projection), web " +
+                $"{open.WebThicknessMm:F3} mm, flange {open.FlangeThicknessMm:F3} mm at mid-depth, clear " +
+                $"mouth {open.ClearSpanMm:F3} mm, clear between legs at mid-depth " +
+                $"{open.ClearSpanAtMidDepthMm:F3} mm",
+            ContourSectionReader.FamilyIBeam =>
+                $"{open.HeightMm:F3} x {open.WidthMm:F3} mm (depth x flange width), web " +
+                $"{open.WebThicknessMm:F3} mm, flange {open.FlangeThicknessMm:F3} mm at mid-wing, clear " +
+                $"between flanges {open.ClearSpanMm:F3} mm",
+            _ =>
+                $"{open.HeightMm:F3} x {open.WidthMm:F3} mm legs, {open.FlangeThicknessMm:F3} mm thick, " +
+                $"inner flat {open.ClearSpanMm:F3} mm",
+        };
 
         string taper = open.TaperDeg >= 0.05
             ? $" The leg faces are drafted {open.TaperDeg:F3} deg (measured), so the flange is not " +
@@ -944,8 +993,138 @@ public static class PartRecognizer
         return
             $"contour: OPEN profile MEASURED as {open.Family} {dimensions}. This is a supported open " +
             "section and its geometry was measured from the outline alone - no ray scan, no bounding box. " +
-            "It cannot be nested yet: the domain model has no open-section representation (Phase 3), so no " +
-            $"verified profile is issued here.{taper}";
+            $"{taper}";
+    }
+
+    /// <summary>
+    /// Projects a section-plane loop in <c>(u, v)</c> into the canonical right-handed stock cross-section
+    /// plane <c>(Y0, Z0)</c> defined by <paramref name="thinDirectionAngleDeg"/>:
+    /// <c>Z0 = cos(φ)·u + sin(φ)·v</c>, <c>Y0 = Z0 × axis = sin(φ)·u − cos(φ)·v</c>.
+    /// Determinant is <c>+1</c> (pure rotation, never a reflection).
+    /// </summary>
+    private static ImmutableArray<(double X, double Y)> ProjectLoopToCanonicalStockPlane(
+        ImmutableArray<(double U, double V)> points,
+        double thinDirectionAngleDeg)
+    {
+        double phi = thinDirectionAngleDeg * Math.PI / 180.0;
+        double cos = Math.Cos(phi);
+        double sin = Math.Sin(phi);
+        var builder = ImmutableArray.CreateBuilder<(double X, double Y)>(points.Length);
+        for (int i = 0; i < points.Length; i++)
+        {
+            double u = points[i].U;
+            double v = points[i].V;
+            builder.Add((sin * u - cos * v, cos * u + sin * v));
+        }
+
+        return builder.MoveToImmutable();
+    }
+
+    /// <summary>
+    /// Computes 360 convex-hull ray-radius support widths <c>w(θ) = r(θ) + r(θ + 180°)</c> in
+    /// <c>(u, v)</c> for <see cref="SolidMeasurement.AnalyzeEnds"/> without populating
+    /// <see cref="OpenSectionObservation.OuterWidths"/>. Uses the exact ray-to-boundary distance
+    /// <c>r(θ)</c> from the extent center to the loop's convex hull — matching
+    /// <see cref="EndProfileBuilder"/>'s <c>ρ(θ)·u(θ)</c> convention (never the orthogonal support
+    /// projection, which overshoots rectangular corners on miter cuts).
+    /// </summary>
+    private static double[] ConvexHullSupportWidths(ContourLoop loop, int samples)
+    {
+        (double U, double V)[] hull = ConvexHullCcw(loop.Points);
+        int m = hull.Length;
+        var widths = new double[samples];
+        if (m < 3) return widths;
+
+        // Precompute outward edge normals and half-plane offsets: p · n_k <= offset_k.
+        var nx = new double[m];
+        var ny = new double[m];
+        var offset = new double[m];
+        for (int k = 0; k < m; k++)
+        {
+            (double aU, double aV) = hull[k];
+            (double bU, double bV) = hull[(k + 1) % m];
+            double dx = bU - aU;
+            double dy = bV - aV;
+            // CCW edge -> outward normal is (dy, -dx).
+            nx[k] = dy;
+            ny[k] = -dx;
+            offset[k] = aU * dy - aV * dx;
+        }
+
+        double RayRadius(double dirU, double dirV)
+        {
+            double best = double.PositiveInfinity;
+            for (int k = 0; k < m; k++)
+            {
+                double denom = dirU * nx[k] + dirV * ny[k];
+                if (denom > 1e-12)
+                {
+                    double t = offset[k] / denom;
+                    if (t < best) best = t;
+                }
+            }
+
+            return double.IsFinite(best) && best > 0 ? best : 0;
+        }
+
+        for (int i = 0; i < samples; i++)
+        {
+            double th = 2.0 * Math.PI * i / samples;
+            double c = Math.Cos(th);
+            double s = Math.Sin(th);
+            widths[i] = RayRadius(c, s) + RayRadius(-c, -s);
+        }
+
+        return widths;
+    }
+
+    private static (double U, double V)[] ConvexHullCcw(ImmutableArray<(double U, double V)> points)
+    {
+        var sorted = points.OrderBy(p => p.U).ThenBy(p => p.V).ToList();
+        if (sorted.Count < 3) return sorted.ToArray();
+
+        static double Cross((double U, double V) o, (double U, double V) a, (double U, double V) b) =>
+            (a.U - o.U) * (b.V - o.V) - (a.V - o.V) * (b.U - o.U);
+
+        var lower = new List<(double U, double V)>();
+        foreach (var p in sorted)
+        {
+            while (lower.Count >= 2 && Cross(lower[^2], lower[^1], p) <= 0)
+                lower.RemoveAt(lower.Count - 1);
+            lower.Add(p);
+        }
+
+        var upper = new List<(double U, double V)>();
+        for (int i = sorted.Count - 1; i >= 0; i--)
+        {
+            var p = sorted[i];
+            while (upper.Count >= 2 && Cross(upper[^2], upper[^1], p) <= 0)
+                upper.RemoveAt(upper.Count - 1);
+            upper.Add(p);
+        }
+
+        lower.RemoveAt(lower.Count - 1);
+        upper.RemoveAt(upper.Count - 1);
+        lower.AddRange(upper);
+        return lower.ToArray();
+    }
+
+    /// <summary>
+    /// Rotates a measured end profile from <c>SectionBasis(axis)</c> into the canonical stock
+    /// <c>(Y0, Z0)</c> θ basis using <see cref="EndProfileMath.ToCanonicalStockBasis"/>.
+    /// </summary>
+    private static EndObservation CanonicalizeEndProfile(EndObservation end, double thinDirectionAngleDeg)
+    {
+        bool measured = string.Equals(end.ProfileKind, "PLANAR", StringComparison.Ordinal) ||
+                        string.Equals(end.ProfileKind, "BOUNDARY", StringComparison.Ordinal);
+        if (!measured || end.ProfileMm.IsDefaultOrEmpty)
+            return end;
+
+        EndProfile canonical = EndProfileMath.ToCanonicalStockBasis(
+            EndProfile.FromSamples(end.ProfileMm), thinDirectionAngleDeg);
+        return canonical.IsConstant
+            ? end with { ProfileMm = default, ProfileKind = "CONSTANT" }
+            : end with { ProfileMm = canonical.Samples };
     }
 
     /// <summary>One station's attempt: did the cut READ, how many loops, and did they classify.</summary>
