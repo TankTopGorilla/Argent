@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using TPNA_V2.Application;
+using TPNA_V2.Desktop.ViewModels;
 using TPNA_V2.Domain;
 using TPNA_V2.Recognition.Isolation.Export;
 
@@ -533,6 +535,223 @@ public sealed class ShellViewModelTests : IDisposable
 
         Assert.Equal(Path.Combine(emptyChosenDir, "plan.json"), unresolved);
         Assert.False(File.Exists(unresolved));
+    }
+
+    [Fact]
+    public async Task Loading_recent_job_restores_setup_results_export_and_disk_outputs_across_shared_output_folder_and_restart()
+    {
+        string partsA = Path.Combine(_directory, "parts-a");
+        string partsB = Path.Combine(_directory, "parts-b");
+        string sharedOutDir = Path.Combine(_directory, "shared-out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(partsA);
+        Directory.CreateDirectory(partsB);
+        Directory.CreateDirectory(sharedOutDir);
+
+        string partAFile = Path.Combine(partsA, "Alpha.igs");
+        string partBFile = Path.Combine(partsB, "Beta.step");
+        File.WriteAllText(partAFile, "stub-a");
+        File.WriteAllText(partBFile, "stub-b");
+
+        PrototypeResult resultA = new(
+            new PrototypeRunSettings("best-fit", 6000, 5, 3, 250, "IGES", 1.5, HeadTrimMm: 10),
+            ImmutableArray.Create(
+                new DefinitionReport("Alpha", "Alpha", partAFile, 3, 900, true,
+                    ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(
+                new JobReport(
+                    "job-alpha",
+                    "RectangularTube 40x40x2",
+                    ImmutableArray.Create(
+                        new StockRow(1, ImmutableArray.Create(new PlacedRow("Alpha#1", "Alpha", 900, 16.5)), 4833.5, 0, 4833.5, 6000)),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    0.45)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        PrototypeResult resultB = new(
+            new PrototypeRunSettings("ffd", 12000, 0, 4, 0, "STEP", 0),
+            ImmutableArray.Create(
+                new DefinitionReport("Beta", "Beta", partBFile, 2, 2000, true,
+                    ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(
+                new JobReport(
+                    "job-beta",
+                    "RectangularTube 60x40x4",
+                    ImmutableArray.Create(
+                        new StockRow(1, ImmutableArray.Create(new PlacedRow("Beta#1", "Beta", 2000, 0)), 10000, 0, 10000, 12000),
+                        new StockRow(2, ImmutableArray.Create(new PlacedRow("Beta#2", "Beta", 2000, 0)), 10000, 0, 10000, 12000)),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    0.33)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: partsA,
+            OutputDirectory: sharedOutDir,
+            StockLengthMm: 6000,
+            StartGapMm: 5,
+            InterPartGapMm: 3,
+            RightClampDeadzoneMm: 250,
+            KerfMm: 1.5,
+            Strategy: "best-fit",
+            CommonCuts: true,
+            HeadTrimMm: 10));
+
+        int runIndex = 0;
+        TaskCompletionSource<bool>? runDone = null;
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (options, _, _) =>
+            {
+                PrototypeResult res = runIndex++ == 0 ? resultA : resultB;
+                ShellViewModel.WriteRunOutputs(res, options.OutputDirectory);
+                return Task.FromResult(res);
+            },
+            settingsPath: settingsPath);
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Results)
+            {
+                runDone?.TrySetResult(true);
+            }
+        };
+
+        // Run Job A into sharedOutDir.
+        runDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        shell.Setup.RunCommand.Execute(null);
+        Assert.Same(runDone.Task, await Task.WhenAny(runDone.Task, Task.Delay(TimeSpan.FromSeconds(5))));
+
+        // Change setup and run Job B into the SAME sharedOutDir (overwrites plan.json/report.html on disk).
+        shell.ShowSetupCommand.Execute(null);
+        shell.Setup.PartsDirectory = partsB;
+        shell.Setup.StockLengthMm = 12000;
+        shell.Setup.KerfMm = 0;
+        shell.Setup.HeadTrimMm = 0;
+        shell.Setup.Strategy = "ffd";
+        shell.Setup.AllowCommonCuts = false;
+
+        runDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        shell.Setup.RunCommand.Execute(null);
+        Assert.Same(runDone.Task, await Task.WhenAny(runDone.Task, Task.Delay(TimeSpan.FromSeconds(5))));
+
+        // Return to Setup and load Job A from Recent jobs.
+        shell.ShowSetupCommand.Execute(null);
+        RecentJob recentA = shell.Setup.RecentJobItems.Single(j => j.PartsDirectory == partsA);
+        shell.Setup.LoadRecentJobCommand.Execute(recentA);
+
+        Assert.Equal(partsA, shell.Setup.PartsDirectory);
+        Assert.Equal(sharedOutDir, shell.Setup.OutputDirectory);
+        Assert.Equal(6000, shell.Setup.StockLengthMm);
+        Assert.Equal(1.5, shell.Setup.KerfMm);
+        Assert.Equal(10, shell.Setup.HeadTrimMm);
+        Assert.Equal("best-fit", shell.Setup.Strategy);
+        Assert.True(shell.Setup.AllowCommonCuts);
+        Assert.True(shell.Setup.HasImportedParts);
+        Assert.Contains("3 pieces", shell.Setup.PartsSummary);
+
+        Assert.Same(shell.Results, shell.Current);
+        Assert.True(shell.Results.HasResult);
+        Assert.Equal("job-alpha", shell.Results.Stocks[0].JobId);
+        Assert.Equal(sharedOutDir, shell.Export.OutputDirectory);
+        Assert.Single(shell.Export.SelectableStocks);
+        Assert.Equal("job-alpha", shell.Export.SelectableStocks[0].JobId);
+        Assert.True(shell.Results.OpenHtmlReportCommand.CanExecute(null));
+        Assert.True(RecentJobSnapshotStore.MatchesResult(Path.Combine(sharedOutDir, "plan.json"), resultA));
+
+        // Simulate full application restart against the same settings.json and recent snapshots.
+        int restartRunCalls = 0;
+        var restarted = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) =>
+            {
+                restartRunCalls++;
+                return Task.FromResult(resultB);
+            },
+            settingsPath: settingsPath);
+
+        RecentJob persistedA = restarted.Setup.RecentJobItems.Single(j => j.PartsDirectory == partsA);
+        restarted.Setup.LoadRecentJobCommand.Execute(persistedA);
+
+        Assert.Equal(0, restartRunCalls);
+        Assert.Equal(partsA, restarted.Setup.PartsDirectory);
+        Assert.Equal(1.5, restarted.Setup.KerfMm);
+        Assert.True(restarted.Setup.HasImportedParts);
+        Assert.Same(restarted.Results, restarted.Current);
+        Assert.Equal("job-alpha", restarted.Results.Stocks[0].JobId);
+        Assert.Single(restarted.Export.SelectableStocks);
+        Assert.Equal("job-alpha", restarted.Export.SelectableStocks[0].JobId);
+    }
+
+    [Fact]
+    public void Legacy_recent_job_fallback_loads_matching_plan_and_preview_but_rejects_mismatched_folder()
+    {
+        string partsDir = Path.Combine(_directory, "legacy-parts");
+        string otherPartsDir = Path.Combine(_directory, "other-parts");
+        string outDir = Path.Combine(_directory, "legacy-out");
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(partsDir);
+        Directory.CreateDirectory(otherPartsDir);
+        Directory.CreateDirectory(outDir);
+
+        string partFile = Path.Combine(partsDir, "Rail.igs");
+        File.WriteAllText(partFile, "stub");
+
+        PrototypeResult diskResult = new(
+            new PrototypeRunSettings("best-fit", 6000, 3, 3, 250, "IGES", 0),
+            ImmutableArray.Create(
+                new DefinitionReport("Rail", "Rail", partFile, 2, 1200, true,
+                    ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)),
+            ImmutableArray.Create(
+                new JobReport(
+                    "job-legacy",
+                    "RectangularTube 40x40x2",
+                    ImmutableArray.Create(
+                        new StockRow(1, ImmutableArray.Create(
+                            new PlacedRow("Rail#1", "Rail", 1200, 3),
+                            new PlacedRow("Rail#2", "Rail", 1200, 1206)),
+                            3344, 0, 3344, 6000)),
+                    ImmutableArray<UnplacedPart>.Empty,
+                    0.4)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        ShellViewModel.WriteRunOutputs(diskResult, outDir);
+        PreviewMeshFile meshFile = PreviewViewModelTests.BuildMeshForResult(diskResult);
+        Assert.True(PreviewMeshJson.TryWriteAtomic(
+            Path.Combine(outDir, PreviewMeshFormat.FileName),
+            meshFile,
+            out _,
+            out _));
+
+        var matchingLegacy = new RecentJob(DateTimeOffset.UtcNow, partsDir, StockCount: 1);
+        var mismatchedLegacy = new RecentJob(DateTimeOffset.UtcNow.AddMinutes(-10), otherPartsDir, StockCount: 1);
+
+        AppSettingsStore.SaveTo(settingsPath, new AppSettings(
+            PartsDirectory: otherPartsDir,
+            OutputDirectory: outDir)
+            .WithRecentJob(mismatchedLegacy)
+            .WithRecentJob(matchingLegacy));
+
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => throw new InvalidOperationException("must not execute runner"),
+            settingsPath: settingsPath);
+
+        // Mismatched folder must NOT adopt outDir's plan.json as its Results.
+        shell.Setup.LoadRecentJobCommand.Execute(mismatchedLegacy);
+        Assert.Same(shell.Setup, shell.Current);
+        Assert.False(shell.Results.HasResult);
+
+        // Matching legacy job restores Setup parts, loads Results, and preserves matching 3D preview.
+        shell.Setup.LoadRecentJobCommand.Execute(matchingLegacy);
+        Assert.Equal(partsDir, shell.Setup.PartsDirectory);
+        Assert.True(shell.Setup.HasImportedParts);
+        Assert.Same(shell.Results, shell.Current);
+        Assert.True(shell.Results.HasResult);
+        Assert.Equal("job-legacy", shell.Results.Stocks[0].JobId);
+        Assert.True(shell.Preview.HasScene);
     }
 
     public void Dispose()

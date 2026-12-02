@@ -766,6 +766,119 @@ public sealed class SetupViewModelTests
         Assert.Equal(20.0, restored.BuildOptions().HeadTrimMm, 6);
     }
 
+    [Fact]
+    public void LoadRecentJob_with_embedded_JobDocument_restores_all_fields_parts_racks_and_fires_RecentJobLoaded()
+    {
+        var saved = new List<AppSettings>();
+        var doc = new JobDocument(
+            Version: JobDocument.CurrentVersion,
+            PartsDirectory: @"C:\jobs\alpha",
+            OutputDirectory: @"C:\out\alpha",
+            Parts: ImmutableArray.Create(
+                new SavedPartEntry(@"C:\jobs\alpha\BeamA.igs", 3),
+                new SavedPartEntry(@"C:\jobs\alpha\BraceB.igs", 2)),
+            AssemblyMultiplier: 4,
+            StockLengthMm: 12000,
+            StockBatches: ImmutableArray.Create(
+                new StockBatch(6000, 5),
+                new StockBatch(12000, 2)),
+            RemnantThresholdMm: 420,
+            StartGapMm: 8,
+            InterPartGapMm: 5,
+            RightClampDeadzoneMm: 180,
+            KerfMm: 2.5,
+            Strategy: "ffd",
+            CommonCuts: true,
+            PreviewMesh: true,
+            Objective: NestObjective.MaximizeLongestRemnant,
+            ProfileStockRacks: ImmutableArray.Create(
+                new ProfileStockRack(
+                    "RectangularTube 60x40x3",
+                    ImmutableArray.Create(new StockBatch(6000, 4)),
+                    "ss304",
+                    StockProfileCategory.RectangularTube)),
+            MaterialKey: "ss304",
+            AllowUnlistedProfileFallback: true,
+            HeadTrimMm: 12);
+
+        var recent = new RecentJob(
+            new DateTimeOffset(2026, 12, 1, 14, 0, 0, TimeSpan.Zero),
+            @"C:\jobs\alpha",
+            StockCount: 3,
+            Job: doc,
+            SnapshotId: "snap-alpha");
+
+        AppSettings initial = new AppSettings(
+            PartsDirectory: @"C:\jobs\other",
+            OutputDirectory: @"C:\out\other",
+            StockLengthMm: 3000,
+            KerfMm: 0,
+            Strategy: "best-fit",
+            CommonCuts: false).WithRecentJob(recent);
+
+        var vm = new SetupViewModel(() => null, initial, persist: saved.Add);
+        RecentJob? loadedEventArg = null;
+        vm.RecentJobLoaded += (_, job) => loadedEventArg = job;
+
+        Assert.True(vm.LoadRecentJobCommand.CanExecute(recent));
+        vm.LoadRecentJobCommand.Execute(recent);
+
+        Assert.Same(recent, loadedEventArg);
+        Assert.Equal(@"C:\jobs\alpha", vm.PartsDirectory);
+        Assert.Equal(@"C:\out\alpha", vm.OutputDirectory);
+        Assert.True(vm.HasImportedParts);
+        Assert.Contains("2 parts · 20 pieces (×4)", vm.PartsSummary);
+        Assert.Equal(420, vm.RemnantThresholdMm);
+        Assert.Equal(8, vm.StartGapMm);
+        Assert.Equal(12, vm.HeadTrimMm);
+        Assert.Equal(5, vm.InterPartGapMm);
+        Assert.Equal(180, vm.RightClampDeadzoneMm);
+        Assert.Equal(2.5, vm.KerfMm);
+        Assert.Equal("ffd", vm.Strategy);
+        Assert.True(vm.AllowCommonCuts);
+        Assert.True(vm.PreviewMesh);
+        Assert.Equal(NestObjective.MaximizeLongestRemnant, vm.Objective);
+        Assert.Equal("ss304", vm.DefaultMaterialKey);
+        Assert.Equal(2, vm.StockRows.Count);
+        Assert.Single(vm.ProfileRackRows);
+        Assert.Equal("RectangularTube 60x40x3", vm.ProfileRackRows[0].ProfileLabel);
+
+        PrototypeOptions opts = vm.BuildOptions();
+        Assert.Equal(2, opts.PartFiles.Length);
+        Assert.Equal(3 * 4, opts.Quantities.Single(q => q.Stem == "BeamA").Quantity);
+        Assert.Equal(2 * 4, opts.Quantities.Single(q => q.Stem == "BraceB").Quantity);
+        Assert.Single(saved);
+    }
+
+    [Fact]
+    public void BuildOptions_infers_IGES_format_when_folder_contains_only_iges_files_and_no_imported_parts()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tpna-iges-infer-" + Guid.NewGuid().ToString("N"));
+        string igesDir = Path.Combine(tempDir, "iges");
+        string stepDir = Path.Combine(tempDir, "step");
+        Directory.CreateDirectory(igesDir);
+        Directory.CreateDirectory(stepDir);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(igesDir, "Part1.igs"), "stub");
+            File.WriteAllText(Path.Combine(stepDir, "Part1.step"), "stub");
+
+            var igesVm = Create(new AppSettings(PartsDirectory: igesDir, OutputDirectory: @"C:\out"));
+            Assert.Equal("IGES", igesVm.BuildOptions().Format);
+
+            var stepVm = Create(new AppSettings(PartsDirectory: stepDir, OutputDirectory: @"C:\out"));
+            Assert.Equal("STEP", stepVm.BuildOptions().Format);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static SetupViewModel Create(AppSettings? settings = null) =>
         new(() => null, settings ?? new AppSettings(
             PartsDirectory: @"C:\parts",

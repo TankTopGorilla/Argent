@@ -17,7 +17,11 @@ namespace TPNA_V2.Application;
 public sealed record RecentJob(
     DateTimeOffset Timestamp,
     string PartsDirectory,
-    int StockCount);
+    int StockCount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    JobDocument? Job = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SnapshotId = null);
 
 /// <summary>
 /// The last run's settings, as a host UI remembers them between sessions. Defaults match the CLI
@@ -231,6 +235,7 @@ public static class AppSettingsStore
                 Directory.CreateDirectory(directory);
 
             File.WriteAllText(path, JsonSerializer.Serialize(settings, WriteOptions));
+            RecentJobSnapshotStore.Prune(path, settings.RecentJobs ?? Array.Empty<RecentJob>());
         }
         catch (Exception)
         {

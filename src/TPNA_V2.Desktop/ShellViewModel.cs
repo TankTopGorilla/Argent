@@ -62,6 +62,7 @@ public sealed class ShellViewModel : ObservableObject
         _export = CreateExport(null);
         Setup.RunRequested += OnRunRequested;
         Setup.RunAndExportRequested += OnRunAndExportRequested;
+        Setup.RecentJobLoaded += OnRecentJobLoaded;
         _current = Setup;
 
         ShowSetupCommand = new RelayCommand(ShowSetup, CanNavigate);
@@ -185,12 +186,95 @@ public sealed class ShellViewModel : ObservableObject
     private void OnRunCompleted(object? sender, PrototypeResult result)
     {
         Setup.IsRunning = false;
-        Setup.RecordCompletedRun(result.TotalStocks);
+        string snapshotId = Guid.NewGuid().ToString("N");
+        RecentJobSnapshotStore.Save(SettingsPath, snapshotId, result);
+        Setup.RecordCompletedRun(result.TotalStocks, result, snapshotId);
         _lastPreviewDirectory = Setup.OutputDirectory;
         Results = CreateResults(result, Setup.OutputDirectory);
         Export = CreateExport(result);
         Preview.Refresh();
         Current = Results;
+    }
+
+    private void OnRecentJobLoaded(object? sender, RecentJob job)
+    {
+        if (!CanNavigate())
+        {
+            return;
+        }
+
+        PrototypeResult? loadedResult = RecentJobSnapshotStore.TryLoad(SettingsPath, job.SnapshotId);
+        if (loadedResult is null)
+        {
+            string candidateOutputDir = !string.IsNullOrWhiteSpace(job.Job?.OutputDirectory)
+                ? job.Job.OutputDirectory
+                : Setup.OutputDirectory;
+            if (!string.IsNullOrWhiteSpace(candidateOutputDir))
+            {
+                PrototypeResult? fromPlan = RecentJobSnapshotStore.TryLoadFromPlanJson(
+                    Path.Combine(candidateOutputDir, "plan.json"));
+                if (fromPlan is not null && RecentJobSnapshotStore.MatchesRecentJob(fromPlan, job))
+                {
+                    loadedResult = fromPlan;
+                    if (job.Job is null)
+                    {
+                        JobDocument fallbackDoc = RecentJobSnapshotStore.BuildFallbackJobDocument(
+                            fromPlan,
+                            job.PartsDirectory,
+                            candidateOutputDir,
+                            Setup.CurrentSettingsSnapshot());
+                        Setup.ApplyJobDocument(fallbackDoc);
+                        SaveSettings(Setup.CurrentSettingsSnapshot());
+                    }
+                }
+            }
+        }
+
+        if (loadedResult is null)
+        {
+            return;
+        }
+
+        string outputDir = Setup.OutputDirectory;
+        SyncLoadedRunOutputs(loadedResult, outputDir);
+        _lastPreviewDirectory = outputDir;
+        Results = CreateResults(loadedResult, outputDir);
+        Export = CreateExport(loadedResult);
+        Preview.Refresh();
+        Current = Results;
+    }
+
+    private static void SyncLoadedRunOutputs(PrototypeResult result, string? outputDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(outputDirectory) || !Directory.Exists(outputDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            string previewPath = Path.Combine(outputDirectory, PreviewMeshFormat.FileName);
+            PreviewMeshLoad existingMesh = PreviewMeshJson.Read(previewPath);
+            bool keepPreview = existingMesh.IsAvailable
+                && existingMesh.File is not null
+                && PreviewViewModel.Matches(result, existingMesh.File);
+
+            if (keepPreview)
+            {
+                ReportWriter.Write(result, outputDirectory);
+                HtmlReportWriter.Write(result, outputDirectory);
+                LabelsReportWriter.Write(result, outputDirectory);
+                CsvReportWriter.WriteAll(result, outputDirectory);
+            }
+            else
+            {
+                WriteRunOutputs(result, outputDirectory);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort sync; Results and Export continue to function in memory.
+        }
     }
 
     private void OnRemnantsSaved(object? sender, EventArgs e)
@@ -339,6 +423,12 @@ public sealed class ShellViewModel : ObservableObject
         string targetPlanPath = Path.Combine(outputDirectory, "plan.json");
         if (File.Exists(targetPlanPath))
         {
+            if (currentResult is null || RecentJobSnapshotStore.MatchesResult(targetPlanPath, currentResult))
+            {
+                return targetPlanPath;
+            }
+
+            WriteRunOutputs(currentResult, outputDirectory);
             return targetPlanPath;
         }
 
@@ -369,7 +459,8 @@ public sealed class ShellViewModel : ObservableObject
         }
 
         string planPath = Path.Combine(outputDirectory, "plan.json");
-        if (!File.Exists(planPath) && Results.Result is not null)
+        if (Results.Result is not null
+            && (!File.Exists(planPath) || !RecentJobSnapshotStore.MatchesResult(planPath, Results.Result)))
         {
             WriteRunOutputs(Results.Result, outputDirectory);
         }

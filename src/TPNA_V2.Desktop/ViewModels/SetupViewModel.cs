@@ -198,6 +198,9 @@ public sealed class SetupViewModel : ObservableObject
     /// <summary>Raised when the operator clicks "Open job…".</summary>
     public event EventHandler? OpenJobRequested;
 
+    /// <summary>Raised when the operator loads an entry from the Recent jobs card.</summary>
+    public event EventHandler<RecentJob>? RecentJobLoaded;
+
     public string PartsDirectory
     {
         get => _partsDirectory;
@@ -967,21 +970,49 @@ public sealed class SetupViewModel : ObservableObject
 
     private void LoadRecentJob(object? parameter)
     {
-        if (parameter is not RecentJob job || string.IsNullOrWhiteSpace(job.PartsDirectory))
+        if (parameter is not RecentJob job)
         {
             return;
         }
 
-        _importedParts = null;
-        OnPropertyChanged(nameof(HasImportedParts));
-        if (!string.Equals(_partsDirectory, job.PartsDirectory, StringComparison.Ordinal))
+        if (job.Job is not null)
         {
-            _partsDirectory = job.PartsDirectory;
-            OnPropertyChanged(nameof(PartsDirectory));
+            ApplyJobDocument(job.Job);
+            if (!HasImportedParts
+                && !string.IsNullOrWhiteSpace(PartsDirectory)
+                && TryPopulateImportedPartsFromDirectory(PartsDirectory))
+            {
+                OnPropertyChanged(nameof(HasImportedParts));
+                OnPropertyChanged(nameof(PartsSummary));
+                RaiseRunStateChanged();
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(job.PartsDirectory))
+            {
+                return;
+            }
+
+            _importedParts = null;
+            OnPropertyChanged(nameof(HasImportedParts));
+            if (!string.Equals(_partsDirectory, job.PartsDirectory, StringComparison.Ordinal))
+            {
+                _partsDirectory = job.PartsDirectory;
+                OnPropertyChanged(nameof(PartsDirectory));
+            }
+
+            if (TryPopulateImportedPartsFromDirectory(job.PartsDirectory))
+            {
+                OnPropertyChanged(nameof(HasImportedParts));
+            }
+
+            OnPropertyChanged(nameof(PartsSummary));
+            RaiseRunStateChanged();
         }
 
-        OnPropertyChanged(nameof(PartsSummary));
-        RaiseRunStateChanged();
+        _persist?.Invoke(Snapshot());
+        RecentJobLoaded?.Invoke(this, job);
     }
 
     private void ExecuteSaveJob()
@@ -1000,10 +1031,18 @@ public sealed class SetupViewModel : ObservableObject
     /// Remembers a completed run. The stock count is only known after nesting, so it is the
     /// shell that calls this once a run has returned a result.
     /// </summary>
-    public void RecordCompletedRun(int stockCount)
+    public void RecordCompletedRun(int stockCount) =>
+        RecordCompletedRun(stockCount, result: null, snapshotId: null);
+
+    /// <summary>
+    /// Remembers a completed run together with its full <see cref="JobDocument"/> and optional
+    /// sidecar snapshot id so loading it from Recent jobs restores both Setup and Results.
+    /// </summary>
+    public void RecordCompletedRun(int stockCount, PrototypeResult? result, string? snapshotId = null)
     {
+        JobDocument jobDoc = BuildCompletedJobDocument(result);
         AppSettings next = Snapshot().WithRecentJob(
-            new RecentJob(DateTimeOffset.Now, PartsDirectory, stockCount));
+            new RecentJob(DateTimeOffset.Now, PartsDirectory, stockCount, Job: jobDoc, SnapshotId: snapshotId));
 
         _recentJobs = next.RecentJobs;
         _recentJobItems = _recentJobs.Length == 0 ? Array.Empty<RecentJob>() : _recentJobs.Reverse().ToArray();
@@ -1011,6 +1050,24 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(HasRecentJobs));
 
         _persist?.Invoke(next);
+    }
+
+    private JobDocument BuildCompletedJobDocument(PrototypeResult? result)
+    {
+        JobDocument doc = ToJobDocument();
+        if (doc.Parts.IsDefaultOrEmpty && result is not null && !result.Definitions.IsDefaultOrEmpty)
+        {
+            ImmutableArray<SavedPartEntry> derivedParts = result.Definitions
+                .Where(d => !string.IsNullOrWhiteSpace(d.SourcePath))
+                .Select(d => new SavedPartEntry(d.SourcePath!, Math.Max(0, d.Quantity)))
+                .ToImmutableArray();
+            if (!derivedParts.IsDefaultOrEmpty)
+            {
+                doc = doc with { Parts = derivedParts, AssemblyMultiplier = 1 };
+            }
+        }
+
+        return doc;
     }
 
     /// <summary>Saved cut-angle display preference preserved across runs and restarts.</summary>
@@ -1062,6 +1119,8 @@ public sealed class SetupViewModel : ObservableObject
     }
 
     /// <summary>The settings file view of the fields, carrying the history the session loaded.</summary>
+    internal AppSettings CurrentSettingsSnapshot() => Snapshot();
+
     private AppSettings Snapshot() => new(
         PartsDirectory: PartsDirectory,
         OutputDirectory: OutputDirectory,
@@ -1256,7 +1315,7 @@ public sealed class SetupViewModel : ObservableObject
         InterPartGapMm: InterPartGapMm,
         RightClampDeadzoneMm: RightClampDeadzoneMm,
         Strategy: Strategy,
-        Format: "STEP",
+        Format: InferDirectoryFormat(PartsDirectory, _importedParts),
         WorkerPath: string.Empty,
         Timeout: TimeSpan.FromMinutes(15),
         OutputDirectory: OutputDirectory,
@@ -1271,6 +1330,94 @@ public sealed class SetupViewModel : ObservableObject
         DefaultMaterialKey: DefaultMaterialKey,
         AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
         HeadTrimMm: HeadTrimMm);
+
+    private bool TryPopulateImportedPartsFromDirectory(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            return false;
+        }
+
+        try
+        {
+            ImmutableArray<string> stepExt = PartDirectory.ExtensionsFor("STEP");
+            ImmutableArray<string> igesExt = PartDirectory.ExtensionsFor("IGES");
+
+            List<string> files = Directory
+                .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                .Where(path =>
+                {
+                    string ext = Path.GetExtension(path);
+                    return stepExt.Contains(ext, StringComparer.OrdinalIgnoreCase)
+                        || igesExt.Contains(ext, StringComparer.OrdinalIgnoreCase);
+                })
+                .Select(Path.GetFullPath)
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .ToList();
+
+            if (files.Count == 0)
+            {
+                return false;
+            }
+
+            bool hasDuplicateStem = files
+                .GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+                .Any(group => group.Count() > 1);
+            if (hasDuplicateStem)
+            {
+                return false;
+            }
+
+            ImmutableArray<SavedPartEntry> entries = files
+                .Select(path => new SavedPartEntry(path, 1))
+                .ToImmutableArray();
+            _importedParts = RestoreImportedParts(entries, assemblyMultiplier: 1);
+            return _importedParts is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static string InferDirectoryFormat(string partsDirectory, ImportPartsResult? importedParts)
+    {
+        if (importedParts is not null
+            || string.IsNullOrWhiteSpace(partsDirectory)
+            || !Directory.Exists(partsDirectory))
+        {
+            return "STEP";
+        }
+
+        try
+        {
+            ImmutableArray<string> stepExt = PartDirectory.ExtensionsFor("STEP");
+            ImmutableArray<string> igesExt = PartDirectory.ExtensionsFor("IGES");
+
+            bool anyStep = false;
+            bool anyIges = false;
+            foreach (string path in Directory.EnumerateFiles(partsDirectory, "*", SearchOption.AllDirectories))
+            {
+                string ext = Path.GetExtension(path);
+                if (stepExt.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                {
+                    anyStep = true;
+                    break;
+                }
+
+                if (igesExt.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                {
+                    anyIges = true;
+                }
+            }
+
+            return !anyStep && anyIges ? "IGES" : "STEP";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return "STEP";
+        }
+    }
 
     /// <summary>
     /// The rack to hand the runner, or <c>default</c> for the legacy single unlimited length (or
