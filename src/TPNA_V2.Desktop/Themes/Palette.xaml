@@ -110,6 +110,10 @@
     <!-- Selected/focused part in 2D stock bar and 3D viewport: vivid amber-gold (>7:1 on PanelBrush & viewport). -->
     <SolidColorBrush x:Key="SelectedPartBrush" Color="#F59E0B" po:Freeze="True" />
 
+    <!-- Clamp-recovered tail piece (stays GOOD in chuck, raw 90° rear end): emerald green.
+         PreviewPalette.TailPieceArgb must equal this; >5.5:1 on WasteFillBrush & ViewportBackgroundBrush. -->
+    <SolidColorBrush x:Key="TailPieceFillBrush" Color="#10B981" po:Freeze="True" />
+
     <!-- ============================ bar furniture ============================ -->
 
     <!-- Unused capacity track behind parts and waste legend swatch. -->
@@ -129,6 +133,10 @@
     <SolidColorBrush x:Key="HeadTrimZoneBrush" Color="#9A4E24" po:Freeze="True" />
     <SolidColorBrush x:Key="ClampZoneBrush" Color="#7A303E" po:Freeze="True" />
     <SolidColorBrush x:Key="RemnantZoneBrush" Color="#1D5E4C" po:Freeze="True" />
+    <!-- Isolated intermediate scrap dropping ahead of a clamp-recovered tail piece. -->
+    <SolidColorBrush x:Key="IntermediateScrapBrush" Color="#D97706" po:Freeze="True" />
+    <!-- Non-occluding physical clamp boundary overlay stroke (2D dashed frame/line and 3D wireframe cage). -->
+    <SolidColorBrush x:Key="ClampBoundaryStrokeBrush" Color="#F87171" po:Freeze="True" />
 
     <!-- 3D stock envelope wireframe: >5.5:1 on PanelBrush and ViewportBackgroundBrush. -->
     <SolidColorBrush x:Key="EnvelopeBrush" Color="#8EA2C4" po:Freeze="True" />

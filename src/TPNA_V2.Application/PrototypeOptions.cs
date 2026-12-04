@@ -34,7 +34,8 @@ public sealed record PrototypeOptions(
     string? DefaultMaterialKey = null,
     bool AllowUnlistedProfileFallback = true,
     IReadOnlyList<PartRepairSpec>? Repairs = null,
-    double HeadTrimMm = 0)
+    double HeadTrimMm = 0,
+    bool AllowClampTailRecovery = false)
 {
     /// <summary>
     /// Optional per-part profile corrections validated through <see cref="ProfileRepair.TryApply"/>

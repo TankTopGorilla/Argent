@@ -152,6 +152,12 @@ public sealed class NestViewport : Grid
     /// <summary>Shared-cut slabs built into the viewport.</summary>
     public int CutCount { get; private set; }
 
+    /// <summary>Bodies currently rendered as clamp-recovered tail pieces.</summary>
+    public int TailBodyCount { get; private set; }
+
+    /// <summary>True when the physical right clamp boundary wireframe is drawn on the bar.</summary>
+    public bool HasClampBoundaryMarker { get; private set; }
+
     /// <summary>Triangles in the part geometry only (envelope and cut slabs excluded).</summary>
     public int TriangleCount { get; private set; }
 
@@ -480,6 +486,8 @@ public sealed class NestViewport : Grid
         _root.Children.Clear();
         BodyCount = 0;
         HighlightedBodyCount = 0;
+        TailBodyCount = 0;
+        HasClampBoundaryMarker = false;
         CutCount = 0;
         TriangleCount = 0;
 
@@ -507,6 +515,10 @@ public sealed class NestViewport : Grid
             // the remnant.
             AddEdges(0, scene.LengthMm, halfY, halfZ);
             AddRemnant(scene, halfY, halfZ);
+            if (scene.RightClampDeadzoneMm > 0 && scene.LengthMm > 0)
+            {
+                AddClampBoundary(scene, halfY, halfZ);
+            }
 
             Material cut = Solid(Palette.Color("CutMarkBrush"));
             foreach (double station in scene.SharedCutsXmm)
@@ -535,9 +547,12 @@ public sealed class NestViewport : Grid
         bool colorByPart = ColorByPart;
 
         Color defaultColor = Palette.Color("NestedFillBrush");
+        Color tailColor = Palette.Color("TailPieceFillBrush");
         Color selectedColor = Palette.Color("SelectedPartBrush");
         Material defaultMaterial = ShadedPart(defaultColor);
         Material defaultBackMaterial = ShadedBack(defaultColor);
+        Material tailMaterial = ShadedPart(tailColor);
+        Material tailBackMaterial = ShadedBack(tailColor);
         Material selectedMaterial = ShadedPart(selectedColor);
         Material selectedBackMaterial = ShadedBack(selectedColor);
         var partOrder = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -556,6 +571,11 @@ public sealed class NestViewport : Grid
             bool matchesPart = !string.IsNullOrEmpty(selectedPartId) &&
                 string.Equals(body.PartId, selectedPartId, StringComparison.Ordinal);
             bool isSelected = matchesInstance || matchesPart;
+
+            if (body.IsTailPiece)
+            {
+                TailBodyCount++;
+            }
 
             Material material;
             Material backMaterial;
@@ -578,6 +598,11 @@ public sealed class NestViewport : Grid
                 material = pair.Front;
                 backMaterial = pair.Back;
             }
+            else if (body.IsTailPiece)
+            {
+                material = tailMaterial;
+                backMaterial = tailBackMaterial;
+            }
             else
             {
                 material = defaultMaterial;
@@ -596,6 +621,44 @@ public sealed class NestViewport : Grid
     /// </summary>
     private void AddRemnant(PreviewSceneView scene, double halfY, double halfZ)
     {
+        if (scene.HasTailPiece)
+        {
+            // Tail piece sits flush at LengthMm: any unused stock sits as an isolated intermediate
+            // gap ahead of the tail piece. Draw it as non-occluding wireframe rails coloured by
+            // scrap vs reusable remnant.
+            if (scene.IntermediateGapMm <= 0.5) return;
+
+            double gapStart = Math.Clamp(scene.IntermediateGapStartMm, 0, scene.LengthMm);
+            double gapEnd = Math.Clamp(gapStart + scene.IntermediateGapMm, gapStart, scene.LengthMm);
+            if (gapEnd - gapStart <= 0.5) return;
+
+            Material gapMat = Solid(Palette.Color(
+                scene.IntermediateGapIsRemnant ? "RemnantZoneBrush" : "IntermediateScrapBrush"));
+            double gt = EdgeThicknessMm * 0.85;
+            foreach (double y in new[] { -halfY, halfY })
+            {
+                foreach (double z in new[] { -halfZ, halfZ })
+                {
+                    _root.Children.Add(Box(gapStart, gapEnd, y - gt, y + gt, z - gt, z + gt, gapMat));
+                }
+            }
+
+            foreach (double x in new[] { gapStart, gapEnd })
+            {
+                foreach (double z in new[] { -halfZ, halfZ })
+                {
+                    _root.Children.Add(Box(x - gt, x + gt, -halfY, halfY, z - gt, z + gt, gapMat));
+                }
+
+                foreach (double y in new[] { -halfY, halfY })
+                {
+                    _root.Children.Add(Box(x - gt, x + gt, y - gt, y + gt, -halfZ, halfZ, gapMat));
+                }
+            }
+
+            return;
+        }
+
         double usedEnd = 0;
         foreach (PreviewBodyView body in scene.Bodies)
         {
@@ -619,6 +682,48 @@ public sealed class NestViewport : Grid
                 _root.Children.Add(Box(usedEnd, scene.LengthMm, y - (t / 2), y + (t / 2), z - (t / 2), z + (t / 2), leaf));
             }
         }
+    }
+
+    /// <summary>
+    /// Draws a non-occluding wireframe cage for the physical right clamp zone
+    /// <c>[LengthMm - RightClampDeadzoneMm, LengthMm]</c>, standing slightly outside the stock
+    /// envelope so a tail piece inside the chuck remains 100% visible.
+    /// </summary>
+    private void AddClampBoundary(PreviewSceneView scene, double halfY, double halfZ)
+    {
+        double clampStart = Math.Clamp(scene.LengthMm - scene.RightClampDeadzoneMm, 0, scene.LengthMm);
+        double clampEnd = scene.LengthMm;
+        if (clampEnd - clampStart <= 0.5) return;
+
+        Material clampMat = Solid(Palette.Color("ClampBoundaryStrokeBrush"));
+        double cy = halfY + 1.6;
+        double cz = halfZ + 1.6;
+        double t = EdgeThicknessMm * 0.75;
+        double ringT = EdgeThicknessMm * 1.1;
+
+        // Four longitudinal rails spanning the clamp deadzone outside the envelope.
+        foreach (double y in new[] { -cy, cy })
+        {
+            foreach (double z in new[] { -cz, cz })
+            {
+                _root.Children.Add(Box(clampStart, clampEnd, y - t, y + t, z - t, z + t, clampMat));
+            }
+        }
+
+        // Bold vertical boundary ring at X = clampStart (chuck jaw plane) + lighter end ring at X = clampEnd.
+        foreach (double z in new[] { -cz, cz })
+        {
+            _root.Children.Add(Box(clampStart - ringT, clampStart + ringT, -cy, cy, z - ringT, z + ringT, clampMat));
+            _root.Children.Add(Box(clampEnd - t, clampEnd + t, -cy, cy, z - t, z + t, clampMat));
+        }
+
+        foreach (double y in new[] { -cy, cy })
+        {
+            _root.Children.Add(Box(clampStart - ringT, clampStart + ringT, y - ringT, y + ringT, -cz, cz, clampMat));
+            _root.Children.Add(Box(clampEnd - t, clampEnd + t, y - t, y + t, -cz, cz, clampMat));
+        }
+
+        HasClampBoundaryMarker = true;
     }
 
     private void AddEdges(double x0, double x1, double halfY, double halfZ)

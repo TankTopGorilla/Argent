@@ -66,6 +66,7 @@ public sealed class SetupViewModel : ObservableObject
     private string _strategy;
     private NestObjective _objective;
     private bool _allowCommonCuts;
+    private bool _allowClampTailRecovery;
     private bool _previewMesh;
     private bool _isRunning;
     private CutAngleDisplayMode _cutAngleDisplay;
@@ -118,6 +119,7 @@ public sealed class SetupViewModel : ObservableObject
         _strategy = defaults.Strategy;
         _objective = defaults.Objective;
         _allowCommonCuts = defaults.CommonCuts;
+        _allowClampTailRecovery = defaults.ClampTailRecovery;
         _previewMesh = defaults.PreviewMesh;
         _cutAngleDisplay = Enum.IsDefined(defaults.CutAngleDisplay)
             ? defaults.CutAngleDisplay
@@ -449,6 +451,12 @@ public sealed class SetupViewModel : ObservableObject
     {
         get => _allowCommonCuts;
         set => SetProperty(ref _allowCommonCuts, value);
+    }
+
+    public bool AllowClampTailRecovery
+    {
+        get => _allowClampTailRecovery;
+        set => SetProperty(ref _allowClampTailRecovery, value);
     }
 
     /// <summary>
@@ -1146,7 +1154,8 @@ public sealed class SetupViewModel : ObservableObject
         CurrencySymbol: _currencySymbol,
         Language: _language,
         AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
-        HeadTrimMm: HeadTrimMm)
+        HeadTrimMm: HeadTrimMm,
+        ClampTailRecovery: AllowClampTailRecovery)
     {
         RecentJobs = _recentJobs,
     };
@@ -1172,7 +1181,8 @@ public sealed class SetupViewModel : ObservableObject
         ProfileStockRacks: BuildProfileStockRacks(),
         MaterialKey: _materialKey,
         AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
-        HeadTrimMm: HeadTrimMm);
+        HeadTrimMm: HeadTrimMm,
+        ClampTailRecovery: AllowClampTailRecovery);
 
     /// <summary>Loads a saved <see cref="JobDocument"/> into Setup, replacing current fields and parts.</summary>
     public void ApplyJobDocument(JobDocument document)
@@ -1190,6 +1200,7 @@ public sealed class SetupViewModel : ObservableObject
         _strategy = document.Strategy;
         _objective = document.Objective;
         _allowCommonCuts = document.CommonCuts;
+        _allowClampTailRecovery = document.ClampTailRecovery;
         _previewMesh = document.PreviewMesh;
         _allowUnlistedProfileFallback = document.AllowUnlistedProfileFallback;
         _materialKey = string.IsNullOrWhiteSpace(document.MaterialKey)
@@ -1237,6 +1248,7 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(StrategyDescription));
         OnPropertyChanged(nameof(Objective));
         OnPropertyChanged(nameof(AllowCommonCuts));
+        OnPropertyChanged(nameof(AllowClampTailRecovery));
         OnPropertyChanged(nameof(PreviewMesh));
         OnPropertyChanged(nameof(DefaultMaterialKey));
         OnPropertyChanged(nameof(MaterialSpec));
@@ -1329,7 +1341,8 @@ public sealed class SetupViewModel : ObservableObject
         ProfileStockRacks: BuildProfileStockRacks(),
         DefaultMaterialKey: DefaultMaterialKey,
         AllowUnlistedProfileFallback: AllowUnlistedProfileFallback,
-        HeadTrimMm: HeadTrimMm);
+        HeadTrimMm: HeadTrimMm,
+        AllowClampTailRecovery: AllowClampTailRecovery);
 
     private bool TryPopulateImportedPartsFromDirectory(string directory)
     {

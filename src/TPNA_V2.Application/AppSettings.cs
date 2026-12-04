@@ -63,7 +63,8 @@ public sealed record AppSettings(
     string CurrencySymbol = "$",
     string Language = "en",
     bool AllowUnlistedProfileFallback = true,
-    double HeadTrimMm = 0)
+    double HeadTrimMm = 0,
+    bool ClampTailRecovery = false)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -120,6 +121,7 @@ public sealed record AppSettings(
         && Language == other.Language
         && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback
         && HeadTrimMm.Equals(other.HeadTrimMm)
+        && ClampTailRecovery == other.ClampTailRecovery
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
@@ -131,6 +133,7 @@ public sealed record AppSettings(
             PartsDirectory, OutputDirectory, StockLengthMm, Strategy, CommonCuts, PreviewMesh, AssemblyMultiplier, Objective);
         hash = unchecked((hash * 31) + RemnantThresholdMm.GetHashCode());
         hash = unchecked((hash * 31) + HeadTrimMm.GetHashCode());
+        hash = unchecked((hash * 31) + ClampTailRecovery.GetHashCode());
         hash = unchecked((hash * 31) + HashCode.Combine(
             CutAngleDisplay, MaterialKey, MaterialDensityKgPerM3, PricingMode, MaterialUnitPrice, CurrencySymbol, Language, AllowUnlistedProfileFallback));
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)

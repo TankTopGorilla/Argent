@@ -23,6 +23,9 @@ public static class PreviewPalette
     /// <summary>The single part fill — <c>NestedFillBrush</c> in the desktop palette.</summary>
     public const int PartArgb = unchecked((int)0xFF4B8DF8);
 
+    /// <summary>The clamp-recovered tail piece fill — <c>TailPieceFillBrush</c> in the desktop palette.</summary>
+    public const int TailPieceArgb = unchecked((int)0xFF10B981);
+
     /// <summary>The shared-cut signal — <c>CutMarkBrush</c> in the desktop palette.</summary>
     public const int CutArgb = unchecked((int)0xFFFF5252);
 

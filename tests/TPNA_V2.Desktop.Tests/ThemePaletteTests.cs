@@ -190,6 +190,7 @@ public sealed class ThemePaletteTests
         Dictionary<string, string> palette = ReadPalette();
 
         AssertAgrees(palette, "NestedFillBrush", PreviewPalette.PartArgb);
+        AssertAgrees(palette, "TailPieceFillBrush", PreviewPalette.TailPieceArgb);
         AssertAgrees(palette, "NestedSeamBrush", PreviewPalette.SeamArgb);
         AssertAgrees(palette, "WasteFillBrush", PreviewPalette.WasteArgb);
         AssertAgrees(palette, "TrackStrokeBrush", PreviewPalette.TrackArgb);

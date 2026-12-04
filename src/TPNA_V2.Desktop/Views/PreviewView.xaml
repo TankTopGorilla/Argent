@@ -177,6 +177,26 @@
                                Foreground="{StaticResource TextMutedBrush}"
                                Margin="0,6,0,0" />
 
+                    <Border Background="{StaticResource OkSurfaceBrush}"
+                            BorderBrush="{StaticResource OkBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,8"
+                            Margin="0,10,0,0"
+                            Visibility="{Binding HasTailOperatorNotice, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding [Preview.TailNoticeTitle], Source={x:Static loc:Loc.Current}}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource OkTextBrush}"
+                                       Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding TailOperatorNotice}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource OkTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
                     <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                         <Button Content="{Binding [Preview.WholeBar], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ResetViewCommand}"

@@ -15,7 +15,8 @@ public readonly record struct MergeSlot(
     CommonCutPair? CommonCut = null,
     bool IsReversed = false,
     double ProfileAdvanceMm = 0,
-    double RollDegrees = 0);
+    double RollDegrees = 0,
+    bool IsTailPiece = false);
 
 /// <summary>
 /// Deterministic common-cut pass over one stock's ordered placements. A boundary is merged when

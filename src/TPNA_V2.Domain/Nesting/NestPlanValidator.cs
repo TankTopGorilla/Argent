@@ -32,6 +32,8 @@ public static class NestPlanValidator
             violations.Add($"result job id '{result.Job}' does not match job '{job.Id}'");
 
         var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
+        IReadOnlyList<PartAxialOrientation> allowedOrientations = EndProfileMath.AllowedOrientations(job.CrossSection);
+        bool sectionAllowsFlip = allowedOrientations.Any(o => o.IsReversed);
         var placeable = new Dictionary<PartInstanceId, ImportedPartDefinition>();
         foreach (PartInstance instance in job.Instances)
         {
@@ -46,6 +48,9 @@ public static class NestPlanValidator
             // A bar's clamp sits at its own far end: a 12 m bar does not end where the 6 m
             // reference length does. Hand-built stocks that do not record their length fall back
             // to the job's single reference length, which is what every pre-inventory plan meant.
+            double stockLengthMm = stock.StockLengthMm > 0
+                ? stock.StockLengthMm
+                : job.Settings.StockLengthMm;
             double rightClampStartMm = stock.StockLengthMm > 0
                 ? job.Settings.RightClampStartFor(stock.StockLengthMm)
                 : job.Settings.RightClampStartMm;
@@ -98,7 +103,74 @@ public static class NestPlanValidator
                 }
 
                 double rightMaterial = start + length + EndProfileMath.RightStockOvershoot(effectiveRightProfile);
-                if (!LengthMath.LessEquals(rightMaterial, rightClampStartMm))
+                if (placement.IsTailPiece)
+                {
+                    if (!job.Settings.AllowClampTailRecovery)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: '{placement.InstanceId}' is marked as a clamp tail piece " +
+                            "but clamp tail recovery is disabled in job settings");
+                    }
+
+                    if (job.Settings.RightClampDeadzoneMm <= 0)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: '{placement.InstanceId}' is marked as a clamp tail piece " +
+                            "but the right clamp deadzone is 0 mm");
+                    }
+
+                    if (i != ordered.Count - 1)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: tail piece '{placement.InstanceId}' must be the last placement on the stock");
+                    }
+
+                    if (Math.Abs((start + length) - stockLengthMm) > LengthMath.EpsilonMm)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: tail piece '{placement.InstanceId}' ends at " +
+                            $"{(start + length).ToString("F3", CultureInfo.InvariantCulture)} mm, " +
+                            $"not flush with the stock end {stockLengthMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                    }
+
+                    if (effectiveRightCut is not SquareEndCut || !effectiveRightProfile.IsConstant)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: tail piece '{placement.InstanceId}' rear end must be a 90° square cut");
+                    }
+
+                    if (placement.IsReversed && !sectionAllowsFlip)
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: tail piece '{placement.InstanceId}' is flipped 180° " +
+                            $"which is not legal for section shape '{job.CrossSection.Shape}'");
+                    }
+
+                    double? effectiveRightCleanSpan = placement.IsReversed
+                        ? definition.LeftEndCleanSpanMm
+                        : definition.RightEndCleanSpanMm;
+                    if (effectiveRightCleanSpan is null
+                        || !LengthMath.GreaterEquals(effectiveRightCleanSpan.Value, job.Settings.RightClampDeadzoneMm))
+                    {
+                        string measuredText = effectiveRightCleanSpan is double clean
+                            ? $"{clean.ToString("F3", CultureInfo.InvariantCulture)} mm"
+                            : "unmeasured";
+                        violations.Add(
+                            $"stock {stock.Index}: tail piece '{placement.InstanceId}' clean rear span ({measuredText}) " +
+                            $"is below the required clamp deadzone {job.Settings.RightClampDeadzoneMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                    }
+
+                    double frontCutRightmost = start
+                        + (effectiveLeftProfile.IsConstant ? 0.0 : Math.Max(0.0, effectiveLeftProfile.Max));
+                    if (!LengthMath.LessEquals(frontCutRightmost, rightClampStartMm))
+                    {
+                        violations.Add(
+                            $"stock {stock.Index}: tail piece '{placement.InstanceId}' front cut reaches " +
+                            $"{frontCutRightmost.ToString("F3", CultureInfo.InvariantCulture)} mm, " +
+                            $"inside the right clamp deadzone starting at {rightClampStartMm.ToString("F3", CultureInfo.InvariantCulture)} mm");
+                    }
+                }
+                else if (!LengthMath.LessEquals(rightMaterial, rightClampStartMm))
                 {
                     violations.Add(
                         $"stock {stock.Index}: '{placement.InstanceId}' ends at " +

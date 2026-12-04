@@ -87,7 +87,8 @@ public static class ResponseValidator
             if (status != RecognitionStatus.Observed)
             {
                 if (result.Section is not null || result.EndA is not null || result.EndB is not null
-                    || result.ContourSampleValid || result.LengthMm is not null)
+                    || result.ContourSampleValid || result.LengthMm is not null
+                    || result.LeftEndCleanSpanMm is not null || result.RightEndCleanSpanMm is not null)
                 {
                     failures.Add(new ProtocolViolation(ProtocolViolationCode.IncoherentStatusPayload,
                         $"Result for part '{result.PartDefinitionId}' has status {result.Status} " +
@@ -122,6 +123,8 @@ public static class ResponseValidator
             }
 
             ValidateLength(result.LengthMm, failures);
+            ValidateCleanSpan(result.LeftEndCleanSpanMm, "LeftEndCleanSpanMm", failures);
+            ValidateCleanSpan(result.RightEndCleanSpanMm, "RightEndCleanSpanMm", failures);
 
             foreach (EndWireDto end in new[] { result.EndA, result.EndB })
                 ValidateEnd(end, failures);
@@ -410,6 +413,17 @@ public static class ResponseValidator
         if (!double.IsFinite(lengthMm.Value) || lengthMm.Value <= 0)
             failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidLengthPayload,
                 $"Measured length must be finite and strictly positive when present (was {lengthMm.Value})."));
+    }
+
+    /// <summary>Optional measured clean end span: absent is fine; present must be finite and non-negative.</summary>
+    private static void ValidateCleanSpan(double? cleanSpanMm, string fieldName, List<ProtocolViolation> failures)
+    {
+        if (cleanSpanMm is null)
+            return;
+
+        if (!double.IsFinite(cleanSpanMm.Value) || cleanSpanMm.Value < 0)
+            failures.Add(new ProtocolViolation(ProtocolViolationCode.InvalidLengthPayload,
+                $"{fieldName} must be finite and non-negative when present (was {cleanSpanMm.Value})."));
     }
 
     private static void ValidateEnd(EndWireDto? end, List<ProtocolViolation> failures)

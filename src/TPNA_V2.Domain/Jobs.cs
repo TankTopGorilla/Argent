@@ -27,6 +27,16 @@ public sealed record JobSettings
     /// <summary>Job-wide opt-in: valid mating cuts may touch at 0 mm (PRD §4).</summary>
     public bool AllowCommonCuts { get; }
 
+    /// <summary>
+    /// Job-wide opt-in: when <see cref="RightClampDeadzoneMm"/> is positive, eligible clean square-ended
+    /// parts may sit flush against the raw stock end so the clamp deadzone becomes part of their body
+    /// instead of scrap (no laser cuts inside the clamp zone; raw 90° rear end untouched).
+    /// </summary>
+    public bool AllowClampTailRecovery { get; }
+
+    /// <summary>True when clamp tail recovery is enabled AND the machine has a positive right clamp deadzone.</summary>
+    public bool ClampTailRecoveryActive => AllowClampTailRecovery && RightClampDeadzoneMm > 0;
+
     /// <summary>Cut width removed at every cut (mm). Zero means kerf is not modelled.</summary>
     public double KerfMm { get; }
 
@@ -83,7 +93,8 @@ public sealed record JobSettings
         double kerfMm = 0,
         StockInventory? inventory = null,
         double remnantThresholdMm = 300,
-        double headTrimMm = 0)
+        double headTrimMm = 0,
+        bool allowClampTailRecovery = false)
     {
         if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
             throw new ArgumentException("Stock length must be finite and positive.", nameof(stockLengthMm));
@@ -116,6 +127,7 @@ public sealed record JobSettings
         InterPartGapMm = interPartGapMm;
         RightClampDeadzoneMm = rightClampDeadzoneMm;
         AllowCommonCuts = allowCommonCuts;
+        AllowClampTailRecovery = allowClampTailRecovery;
         KerfMm = kerfMm;
         HeadTrimMm = headTrimMm;
         Inventory = inventory ?? StockInventory.Unlimited(stockLengthMm);

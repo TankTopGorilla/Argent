@@ -40,7 +40,9 @@ public static class CsvReportWriter
                 {
                     PlacedRow row = ordered[i];
                     string leftCut = (row.LeftEnd ?? EndCutDto.Unknown).Describe(angleMode);
-                    string rightCut = (row.RightEnd ?? EndCutDto.Unknown).Describe(angleMode);
+                    string rightCut = row.IsTailPiece
+                        ? "Raw 90° (no cut - stays in chuck)"
+                        : (row.RightEnd ?? EndCutDto.Unknown).Describe(angleMode);
                     bool hasRoll = Math.Abs(row.RollDegrees) > 1e-6;
                     string sharedCutWith = (row.CommonCutPartnerId, row.IsReversed, hasRoll) switch
                     {
@@ -53,6 +55,12 @@ public static class CsvReportWriter
                         (null, false, true) => string.Create(CultureInfo.InvariantCulture, $"Roll {row.RollDegrees:0.#}°"),
                         (null, false, false) => string.Empty,
                     };
+                    if (row.IsTailPiece)
+                    {
+                        sharedCutWith = string.IsNullOrEmpty(sharedCutWith)
+                            ? "TAIL · KEEP IN CHUCK"
+                            : sharedCutWith + " · TAIL · KEEP IN CHUCK";
+                    }
 
                     AppendRow(
                         sb,

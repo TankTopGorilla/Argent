@@ -42,6 +42,14 @@ public static class ReportWriter
                 $"- head trim: **{Compact(result.Settings.HeadTrimMm)}** mm " +
                 $"(consumes **{Compact(result.Settings.HeadTrimConsumedMm)}** mm with kerf)");
         }
+        if (result.Settings.AllowClampTailRecovery)
+        {
+            string tailLabel = result.TotalTailPieces == 1 ? "tail piece" : "tail pieces";
+            sb.AppendLine(
+                $"- clamp tail recovery: **enabled** " +
+                $"({result.TotalTailPieces} {tailLabel}, " +
+                $"{Mm3(result.TotalRecoveredClampMm)} mm clamp reclaimed)");
+        }
         sb.AppendLine($"- stock inventory: **{result.Settings.EffectiveInventory.Describe()}**");
 
         if (result.TotalStocks > 0)
@@ -202,10 +210,14 @@ public static class ReportWriter
                 {
                     PlacedRow row = ordered[i];
                     string orientationSuffix = FormatOrientationNote(row);
-                    string partCell = Escape(row.InstanceId) + orientationSuffix;
+                    string tailBadge = row.IsTailPiece ? " **[TAIL · KEEP IN CHUCK]**" : string.Empty;
+                    string partCell = Escape(row.InstanceId) + orientationSuffix + tailBadge;
+                    string rightCutCell = row.IsTailPiece
+                        ? "Raw 90° (no cut — stays in chuck)"
+                        : CutCell(row.RightEnd, null);
                     sb.AppendLine(
                         $"| {i + 1} | {partCell} | {Mm3(row.LengthMm)} | " +
-                        $"{CutCell(row.LeftEnd, row.CommonCutPartnerId)} | {CutCell(row.RightEnd, null)} | " +
+                        $"{CutCell(row.LeftEnd, row.CommonCutPartnerId)} | {rightCutCell} | " +
                         $"{Mm3(row.StartMm)} | {Mm3(row.StartMm + row.LengthMm)} |");
                 }
 
@@ -216,26 +228,56 @@ public static class ReportWriter
                 double barUsableMm = stock.StockLengthMm > 0
                     ? stock.StockLengthMm - result.Settings.EffectiveStartMm - result.Settings.RightClampDeadzoneMm
                     : usableMm;
-                double usedMm = Math.Max(0, barUsableMm - stock.WasteMm);
                 sb.AppendLine();
-                if (stock.RemnantMm is not double remnant)
+                if (stock.HasTailPiece && stock.TailPlacement is PlacedRow tailRow)
                 {
+                    string gapNote;
+                    if (stock.IntermediateGapMm <= 0)
+                    {
+                        gapNote = "No isolated intermediate scrap before the tail piece.";
+                    }
+                    else if (stock.RemnantMm is double gapRem && gapRem > 0)
+                    {
+                        gapNote =
+                            $"Isolated intermediate remnant before tail piece: **{Mm3(gapRem)} mm** " +
+                            $"({Mm3(stock.IntermediateGapStartMm)}–{Mm3(stock.IntermediateGapStartMm + stock.IntermediateGapMm)} mm) — " +
+                            "drops ahead of the chuck, reusable (back on the rack).";
+                    }
+                    else
+                    {
+                        gapNote =
+                            $"Isolated intermediate scrap before tail piece: **{Mm3(stock.IntermediateGapMm)} mm** " +
+                            $"({Mm3(stock.IntermediateGapStartMm)}–{Mm3(stock.IntermediateGapStartMm + stock.IntermediateGapMm)} mm) — " +
+                            "drops ahead of the chuck as SCRAP.";
+                    }
+
                     sb.AppendLine(
-                        $"Remnant at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
-                        $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used).");
-                }
-                else if (remnant > 0)
-                {
-                    sb.AppendLine(
-                        $"Remnant at the right-hand end: **{Mm3(remnant)} mm** " +
-                        $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used) — reusable, back on the rack.");
+                        $"**Clamp tail recovery (+{Mm3(stock.RecoveredClampMm)} mm reclaimed):** " +
+                        $"**{Escape(tailRow.InstanceId)}** was pulled to the stock end by optimization and stays **GOOD in the chuck** " +
+                        $"(rear 90° end left raw, no rear cut). {gapNote}");
                 }
                 else
                 {
-                    sb.AppendLine(
-                        $"Waste at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
-                        $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used), below the " +
-                        $"{Compact(result.Settings.RemnantThresholdMm)} mm reusable minimum.");
+                    double usedMm = Math.Max(0, barUsableMm - stock.WasteMm);
+                    if (stock.RemnantMm is not double remnant)
+                    {
+                        sb.AppendLine(
+                            $"Remnant at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
+                            $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used).");
+                    }
+                    else if (remnant > 0)
+                    {
+                        sb.AppendLine(
+                            $"Remnant at the right-hand end: **{Mm3(remnant)} mm** " +
+                            $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used) — reusable, back on the rack.");
+                    }
+                    else
+                    {
+                        sb.AppendLine(
+                            $"Waste at the right-hand end: **{Mm3(stock.WasteMm)} mm** " +
+                            $"({Mm3(barUsableMm)} mm usable - {Mm3(usedMm)} mm used), below the " +
+                            $"{Compact(result.Settings.RemnantThresholdMm)} mm reusable minimum.");
+                    }
                 }
             }
         }
@@ -280,26 +322,27 @@ public static class ReportWriter
     {
         var payload = new
         {
-            settings = new
+            settings = new SettingsJsonPayload
             {
-                units = "mm",
-                axis = "+X",
-                strategy = result.Settings.Strategy,
-                stockLengthMm = Round(result.Settings.StockLengthMm),
-                startGapMm = Round(result.Settings.StartGapMm),
-                interPartGapMm = Round(result.Settings.InterPartGapMm),
-                rightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
-                kerfMm = Round(result.Settings.KerfMm),
-                headTrimMm = Round(result.Settings.HeadTrimMm),
-                format = result.Settings.Format,
+                Units = "mm",
+                Axis = "+X",
+                Strategy = result.Settings.Strategy,
+                StockLengthMm = Round(result.Settings.StockLengthMm),
+                StartGapMm = Round(result.Settings.StartGapMm),
+                InterPartGapMm = Round(result.Settings.InterPartGapMm),
+                RightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
+                KerfMm = Round(result.Settings.KerfMm),
+                HeadTrimMm = Round(result.Settings.HeadTrimMm),
+                AllowClampTailRecovery = result.Settings.AllowClampTailRecovery ? true : null,
+                Format = result.Settings.Format,
                 // What the plan was allowed to consume: one entry per bar length, `count: null`
                 // meaning unlimited. `tpna export` ignores both keys (it reads placements only).
-                stockInventory = result.Settings.EffectiveInventory.ByLength.Select(b => new
+                StockInventory = result.Settings.EffectiveInventory.ByLength.Select(b => new StockInventoryJsonItem
                 {
-                    lengthMm = Round(b.LengthMm),
-                    count = b.IsUnlimited ? (int?)null : b.Count,
-                }),
-                remnantThresholdMm = Round(result.Settings.RemnantThresholdMm),
+                    LengthMm = Round(b.LengthMm),
+                    Count = b.IsUnlimited ? null : b.Count,
+                }).ToArray(),
+                RemnantThresholdMm = Round(result.Settings.RemnantThresholdMm),
             },
             totals = new
             {
@@ -346,16 +389,20 @@ public static class ReportWriter
                         ? Enumerable.Empty<StockConsumption>()
                         : (IEnumerable<StockConsumption>)j.Consumed)
                     .Select(c => new { lengthMm = Round(c.LengthMm), count = c.Count }),
-                stocks = j.Stocks.Select(s => new
+                stocks = j.Stocks.Select(s => new StockJsonPayload
                 {
-                    index = s.Index,
+                    Index = s.Index,
                     // The bar this stock was cut from, so a mixed rack plan is readable.
-                    stockLengthMm = s.StockLengthMm > 0 ? Round(s.StockLengthMm) : (double?)null,
-                    // Leftover at the right-hand end, split into what is reusable and what is not.
-                    leftoverMm = Round(s.WasteMm),
-                    remnantMm = s.RemnantMm is double remnant ? Round(remnant) : (double?)null,
-                    wasteMm = Round(s.PureWasteMm),
-                    placements = s.Placements.Select(p => new PlacementJsonPayload
+                    StockLengthMm = s.StockLengthMm > 0 ? Round(s.StockLengthMm) : (double?)null,
+                    // Leftover at the right-hand end (or isolated intermediate gap on a tail bar),
+                    // split into what is reusable and what is not.
+                    LeftoverMm = Round(s.WasteMm),
+                    RemnantMm = s.RemnantMm is double remnant ? Round(remnant) : (double?)null,
+                    WasteMm = Round(s.PureWasteMm),
+                    IntermediateGapStartMm = s.HasTailPiece && s.IntermediateGapMm > 0 ? Round(s.IntermediateGapStartMm) : null,
+                    IntermediateGapMm = s.HasTailPiece ? Round(s.IntermediateGapMm) : null,
+                    RecoveredClampMm = s.HasTailPiece ? Round(s.RecoveredClampMm) : null,
+                    Placements = s.Placements.Select(p => new PlacementJsonPayload
                     {
                         InstanceId = p.InstanceId,
                         // The definition the instance belongs to: what `tpna export` resolves
@@ -372,11 +419,12 @@ public static class ReportWriter
                         Reversed = p.IsReversed ? true : null,
                         RollDegrees = Math.Abs(p.RollDegrees) > 1e-6 ? Round(p.RollDegrees) : null,
                         ProfileAdvanceMm = p.ProfileAdvanceMm != 0 ? Round9(p.ProfileAdvanceMm) : null,
+                        IsTailPiece = p.IsTailPiece ? true : null,
                         // What each end is, as measured. `tpna export` ignores these keys; an
                         // operator (and any cut-list consumer) reads them.
                         LeftEnd = EndPayload(p.LeftEnd),
                         RightEnd = EndPayload(p.RightEnd),
-                    }),
+                    }).ToArray(),
                 }),
                 unplaced = j.Unplaced.Select(u => new
                 {
@@ -475,10 +523,99 @@ public static class ReportWriter
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public double? ProfileAdvanceMm { get; init; }
 
+        [JsonPropertyName("isTailPiece")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? IsTailPiece { get; init; }
+
         [JsonPropertyName("leftEnd")]
         public object? LeftEnd { get; init; }
 
         [JsonPropertyName("rightEnd")]
         public object? RightEnd { get; init; }
+    }
+
+    private sealed class SettingsJsonPayload
+    {
+        [JsonPropertyName("units")]
+        public required string Units { get; init; }
+
+        [JsonPropertyName("axis")]
+        public required string Axis { get; init; }
+
+        [JsonPropertyName("strategy")]
+        public required string Strategy { get; init; }
+
+        [JsonPropertyName("stockLengthMm")]
+        public required double StockLengthMm { get; init; }
+
+        [JsonPropertyName("startGapMm")]
+        public required double StartGapMm { get; init; }
+
+        [JsonPropertyName("interPartGapMm")]
+        public required double InterPartGapMm { get; init; }
+
+        [JsonPropertyName("rightClampDeadzoneMm")]
+        public required double RightClampDeadzoneMm { get; init; }
+
+        [JsonPropertyName("kerfMm")]
+        public required double KerfMm { get; init; }
+
+        [JsonPropertyName("headTrimMm")]
+        public required double HeadTrimMm { get; init; }
+
+        [JsonPropertyName("allowClampTailRecovery")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? AllowClampTailRecovery { get; init; }
+
+        [JsonPropertyName("format")]
+        public required string Format { get; init; }
+
+        [JsonPropertyName("stockInventory")]
+        public required StockInventoryJsonItem[] StockInventory { get; init; }
+
+        [JsonPropertyName("remnantThresholdMm")]
+        public required double RemnantThresholdMm { get; init; }
+    }
+
+    private sealed class StockInventoryJsonItem
+    {
+        [JsonPropertyName("lengthMm")]
+        public required double LengthMm { get; init; }
+
+        [JsonPropertyName("count")]
+        public int? Count { get; init; }
+    }
+
+    private sealed class StockJsonPayload
+    {
+        [JsonPropertyName("index")]
+        public required int Index { get; init; }
+
+        [JsonPropertyName("stockLengthMm")]
+        public double? StockLengthMm { get; init; }
+
+        [JsonPropertyName("leftoverMm")]
+        public required double LeftoverMm { get; init; }
+
+        [JsonPropertyName("remnantMm")]
+        public double? RemnantMm { get; init; }
+
+        [JsonPropertyName("wasteMm")]
+        public required double WasteMm { get; init; }
+
+        [JsonPropertyName("intermediateGapStartMm")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? IntermediateGapStartMm { get; init; }
+
+        [JsonPropertyName("intermediateGapMm")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? IntermediateGapMm { get; init; }
+
+        [JsonPropertyName("recoveredClampMm")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? RecoveredClampMm { get; init; }
+
+        [JsonPropertyName("placements")]
+        public required PlacementJsonPayload[] Placements { get; init; }
     }
 }

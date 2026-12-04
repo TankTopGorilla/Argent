@@ -217,6 +217,8 @@ internal static class Program
             o.Evidence.IsDefault ? Array.Empty<string>() : o.Evidence.ToArray())
         {
             OpenSection = o.OpenSection is null ? null : ToWireOpenSection(o.OpenSection),
+            LeftEndCleanSpanMm = o.LeftEndCleanSpanMm,
+            RightEndCleanSpanMm = o.RightEndCleanSpanMm,
         };
 
     /// <summary>

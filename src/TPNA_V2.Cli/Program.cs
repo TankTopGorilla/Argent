@@ -14,7 +14,7 @@ internal static class Program
     private static readonly HashSet<string> KnownOptions = new(StringComparer.OrdinalIgnoreCase)
     {
         "--parts", "--qty", "--stock", "--stock-batch", "--remnant-min",
-        "--gap", "--start-gap", "--head-trim", "--clamp",
+        "--gap", "--start-gap", "--head-trim", "--clamp", "--clamp-tail-recovery",
         "--strategy", "--objective", "--angles", "--format", "--worker", "--timeout", "--out", "--repair", "--common-cuts",
         "--kerf",
     };
@@ -155,6 +155,12 @@ internal static class Program
                 : throw new ArgumentException($"--common-cuts must be true or false (got '{cc}')")
             : false;
 
+        bool clampTailRecovery = values.TryGetValue("--clamp-tail-recovery", out string? ctr)
+            ? bool.TryParse(ctr, out bool parsedCtr)
+                ? parsedCtr
+                : throw new ArgumentException($"--clamp-tail-recovery must be true or false (got '{ctr}')")
+            : false;
+
         double kerf = Number("--kerf", 0);
         if (!double.IsFinite(kerf) || kerf < 0)
             throw new ArgumentException("--kerf must be finite and non-negative");
@@ -205,7 +211,8 @@ internal static class Program
             Objective: objective,
             CutAngleDisplay: cutAngleDisplay,
             Repairs: parsedRepairs,
-            HeadTrimMm: headTrim);
+            HeadTrimMm: headTrim,
+            AllowClampTailRecovery: clampTailRecovery);
     }
 
     private static NestObjective ParseObjective(string raw) =>
@@ -701,6 +708,9 @@ internal static class Program
               --start-gap <mm>         start clearance (default 0)
               --head-trim <mm>         stock start facing/trim allowance (default 0; consumes trim + kerf when > 0)
               --clamp <mm>             right clamp deadzone (default 0)
+              --clamp-tail-recovery <bool>
+                                       reclaim the right clamp deadzone with a clean 90° tail piece flush
+                                       at stock end (default false)
               --common-cuts <bool>     share one cut between square-ended neighbours (default false)
               --strategy <name>        ffd | best-fit | random | auto (default best-fit)
               --objective <name>       minimize-stocks | max-remnant (default minimize-stocks)

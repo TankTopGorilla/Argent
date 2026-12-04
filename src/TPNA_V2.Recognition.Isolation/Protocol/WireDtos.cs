@@ -84,6 +84,18 @@ public sealed record PartRecognitionResult(
     /// closed section and an open section on the same part by accident.</para>
     /// </summary>
     public OpenSectionWireDto? OpenSection { get; init; }
+
+    /// <summary>
+    /// Measured uninterrupted clean raw-stock span inward from EndA (<c>tMin</c>), mm.
+    /// Null when unmeasured (older payload or measurement unavailable — fail-closed).
+    /// </summary>
+    public double? LeftEndCleanSpanMm { get; init; }
+
+    /// <summary>
+    /// Measured uninterrupted clean raw-stock span inward from EndB (<c>tMax</c>), mm.
+    /// Null when unmeasured (older payload or measurement unavailable — fail-closed).
+    /// </summary>
+    public double? RightEndCleanSpanMm { get; init; }
 }
 
 /// <summary>Measured section at one station, primitive form of <see cref="SectionObservation"/>.</summary>

@@ -23,7 +23,8 @@ public sealed record PreviewBodyView(
     double StartMm,
     double LengthMm,
     float[] Positions,
-    int[] Indices)
+    int[] Indices,
+    bool IsTailPiece = false)
 {
     /// <summary>Triangles in this body.</summary>
     public int TriangleCount => Indices.Length / 3;
@@ -42,9 +43,16 @@ public sealed record PreviewSceneView(
     float HalfZMm,
     ImmutableArray<PreviewBodyView> Bodies,
     ImmutableArray<double> SharedCutsXmm,
-    bool IsPartFrame = false)
+    bool IsPartFrame = false,
+    double RightClampDeadzoneMm = 0,
+    double IntermediateGapStartMm = 0,
+    double IntermediateGapMm = 0,
+    bool IntermediateGapIsRemnant = false)
 {
     public int BodyCount => Bodies.Length;
+
+    /// <summary>True when this bar has a clamp-recovered tail piece sitting flush at the right end.</summary>
+    public bool HasTailPiece => Bodies.Any(b => b.IsTailPiece);
 
     public int TotalTriangles
     {
@@ -111,7 +119,14 @@ public static class PreviewSceneBuilder
     /// <summary>Smallest half-extent the envelope is allowed to have, so a flat mesh still shows a bar.</summary>
     public const float MinimumHalfExtentMm = 1f;
 
-    public static PreviewSceneView Build(PreviewStockMesh stock, IReadOnlyList<double>? sharedCutsXmm)
+    public static PreviewSceneView Build(
+        PreviewStockMesh stock,
+        IReadOnlyList<double>? sharedCutsXmm,
+        IReadOnlySet<string>? tailInstanceIds = null,
+        double rightClampDeadzoneMm = 0,
+        double intermediateGapStartMm = 0,
+        double intermediateGapMm = 0,
+        bool intermediateGapIsRemnant = false)
     {
         ArgumentNullException.ThrowIfNull(stock);
 
@@ -141,14 +156,18 @@ public static class PreviewSceneBuilder
             var indices = new int[body.Indices?.Length ?? 0];
             Array.Copy(body.Indices ?? Array.Empty<int>(), indices, indices.Length);
 
+            string instanceId = body.InstanceId ?? string.Empty;
+            bool isTail = tailInstanceIds is not null && tailInstanceIds.Contains(instanceId);
+
             bodies.Add(new PreviewBodyView(
-                body.InstanceId ?? string.Empty,
+                instanceId,
                 body.PartId ?? string.Empty,
                 body.ColourKey,
                 body.StartMm,
                 body.LengthMm,
                 positions,
-                indices));
+                indices,
+                isTail));
         }
 
         // A cut outside the bar is not a cut on this bar: the payload and the result are two
@@ -167,7 +186,12 @@ public static class PreviewSceneBuilder
             Math.Max(MinimumHalfExtentMm, halfY),
             Math.Max(MinimumHalfExtentMm, halfZ),
             bodies.ToImmutable(),
-            cuts);
+            cuts,
+            IsPartFrame: false,
+            RightClampDeadzoneMm: Math.Max(0, rightClampDeadzoneMm),
+            IntermediateGapStartMm: Math.Max(0, intermediateGapStartMm),
+            IntermediateGapMm: Math.Max(0, intermediateGapMm),
+            IntermediateGapIsRemnant: intermediateGapIsRemnant);
     }
 
     /// <summary>
@@ -213,6 +237,7 @@ public sealed class PreviewViewModel : ObservableObject
     private bool _isGeneratingPreview;
     private string _unavailableMessage = PreviewMeshLoad.UnavailableMessage;
     private string _stats = string.Empty;
+    private string _tailOperatorNotice = string.Empty;
     private double _loadMilliseconds;
     private bool _refreshOnSelect;
 
@@ -407,8 +432,25 @@ public sealed class PreviewViewModel : ObservableObject
 
     public string Detail => Scene is null
         ? "Generate a 3D preview below, or export with the 3D preview option on."
-        : FormattableString.Invariant(
-            $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.RemnantMm:0.#} mm left on the bar");
+        : Scene.HasTailPiece
+            ? FormattableString.Invariant(
+                $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.IntermediateGapMm:0.#} mm intermediate gap · tail piece stays GOOD in chuck")
+            : FormattableString.Invariant(
+                $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.RemnantMm:0.#} mm left on the bar");
+
+    public string TailOperatorNotice
+    {
+        get => _tailOperatorNotice;
+        private set
+        {
+            if (SetProperty(ref _tailOperatorNotice, value))
+            {
+                OnPropertyChanged(nameof(HasTailOperatorNotice));
+            }
+        }
+    }
+
+    public bool HasTailOperatorNotice => !string.IsNullOrEmpty(_tailOperatorNotice);
 
     public RelayCommand ReloadCommand { get; }
 
@@ -544,6 +586,7 @@ public sealed class PreviewViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedPartId));
         Scene = null;
         Stats = string.Empty;
+        TailOperatorNotice = string.Empty;
         UnavailableMessage = message;
         LoadMilliseconds = elapsedMs;
         RaiseHeadline();
@@ -559,6 +602,7 @@ public sealed class PreviewViewModel : ObservableObject
         if (_file is null || _selectedStock is null)
         {
             Scene = null;
+            TailOperatorNotice = string.Empty;
             RebuildPartLists(preserveSelection: false);
             return;
         }
@@ -569,11 +613,36 @@ public sealed class PreviewViewModel : ObservableObject
         if (stock is null)
         {
             Scene = null;
+            TailOperatorNotice = string.Empty;
             RebuildPartLists(preserveSelection: false);
             return;
         }
 
-        Scene = PreviewSceneBuilder.Build(stock, SharedCutsFor(stock));
+        StockRow? matchedStock = FindStockRow(stock, out PrototypeResult? currentResult);
+        HashSet<string>? tailIds = null;
+        if (matchedStock is not null && matchedStock.HasTailPiece)
+        {
+            tailIds = new HashSet<string>(
+                matchedStock.Placements.Where(p => p.IsTailPiece).Select(p => p.InstanceId),
+                StringComparer.Ordinal);
+        }
+
+        double rightClampMm = currentResult?.Settings.RightClampDeadzoneMm ?? 0;
+        double gapStartMm = matchedStock?.IntermediateGapStartMm ?? 0;
+        double gapMm = matchedStock?.IntermediateGapMm ?? 0;
+        bool gapIsRemnant = matchedStock is { HasTailPiece: true, RemnantMm: > 0 };
+
+        Scene = PreviewSceneBuilder.Build(
+            stock,
+            SharedCutsFor(stock),
+            tailIds,
+            rightClampMm,
+            gapStartMm,
+            gapMm,
+            gapIsRemnant);
+        TailOperatorNotice = matchedStock is { HasTailPiece: true }
+            ? ResultsViewModel.FormatTailOperatorNotice(matchedStock)
+            : string.Empty;
         RebuildPartLists(preserveSelection: false);
         RefreshStats();
         RaiseHeadline();
@@ -639,6 +708,27 @@ public sealed class PreviewViewModel : ObservableObject
         GeneratePreviewCommand.RaiseCanExecuteChanged();
         NextPartCommand.RaiseCanExecuteChanged();
         PreviousPartCommand.RaiseCanExecuteChanged();
+    }
+
+    private StockRow? FindStockRow(PreviewStockMesh stock, out PrototypeResult? result)
+    {
+        result = _result?.Invoke();
+        if (result is null) return null;
+
+        foreach (JobReport job in result.Jobs)
+        {
+            if (!string.Equals(job.JobId, stock.JobId, StringComparison.Ordinal)) continue;
+
+            foreach (StockRow row in job.Stocks)
+            {
+                if (row.Index == stock.Index)
+                {
+                    return row;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -770,10 +860,13 @@ public sealed class PreviewViewModel : ObservableObject
             PreviewBodyView body = scene.Bodies[i];
             int argb = colorByPart
                 ? PreviewPalette.DistinctArgbAt(partIndexById[body.PartId])
-                : PreviewPalette.ArgbAt(0);
+                : body.IsTailPiece
+                    ? PreviewPalette.TailPieceArgb
+                    : PreviewPalette.ArgbAt(0);
             int displayIndex = i + 1;
             string label = FormattableString.Invariant(
-                $"#{displayIndex} {body.InstanceId} · {body.LengthMm:0.#} mm @ {body.StartMm:0.#} mm");
+                $"#{displayIndex} {body.InstanceId} · {body.LengthMm:0.#} mm @ {body.StartMm:0.#} mm") +
+                (body.IsTailPiece ? " · [KEEP IN CHUCK]" : string.Empty);
 
             builder.Add(new PreviewPlacedBodyItem(
                 displayIndex,

@@ -48,7 +48,8 @@ public static class PrototypeRunner
             kerfMm: options.KerfMm,
             inventory: inventory,
             remnantThresholdMm: options.RemnantThresholdMm,
-            headTrimMm: options.HeadTrimMm);
+            headTrimMm: options.HeadTrimMm,
+            allowClampTailRecovery: options.AllowClampTailRecovery);
 
         if (!options.ProfileStockRacks.IsDefaultOrEmpty)
         {
@@ -134,7 +135,8 @@ public static class PrototypeRunner
             Inventory: settings.Inventory,
             RemnantThresholdMm: settings.RemnantThresholdMm,
             Objective: options.Objective,
-            HeadTrimMm: options.HeadTrimMm);
+            HeadTrimMm: options.HeadTrimMm,
+            AllowClampTailRecovery: options.AllowClampTailRecovery);
 
         var definitions = ImmutableArray.CreateBuilder<DefinitionReport>();
         var jobDefinitions = new List<(ImportedPartDefinition Definition, SelectedPart Part)>();
@@ -573,7 +575,8 @@ public static class PrototypeRunner
             kerfMm: baseSettings.KerfMm,
             inventory: profileInventory,
             remnantThresholdMm: baseSettings.RemnantThresholdMm,
-            headTrimMm: baseSettings.HeadTrimMm);
+            headTrimMm: baseSettings.HeadTrimMm,
+            allowClampTailRecovery: baseSettings.AllowClampTailRecovery);
 
         return (resolvedSettings, resolvedMaterial, null);
     }
@@ -715,20 +718,31 @@ public static class PrototypeRunner
                     RightEnd: rightEnd,
                     IsReversed: p.IsReversed,
                     ProfileAdvanceMm: profileAdvanceMm,
-                    RollDegrees: p.RollDegrees));
+                    RollDegrees: p.RollDegrees,
+                    IsTailPiece: p.IsTailPiece));
 
                 previousRightProfile = effectiveRightProfile;
             }
 
             ImmutableArray<PlacedRow> placed = placedBuilder.MoveToImmutable();
 
-            // What the stock actually gives up: the part solids plus the real separation between
-            // neighbouring stations. A merged boundary is one kerf, a separate cut is gap + kerf,
-            // so the span must be read from the placements, never from a stored total.
-            double stockUsed = placed.Sum(p => p.LengthMm);
-            for (int i = 1; i < placed.Length; i++)
+            double barUsable = job.Settings.UsableLengthFor(stock.StockLengthMm);
+            double barCapacity = barUsable + stock.RecoveredClampMm;
+            double stockUsed;
+            if (stock.HasTailPiece)
             {
-                stockUsed += placed[i].StartMm - (placed[i - 1].StartMm + placed[i - 1].LengthMm);
+                stockUsed = Math.Max(0, barCapacity - stock.LeftoverMm);
+            }
+            else
+            {
+                // What the stock actually gives up: the part solids plus the real separation between
+                // neighbouring stations. A merged boundary is one kerf, a separate cut is gap + kerf,
+                // so the span must be read from the placements, never from a stored total.
+                stockUsed = placed.Sum(p => p.LengthMm);
+                for (int i = 1; i < placed.Length; i++)
+                {
+                    stockUsed += placed[i].StartMm - (placed[i - 1].StartMm + placed[i - 1].LengthMm);
+                }
             }
 
             int sharedCuts = stock.Placements.Count(p => p.CommonCut is not null);
@@ -742,10 +756,13 @@ public static class PrototypeRunner
                 stock.LeftoverMm,
                 sharedCuts,
                 RemnantMm: stock.RemnantMm,
-                StockLengthMm: stock.StockLengthMm));
+                StockLengthMm: stock.StockLengthMm,
+                IntermediateGapStartMm: stock.IntermediateGapStartMm,
+                IntermediateGapMm: stock.IntermediateGapMm,
+                RecoveredClampMm: stock.RecoveredClampMm));
         }
 
-        double capacity = outcome.Result.Stocks.Sum(s => job.Settings.UsableLengthFor(s.StockLengthMm));
+        double capacity = outcome.Result.Stocks.Sum(s => job.Settings.UsableLengthFor(s.StockLengthMm) + s.RecoveredClampMm);
         double utilization = capacity <= 0 ? 0 : used / capacity;
         double crossSectionAreaMm2 = MaterialEstimator.ComputeCrossSectionAreaMm2(job.CrossSection.Dimensions);
 

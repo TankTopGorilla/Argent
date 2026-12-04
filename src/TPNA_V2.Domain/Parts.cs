@@ -45,6 +45,21 @@ public sealed record ImportedPartDefinition
     /// </summary>
     public EndProfile RightProfile { get; }
 
+    /// <summary>
+    /// Measured axial distance (mm) from the left end (<c>tMin</c>) before any non-raw-stock laser
+    /// feature (hole, slot, window, notch, chamfer, miter/cope face) begins. <c>0</c> when the left
+    /// end is not a clean 90° square cut; <c>null</c> when unmeasured (fail-closed: never eligible
+    /// for clamp tail recovery).
+    /// </summary>
+    public double? LeftEndCleanSpanMm { get; }
+
+    /// <summary>
+    /// Measured axial distance (mm) from the right end (<c>tMax</c>) before any non-raw-stock laser
+    /// feature begins. <c>0</c> when the right end is not a clean 90° square cut; <c>null</c> when
+    /// unmeasured (fail-closed: never eligible for clamp tail recovery).
+    /// </summary>
+    public double? RightEndCleanSpanMm { get; }
+
     public ImportedPartDefinition(
         PartDefinitionId id,
         string name,
@@ -55,7 +70,9 @@ public sealed record ImportedPartDefinition
         ContourProof? contour,
         double? lengthMm = null,
         EndProfile? leftProfile = null,
-        EndProfile? rightProfile = null)
+        EndProfile? rightProfile = null,
+        double? leftEndCleanSpanMm = null,
+        double? rightEndCleanSpanMm = null)
     {
         Id = id ?? throw new ArgumentException("Definition id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(name))
@@ -71,12 +88,28 @@ public sealed record ImportedPartDefinition
                 nameof(lengthMm));
         }
 
+        if (leftEndCleanSpanMm is not null && (!double.IsFinite(leftEndCleanSpanMm.Value) || leftEndCleanSpanMm.Value < 0))
+        {
+            throw new ArgumentException(
+                "Left end clean span must be finite and non-negative when present.",
+                nameof(leftEndCleanSpanMm));
+        }
+
+        if (rightEndCleanSpanMm is not null && (!double.IsFinite(rightEndCleanSpanMm.Value) || rightEndCleanSpanMm.Value < 0))
+        {
+            throw new ArgumentException(
+                "Right end clean span must be finite and non-negative when present.",
+                nameof(rightEndCleanSpanMm));
+        }
+
         Name = name;
         SourceFileName = sourceFileName;
         Contour = contour;
         LengthMm = lengthMm;
         LeftProfile = leftProfile ?? EndProfile.Constant;
         RightProfile = rightProfile ?? EndProfile.Constant;
+        LeftEndCleanSpanMm = leftEndCleanSpanMm;
+        RightEndCleanSpanMm = rightEndCleanSpanMm;
     }
 
     /// <summary>
@@ -95,11 +128,11 @@ public sealed record ImportedPartDefinition
 
     /// <summary>
     /// Replaces the descriptive profile only (the repair path). Identity, source file,
-    /// ends, contour evidence, measured length and both end profiles are preserved.
+    /// ends, contour evidence, measured length, both end profiles, and clean end spans are preserved.
     /// </summary>
     public ImportedPartDefinition WithProfile(ProfileData profile) =>
         new(Id, Name, SourceFileName, profile, LeftEnd, RightEnd, Contour, LengthMm,
-            LeftProfile, RightProfile);
+            LeftProfile, RightProfile, LeftEndCleanSpanMm, RightEndCleanSpanMm);
 }
 
 /// <summary>

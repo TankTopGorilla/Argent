@@ -231,6 +231,18 @@ public sealed record PartObservation(
     /// </summary>
     public OpenSectionObservation? OpenSection { get; init; }
 
+    /// <summary>
+    /// Measured uninterrupted clean raw-stock span inward from EndA (<c>tMin</c>), mm.
+    /// <c>0</c> when EndA is not a clean square end; <c>null</c> when unmeasured (fail-closed).
+    /// </summary>
+    public double? LeftEndCleanSpanMm { get; init; }
+
+    /// <summary>
+    /// Measured uninterrupted clean raw-stock span inward from EndB (<c>tMax</c>), mm.
+    /// <c>0</c> when EndB is not a clean square end; <c>null</c> when unmeasured (fail-closed).
+    /// </summary>
+    public double? RightEndCleanSpanMm { get; init; }
+
     /// <summary>True when this observation carries one section kind and not the other.</summary>
     public bool HasExactlyOneSectionKind => (Section is null) ^ (OpenSection is null);
 }

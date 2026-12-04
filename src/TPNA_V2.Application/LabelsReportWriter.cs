@@ -112,10 +112,12 @@ public static class LabelsReportWriter
         CutAngleDisplayMode angleMode)
     {
         string leftCut = (row.LeftEnd ?? EndCutDto.Unknown).Describe(angleMode);
-        string rightCut = (row.RightEnd ?? EndCutDto.Unknown).Describe(angleMode);
+        string rightCut = row.IsTailPiece
+            ? "Raw 90° (no cut — stays in chuck)"
+            : (row.RightEnd ?? EndCutDto.Unknown).Describe(angleMode);
         double endMm = row.StartMm + row.LengthMm;
 
-        El(sb, "<article class=\"label\">");
+        El(sb, row.IsTailPiece ? "<article class=\"label tail-label\">" : "<article class=\"label\">");
 
         El(sb, "<div class=\"label-top\">");
         El(sb, $"<span class=\"badge\">Stock {Int(stock.Index)} · Cut #{Int(seq)}/{Int(totalOnStock)}</span>");
@@ -130,8 +132,12 @@ public static class LabelsReportWriter
             (false, true) => string.Create(CultureInfo.InvariantCulture, $"⟲ {row.RollDegrees:0.#}°"),
             _ => null,
         };
+        string tailBadge = row.IsTailPiece
+            ? " <span class=\"tail-badge\">KEEP IN CHUCK · RAW REAR END</span>"
+            : string.Empty;
         El(sb, $"<div class=\"part-id\">{Escape(row.InstanceId)}" +
                (labelBadge is not null ? $" <span class=\"flipped-badge\">{labelBadge}</span>" : string.Empty) +
+               tailBadge +
                "</div>");
 
         El(sb, "<div class=\"dims\">");
@@ -295,6 +301,10 @@ public static class LabelsReportWriter
         .flipped-badge { display: inline-block; margin-left: .3rem; padding: .06rem .35rem;
                          background: #dee7f6; border: 1px solid #31547e; color: #08111f;
                          font-weight: 700; font-size: .68rem; border-radius: 2px; vertical-align: middle; }
+        .tail-label { border-color: #059669; }
+        .tail-badge { display: inline-block; margin-left: .3rem; padding: .06rem .35rem;
+                      background: #d1fae5; border: 1px solid #059669; color: #064e3b;
+                      font-weight: 700; font-size: .68rem; border-radius: 2px; vertical-align: middle; }
         .barcode-wrap { margin-top: .2rem; padding-top: .25rem; border-top: 1px solid #eee; }
         svg.barcode { display: block; width: 100%; height: 26px; shape-rendering: crispEdges; }
         svg.barcode rect { fill: #000; }
@@ -306,6 +316,7 @@ public static class LabelsReportWriter
           .badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
           .shared-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
           .flipped-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .tail-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
         """;
 }

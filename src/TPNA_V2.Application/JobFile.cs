@@ -39,7 +39,8 @@ public sealed record JobDocument(
     ImmutableArray<ProfileStockRack> ProfileStockRacks = default,
     string MaterialKey = MaterialEstimator.DefaultMaterialKey,
     bool AllowUnlistedProfileFallback = true,
-    double HeadTrimMm = 0)
+    double HeadTrimMm = 0,
+    bool ClampTailRecovery = false)
 {
     /// <summary>The only schema version this build reads and writes.</summary>
     public const int CurrentVersion = 1;
@@ -69,7 +70,8 @@ public sealed record JobDocument(
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
         && string.Equals(MaterialKey, other.MaterialKey, StringComparison.Ordinal)
         && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback
-        && HeadTrimMm.Equals(other.HeadTrimMm);
+        && HeadTrimMm.Equals(other.HeadTrimMm)
+        && ClampTailRecovery == other.ClampTailRecovery;
 
     public override int GetHashCode()
     {
@@ -85,6 +87,7 @@ public sealed record JobDocument(
         hash = unchecked((hash * 31) + RightClampDeadzoneMm.GetHashCode());
         hash = unchecked((hash * 31) + KerfMm.GetHashCode());
         hash = unchecked((hash * 31) + HeadTrimMm.GetHashCode());
+        hash = unchecked((hash * 31) + ClampTailRecovery.GetHashCode());
 
         foreach (SavedPartEntry part in Parts.IsDefaultOrEmpty ? ImmutableArray<SavedPartEntry>.Empty : Parts)
         {
@@ -250,6 +253,7 @@ public static class JobFileStore
             if (string.IsNullOrWhiteSpace(materialKey))
                 materialKey = MaterialEstimator.DefaultMaterialKey;
             bool allowUnlistedProfileFallback = ReadOptionalBool(root, "allowUnlistedProfileFallback", defaultValue: true);
+            bool clampTailRecovery = ReadOptionalBool(root, "clampTailRecovery", defaultValue: false);
 
             return new JobDocument(
                 Version: version,
@@ -271,7 +275,8 @@ public static class JobFileStore
                 ProfileStockRacks: profileStockRacks,
                 MaterialKey: materialKey,
                 AllowUnlistedProfileFallback: allowUnlistedProfileFallback,
-                HeadTrimMm: headTrimMm);
+                HeadTrimMm: headTrimMm,
+                ClampTailRecovery: clampTailRecovery);
         }
     }
 

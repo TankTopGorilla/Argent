@@ -98,6 +98,36 @@ public partial class StockBar : UserControl
         typeof(StockBar),
         new PropertyMetadata(0.0, OnRemnantWidthChanged));
 
+    public static readonly DependencyProperty RemnantTooltipProperty = DependencyProperty.Register(
+        nameof(RemnantTooltip),
+        typeof(string),
+        typeof(StockBar),
+        new PropertyMetadata("Reusable remnant"));
+
+    public static readonly DependencyProperty IntermediateScrapXProperty = DependencyProperty.Register(
+        nameof(IntermediateScrapX),
+        typeof(double),
+        typeof(StockBar),
+        new PropertyMetadata(0.0));
+
+    public static readonly DependencyProperty IntermediateScrapWidthProperty = DependencyProperty.Register(
+        nameof(IntermediateScrapWidth),
+        typeof(double),
+        typeof(StockBar),
+        new PropertyMetadata(0.0, OnIntermediateScrapWidthChanged));
+
+    public static readonly DependencyProperty IntermediateGapTooltipProperty = DependencyProperty.Register(
+        nameof(IntermediateGapTooltip),
+        typeof(string),
+        typeof(StockBar),
+        new PropertyMetadata("Isolated intermediate scrap (drops ahead of chuck)"));
+
+    public static readonly DependencyProperty HasTailPieceProperty = DependencyProperty.Register(
+        nameof(HasTailPiece),
+        typeof(bool),
+        typeof(StockBar),
+        new PropertyMetadata(false, OnRightClampStateChanged));
+
     private static readonly DependencyPropertyKey StartGapVisibilityPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(StartGapVisibility),
         typeof(Visibility),
@@ -129,6 +159,22 @@ public partial class StockBar : UserControl
         new PropertyMetadata(Visibility.Collapsed));
 
     public static readonly DependencyProperty RemnantVisibilityProperty = RemnantVisibilityPropertyKey.DependencyProperty;
+
+    private static readonly DependencyPropertyKey IntermediateScrapVisibilityPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(IntermediateScrapVisibility),
+        typeof(Visibility),
+        typeof(StockBar),
+        new PropertyMetadata(Visibility.Collapsed));
+
+    public static readonly DependencyProperty IntermediateScrapVisibilityProperty = IntermediateScrapVisibilityPropertyKey.DependencyProperty;
+
+    private static readonly DependencyPropertyKey ClampOverlayVisibilityPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(ClampOverlayVisibility),
+        typeof(Visibility),
+        typeof(StockBar),
+        new PropertyMetadata(Visibility.Collapsed));
+
+    public static readonly DependencyProperty ClampOverlayVisibilityProperty = ClampOverlayVisibilityPropertyKey.DependencyProperty;
 
     public StockBar()
     {
@@ -209,6 +255,36 @@ public partial class StockBar : UserControl
         set => SetValue(RemnantWidthProperty, value);
     }
 
+    public string RemnantTooltip
+    {
+        get => (string)GetValue(RemnantTooltipProperty);
+        set => SetValue(RemnantTooltipProperty, value);
+    }
+
+    public double IntermediateScrapX
+    {
+        get => (double)GetValue(IntermediateScrapXProperty);
+        set => SetValue(IntermediateScrapXProperty, value);
+    }
+
+    public double IntermediateScrapWidth
+    {
+        get => (double)GetValue(IntermediateScrapWidthProperty);
+        set => SetValue(IntermediateScrapWidthProperty, value);
+    }
+
+    public string IntermediateGapTooltip
+    {
+        get => (string)GetValue(IntermediateGapTooltipProperty);
+        set => SetValue(IntermediateGapTooltipProperty, value);
+    }
+
+    public bool HasTailPiece
+    {
+        get => (bool)GetValue(HasTailPieceProperty);
+        set => SetValue(HasTailPieceProperty, value);
+    }
+
     public Visibility StartGapVisibility => (Visibility)GetValue(StartGapVisibilityProperty);
 
     public Visibility HeadTrimVisibility => (Visibility)GetValue(HeadTrimVisibilityProperty);
@@ -216,6 +292,10 @@ public partial class StockBar : UserControl
     public Visibility RightClampVisibility => (Visibility)GetValue(RightClampVisibilityProperty);
 
     public Visibility RemnantVisibility => (Visibility)GetValue(RemnantVisibilityProperty);
+
+    public Visibility IntermediateScrapVisibility => (Visibility)GetValue(IntermediateScrapVisibilityProperty);
+
+    public Visibility ClampOverlayVisibility => (Visibility)GetValue(ClampOverlayVisibilityProperty);
 
     private static void OnSegmentsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -285,9 +365,20 @@ public partial class StockBar : UserControl
 
     private static void OnRightClampWidthChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        var bar = (StockBar)d;
-        double width = e.NewValue is double v ? v : 0;
-        bar.SetValue(RightClampVisibilityPropertyKey, width > 0 ? Visibility.Visible : Visibility.Collapsed);
+        ((StockBar)d).UpdateClampVisibilities();
+    }
+
+    private static void OnRightClampStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((StockBar)d).UpdateClampVisibilities();
+    }
+
+    private void UpdateClampVisibilities()
+    {
+        bool hasClamp = RightClampWidth > 0;
+        bool hasTail = HasTailPiece;
+        SetValue(RightClampVisibilityPropertyKey, hasClamp && !hasTail ? Visibility.Visible : Visibility.Collapsed);
+        SetValue(ClampOverlayVisibilityPropertyKey, hasClamp && hasTail ? Visibility.Visible : Visibility.Collapsed);
     }
 
     private static void OnRemnantWidthChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -295,5 +386,12 @@ public partial class StockBar : UserControl
         var bar = (StockBar)d;
         double width = e.NewValue is double v ? v : 0;
         bar.SetValue(RemnantVisibilityPropertyKey, width > 0 ? Visibility.Visible : Visibility.Collapsed);
+    }
+
+    private static void OnIntermediateScrapWidthChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var bar = (StockBar)d;
+        double width = e.NewValue is double v ? v : 0;
+        bar.SetValue(IntermediateScrapVisibilityPropertyKey, width > 0 ? Visibility.Visible : Visibility.Collapsed);
     }
 }

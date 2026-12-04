@@ -63,16 +63,21 @@ public static class HtmlReportWriter
         string headTrimMeta = settings.HeadTrimMm > 0
             ? $" · head trim: {Mm(settings.HeadTrimMm)} mm ({Mm(settings.HeadTrimConsumedMm)} mm with kerf)"
             : string.Empty;
+        string tailMeta = settings.AllowClampTailRecovery
+            ? $" · clamp tail recovery: on ({Int(result.TotalTailPieces)} tail, +{Mm(result.TotalRecoveredClampMm)} mm reclaimed)"
+            : string.Empty;
         El(sb,
             "<p class=\"meta\">" +
             $"jobs: {Int(result.Jobs.Length)} · strategy: {Escape(settings.Strategy)} · " +
             $"stock length: {Mm(settings.StockLengthMm)} mm · gap: {Mm(settings.InterPartGapMm)} mm · " +
             $"kerf: {Mm(settings.KerfMm)} mm · " +
-            $"start gap: {Mm(settings.StartGapMm)} mm{headTrimMeta} · clamp: {Mm(settings.RightClampDeadzoneMm)} mm</p>");
+            $"start gap: {Mm(settings.StartGapMm)} mm{headTrimMeta} · clamp: {Mm(settings.RightClampDeadzoneMm)} mm{tailMeta}</p>");
         El(sb, "<ul class=\"totals\">");
         El(sb, $"<li>stocks: <b>{Int(result.TotalStocks)}</b></li>");
         El(sb, $"<li>placed: <b>{Int(result.TotalPlaced)}</b></li>");
         El(sb, $"<li>shared cuts: <b>{Int(result.TotalCommonCuts)}</b></li>");
+        if (result.TotalTailPieces > 0)
+            El(sb, $"<li>tail pieces (in chuck): <b>{Int(result.TotalTailPieces)}</b> (+{Mm(result.TotalRecoveredClampMm)} mm)</li>");
         El(sb, $"<li>unplaced: <b>{Int(result.TotalUnplaced)}</b></li>");
         El(sb, $"<li>blocked: <b>{Int(result.TotalBlocked)}</b></li>");
         El(sb, $"<li>review: <b>{Int(result.TotalReviewQuantity)}</b> ({Int(result.TotalReview)} definitions)</li>");
@@ -80,11 +85,16 @@ public static class HtmlReportWriter
         El(sb, "</ul>");
         El(sb, "<ul class=\"legend\">");
         El(sb, "<li><span class=\"swatch part\"></span>part</li>");
+        if (result.TotalTailPieces > 0 || settings.AllowClampTailRecovery)
+        {
+            El(sb, "<li><span class=\"swatch tail-piece\"></span>tail piece (good · in chuck)</li>");
+            El(sb, "<li><span class=\"swatch inter-scrap\"></span>isolated intermediate scrap (drops)</li>");
+        }
         El(sb, "<li><span class=\"swatch waste\"></span>waste</li>");
         El(sb, "<li><span class=\"swatch start-gap\"></span>start gap</li>");
         if (settings.HeadTrimMm > 0)
             El(sb, "<li><span class=\"swatch head-trim\"></span>head trim</li>");
-        El(sb, "<li><span class=\"swatch clamp\"></span>right clamp</li>");
+        El(sb, "<li><span class=\"swatch clamp\"></span>right clamp / boundary</li>");
         El(sb, "</ul>");
         El(sb, "</header>");
 
@@ -152,14 +162,28 @@ public static class HtmlReportWriter
                $"aria-label=\"{Escape(aria)}\">");
         El(sb, $"<rect class=\"bar\" x=\"0\" y=\"{BarTop}\" width=\"{ViewBoxWidth}\" height=\"{BarHeight}\"/>");
 
-        // Uncovered stock beyond the last part, then the unusable zones, then the parts: each
-        // later layer must win the overlap so a clamp is never hidden by a part.
-        double wasteWidth = (stockLength - lastEnd) / stockLength * ViewBoxWidth;
-        if (wasteWidth > 0.01)
+        if (!stock.HasTailPiece)
         {
+            double wasteWidth = (stockLength - lastEnd) / stockLength * ViewBoxWidth;
+            if (wasteWidth > 0.01)
+            {
+                El(sb,
+                    $"<rect class=\"waste\" x=\"{Mm(lastEnd / stockLength * ViewBoxWidth)}\" y=\"{BarTop}\" " +
+                    $"width=\"{Mm(wasteWidth)}\" height=\"{BarHeight}\"/>");
+            }
+        }
+        else if (stock.IntermediateGapMm > 0.01)
+        {
+            double gapX = stock.IntermediateGapStartMm / stockLength * ViewBoxWidth;
+            double gapW = Math.Max(2, stock.IntermediateGapMm / stockLength * ViewBoxWidth);
+            bool isReusableRemnant = stock.RemnantMm is double gapRem && gapRem > 0;
+            string gapClass = isReusableRemnant ? "inter-remnant" : "inter-scrap";
+            string gapTitle = isReusableRemnant
+                ? $"Isolated intermediate remnant (reusable) {Mm(stock.IntermediateGapMm)} mm · drops ahead of chuck"
+                : $"Isolated intermediate scrap (drops) {Mm(stock.IntermediateGapMm)} mm · ahead of chuck";
             El(sb,
-                $"<rect class=\"waste\" x=\"{Mm(lastEnd / stockLength * ViewBoxWidth)}\" y=\"{BarTop}\" " +
-                $"width=\"{Mm(wasteWidth)}\" height=\"{BarHeight}\"/>");
+                $"<rect class=\"zone {gapClass}\" x=\"{Mm(gapX)}\" y=\"{BarTop}\" width=\"{Mm(gapW)}\" height=\"{BarHeight}\">" +
+                $"<title>{Escape(gapTitle)}</title></rect>");
         }
 
         StockBarStartZones startZones = StockBarGeometry.BuildStartZones(
@@ -178,7 +202,7 @@ public static class HtmlReportWriter
                 $"<title>Head trim {Mm(settings.HeadTrimMm)} mm + kerf {Mm(settings.KerfMm)} mm ({Mm(settings.HeadTrimConsumedMm)} mm)</title></rect>");
         }
 
-        if (settings.RightClampDeadzoneMm > 0)
+        if (settings.RightClampDeadzoneMm > 0 && !stock.HasTailPiece)
         {
             double width = Math.Min(ViewBoxWidth, settings.RightClampDeadzoneMm / stockLength * ViewBoxWidth);
             double x = Math.Max(0, ViewBoxWidth - width);
@@ -189,7 +213,7 @@ public static class HtmlReportWriter
 
         // Part rects share their scaling with the desktop UI; only the drawing lives here.
         var segments = StockBarGeometry.Build(
-            rows.Select(r => (r.InstanceId, r.StartMm, r.LengthMm, SharedCutBefore: false)),
+            rows.Select(r => (r.InstanceId, r.StartMm, r.LengthMm, SharedCutBefore: false, r.IsTailPiece)),
             stockLength,
             ViewBoxWidth);
 
@@ -197,14 +221,54 @@ public static class HtmlReportWriter
         {
             StockBarSegment segment = segments[i];
             string end = Mm(segment.StartMm + segment.LengthMm);
+            string cls = segment.IsTailPiece ? "part tail-piece" : $"part p{Int(i % PartFills.Length)}";
+            string title = segment.IsTailPiece
+                ? $"{segment.InstanceId} [TAIL · KEEP IN CHUCK · RAW REAR END] · {Mm(segment.LengthMm)} mm · {Mm(segment.StartMm)}–{end}"
+                : $"{segment.InstanceId} · {Mm(segment.LengthMm)} mm · {Mm(segment.StartMm)}–{end}";
 
             El(sb,
-                $"<rect class=\"part p{Int(i % PartFills.Length)}\" x=\"{Mm(segment.X)}\" y=\"{BarTop}\" " +
+                $"<rect class=\"{cls}\" x=\"{Mm(segment.X)}\" y=\"{BarTop}\" " +
                 $"width=\"{Mm(segment.Width)}\" height=\"{BarHeight}\">" +
-                $"<title>{Escape(segment.InstanceId)} · {Mm(segment.LengthMm)} mm · {Mm(segment.StartMm)}–{end}</title></rect>");
+                $"<title>{Escape(title)}</title></rect>");
+        }
+
+        // Non-occluding physical clamp boundary overlay when a tail piece sits inside the chuck.
+        if (settings.RightClampDeadzoneMm > 0 && stock.HasTailPiece)
+        {
+            double width = Math.Min(ViewBoxWidth, settings.RightClampDeadzoneMm / stockLength * ViewBoxWidth);
+            double x = Math.Max(0, ViewBoxWidth - width);
+            El(sb,
+                $"<rect class=\"clamp-overlay\" x=\"{Mm(x)}\" y=\"{BarTop - 2}\" width=\"{Mm(width)}\" height=\"{BarHeight + 4}\">" +
+                $"<title>Physical clamp boundary ({Mm(settings.RightClampDeadzoneMm)} mm) — no laser cut inside this zone</title></rect>");
+            El(sb,
+                $"<line class=\"clamp-boundary\" x1=\"{Mm(x)}\" y1=\"2\" x2=\"{Mm(x)}\" y2=\"{BarTop + BarHeight + 6}\"/>");
         }
 
         El(sb, "</svg>");
+
+        if (stock.HasTailPiece && stock.TailPlacement is PlacedRow tailRow)
+        {
+            string dropInfo;
+            if (stock.IntermediateGapMm <= 0)
+            {
+                dropInfo = "No isolated intermediate scrap drops ahead of it.";
+            }
+            else if (stock.RemnantMm is double gapRem && gapRem > 0)
+            {
+                dropInfo = $"Ahead of it, a <b>{Mm3(gapRem)} mm</b> isolated intermediate piece drops (reusable remnant).";
+            }
+            else
+            {
+                dropInfo = $"Ahead of it, a <b>{Mm3(stock.IntermediateGapMm)} mm</b> isolated piece drops as <b>SCRAP</b>.";
+            }
+
+            El(sb,
+                "<p class=\"tail-notice\">" +
+                $"<b>CLAMP TAIL RECOVERY (+{Mm(stock.RecoveredClampMm)} mm):</b> " +
+                $"<b>{Escape(tailRow.InstanceId)}</b> was moved to the bar end by optimization and stays <b>GOOD in the chuck</b> " +
+                "(rear 90° end left raw — no rear cut). " +
+                $"{dropInfo}</p>");
+        }
 
         AppendCutTable(sb, stock, rows, settings, stockLength, angleMode);
 
@@ -246,29 +310,47 @@ public static class HtmlReportWriter
         {
             PlacedRow row = rows[i];
             string? badge = OrientationBadgeText(row);
-            string partCell = badge is not null
-                ? Escape(row.InstanceId) + $" <span class=\"flipped-badge\">{badge}</span>"
-                : Escape(row.InstanceId);
+            string tailBadge = row.IsTailPiece
+                ? " <span class=\"tail-badge\">KEEP IN CHUCK · TAIL</span>"
+                : string.Empty;
+            string partCell = Escape(row.InstanceId)
+                + (badge is not null ? $" <span class=\"flipped-badge\">{badge}</span>" : string.Empty)
+                + tailBadge;
+            string rightCutCell = row.IsTailPiece
+                ? "Raw 90° (no cut — stays in chuck)"
+                : CutCell(row.RightEnd, null, angleMode);
             El(sb,
                 $"<tr><td>{Int(i + 1)}</td><td>{partCell}</td><td>{Mm3(row.LengthMm)}</td>" +
                 $"<td>{CutCell(row.LeftEnd, row.CommonCutPartnerId, angleMode)}</td>" +
-                $"<td>{CutCell(row.RightEnd, null, angleMode)}</td>" +
+                $"<td>{rightCutCell}</td>" +
                 $"<td>{Mm3(row.StartMm)}</td><td>{Mm3(row.StartMm + row.LengthMm)}</td></tr>");
         }
 
         El(sb, "</tbody>");
         El(sb, "</table>");
 
-        double usable = stockLength - settings.EffectiveStartMm - settings.RightClampDeadzoneMm;
-        // A classified stock says whether its offcut is worth putting back (Gap 3); an
-        // unclassified, hand-built row keeps the pre-Gap-3 sentence.
-        double reusable = stock.RemnantMm ?? stock.WasteMm;
-        string remnantLabel = stock.RemnantMm is double remnant && remnant <= 0
-            ? $"Waste at the right-hand end: <b>{Mm3(stock.WasteMm)} mm</b>"
-            : $"Remnant at the right-hand end: <b>{Mm3(reusable)} mm</b>";
-        El(sb,
-            $"<p class=\"remnant\">{remnantLabel} " +
-            $"({Mm3(usable)} mm usable - {Mm3(Math.Max(0, usable - stock.WasteMm))} mm used).</p>");
+        if (stock.HasTailPiece)
+        {
+            string summary = stock.IntermediateGapMm <= 0
+                ? $"No isolated intermediate scrap before tail piece (<b>+{Mm3(stock.RecoveredClampMm)} mm</b> clamp reclaimed)."
+                : stock.RemnantMm is double rem && rem > 0
+                    ? $"Isolated intermediate remnant before tail piece: <b>{Mm3(rem)} mm</b> (reusable · <b>+{Mm3(stock.RecoveredClampMm)} mm</b> clamp reclaimed)."
+                    : $"Isolated intermediate scrap before tail piece: <b>{Mm3(stock.IntermediateGapMm)} mm</b> (drops as scrap · <b>+{Mm3(stock.RecoveredClampMm)} mm</b> clamp reclaimed).";
+            El(sb, $"<p class=\"remnant\">{summary}</p>");
+        }
+        else
+        {
+            double usable = stockLength - settings.EffectiveStartMm - settings.RightClampDeadzoneMm;
+            // A classified stock says whether its offcut is worth putting back (Gap 3); an
+            // unclassified, hand-built row keeps the pre-Gap-3 sentence.
+            double reusable = stock.RemnantMm ?? stock.WasteMm;
+            string remnantLabel = stock.RemnantMm is double remnant && remnant <= 0
+                ? $"Waste at the right-hand end: <b>{Mm3(stock.WasteMm)} mm</b>"
+                : $"Remnant at the right-hand end: <b>{Mm3(reusable)} mm</b>";
+            El(sb,
+                $"<p class=\"remnant\">{remnantLabel} " +
+                $"({Mm3(usable)} mm usable - {Mm3(Math.Max(0, usable - stock.WasteMm))} mm used).</p>");
+        }
     }
 
     /// <summary>
@@ -538,6 +620,8 @@ public static class HtmlReportWriter
                   margin-right: .35rem; border: 1px solid #bbb; }
         .swatch.part { background: linear-gradient(90deg,
             #4f7cac 0 25%, #5b9e8f 25% 50%, #b07aa1 50% 75%, #c98b3e 75% 100%); }
+        .swatch.tail-piece { background: #10b981; border-color: #047857; }
+        .swatch.inter-scrap { background: #d97706; border-color: #92400e; }
         .swatch.waste { background: #e4e4e4; }
         .swatch.start-gap { background: #d9a441; }
         .swatch.head-trim { background: #c96f32; }
@@ -549,10 +633,20 @@ public static class HtmlReportWriter
         rect.zone.start-gap { fill: #d9a441; fill-opacity: .55; }
         rect.zone.head-trim { fill: #c96f32; fill-opacity: .60; }
         rect.zone.clamp { fill: #c05a5a; fill-opacity: .45; }
+        rect.zone.inter-scrap { fill: #f59e0b; fill-opacity: .65; stroke: #b45309; stroke-width: .75; }
+        rect.zone.inter-remnant { fill: #34d399; fill-opacity: .35; stroke: #059669; stroke-width: .75; }
         rect.part { min-width: 2px; stroke: #fff; stroke-width: .5; }
         rect.part.p0 { fill: #4f7cac; } rect.part.p1 { fill: #5b9e8f; }
         rect.part.p2 { fill: #b07aa1; } rect.part.p3 { fill: #c98b3e; }
         rect.part.p4 { fill: #7a8f4a; } rect.part.p5 { fill: #8d7fb5; }
+        rect.part.tail-piece { fill: #10b981; stroke: #065f46; stroke-width: 1; }
+        rect.clamp-overlay { fill: none; stroke: #dc2626; stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
+        line.clamp-boundary { stroke: #dc2626; stroke-width: 2; pointer-events: none; }
+        .tail-notice { margin: .2rem 0 .6rem; padding: .45rem .65rem; background: #ecfdf5;
+                       border-left: 3px solid #059669; color: #064e3b; font-size: .84rem; }
+        .tail-badge { display: inline-block; margin-left: .35rem; padding: .04rem .35rem;
+                      background: #d1fae5; border: 1px solid #059669; color: #064e3b;
+                      font-weight: 700; font-size: .72rem; border-radius: 3px; white-space: nowrap; }
         .placements { margin: 0; padding-left: 1.25rem; color: #333; }
         .placements li { font-variant-numeric: tabular-nums; }
         .convention { color: #555; font-size: .85rem; margin: .5rem 0 1rem; }

@@ -19,7 +19,8 @@ public sealed record PlacedRow(
     EndCutDto? RightEnd = null,
     bool IsReversed = false,
     double ProfileAdvanceMm = 0,
-    double RollDegrees = 0);
+    double RollDegrees = 0,
+    bool IsTailPiece = false);
 
 /// <summary>
 /// One stock bar with its ordered placements, how much of the bar is left at its right-hand end,
@@ -36,13 +37,22 @@ public sealed record StockRow(
     double WasteMm,
     int CommonCutCount,
     double? RemnantMm = null,
-    double StockLengthMm = 0)
+    double StockLengthMm = 0,
+    double IntermediateGapStartMm = 0,
+    double IntermediateGapMm = 0,
+    double RecoveredClampMm = 0)
 {
     /// <summary>The reusable offcut this bar returns to the rack (0 when below the threshold).</summary>
     public double ReusableMm => RemnantMm ?? 0;
 
     /// <summary>The part of the leftover that is too short to reuse.</summary>
     public double PureWasteMm => Math.Max(0, WasteMm - ReusableMm);
+
+    /// <summary>True when this bar carries a clamp-tail-recovered part flush at its right end.</summary>
+    public bool HasTailPiece => !Placements.IsDefaultOrEmpty && Placements.Any(p => p.IsTailPiece);
+
+    /// <summary>The tail placement on this bar when <see cref="HasTailPiece"/> is true; otherwise null.</summary>
+    public PlacedRow? TailPlacement => Placements.IsDefaultOrEmpty ? null : Placements.FirstOrDefault(p => p.IsTailPiece);
 }
 
 /// <summary>One strategy's outcome for side-by-side comparison inside a job report.</summary>
@@ -98,7 +108,8 @@ public sealed record PrototypeRunSettings(
     StockInventory? Inventory = null,
     double RemnantThresholdMm = 300,
     NestObjective Objective = NestObjective.MinimizeStocks,
-    double HeadTrimMm = 0)
+    double HeadTrimMm = 0,
+    bool AllowClampTailRecovery = false)
 {
     /// <summary>The rack this run planned against; a null inventory is the unlimited single length.</summary>
     public StockInventory EffectiveInventory => Inventory ?? StockInventory.Unlimited(StockLengthMm);
@@ -127,6 +138,12 @@ public sealed record PrototypeResult(
 
     /// <summary>Boundaries on every stock that one cut serves for both neighbours.</summary>
     public int TotalCommonCuts => Jobs.Sum(j => j.Stocks.Sum(s => s.CommonCutCount));
+
+    /// <summary>Number of stocks carrying a clamp-tail-recovered part flush at the raw stock end.</summary>
+    public int TotalTailPieces => Jobs.Sum(j => j.Stocks.Count(s => s.HasTailPiece));
+
+    /// <summary>Total right-clamp length (mm) reclaimed across all stocks via tail recovery.</summary>
+    public double TotalRecoveredClampMm => Jobs.Sum(j => j.Stocks.Sum(s => s.RecoveredClampMm));
 
     /// <summary>Leftovers the plan returns to the rack as reusable offcuts (Gap 3).</summary>
     public int TotalRemnants => Jobs.Sum(j => j.Stocks.Count(s => s.RemnantMm > 0));

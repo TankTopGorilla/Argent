@@ -379,9 +379,17 @@ public static class PartRecognizer
                         null, null, null, false, null, null, evidence.ToImmutable());
                 }
 
+                var (leftCleanSpanMm, rightCleanSpanMm) = SolidMeasurement.MeasureEndCleanSpans(
+                    shape, axis, tMin, tMax, endA, endB);
+                evidence.Add($"cleanEndSpans: A={FormatCleanSpan(leftCleanSpanMm)} B={FormatCleanSpan(rightCleanSpanMm)}");
+
                 Phase2ADiag.Mark("observe-return");
                 return new PartObservation(path, format, RecognitionStatus.Observed, null,
-                    section, endA, endB, prismatic, null, span, evidence.ToImmutable());
+                    section, endA, endB, prismatic, null, span, evidence.ToImmutable())
+                {
+                    LeftEndCleanSpanMm = leftCleanSpanMm,
+                    RightEndCleanSpanMm = rightCleanSpanMm,
+                };
             }
         }
         catch (NativeEnvironmentException)
@@ -507,13 +515,21 @@ public static class PartRecognizer
             parametric.InnerWidthsMm,
             StationMm: tMin + 0.5 * span);
 
+        var (leftCleanSpanMm, rightCleanSpanMm) = SolidMeasurement.MeasureEndCleanSpans(
+            shape, axis, tMin, tMax, endA, endB);
+        evidence.Add($"cleanEndSpans: A={FormatCleanSpan(leftCleanSpanMm)} B={FormatCleanSpan(rightCleanSpanMm)}");
+
         GC.KeepAlive(shape);
 
         // Prismatic by construction, on both sources: the census rejects any part whose body faces
         // do not cover >=95 % of the axial extent, and the contour is cut at mid-span away from the
         // cut ends (and measured prismatic at the 40 %/50 % stations on every fixture).
         return new PartObservation(path, format, RecognitionStatus.Observed, null,
-            section, endA, endB, true, null, span, evidence.ToImmutable());
+            section, endA, endB, true, null, span, evidence.ToImmutable())
+        {
+            LeftEndCleanSpanMm = leftCleanSpanMm,
+            RightEndCleanSpanMm = rightCleanSpanMm,
+        };
     }
 
     /// <summary>
@@ -885,10 +901,16 @@ public static class PartRecognizer
                         : ImmutableArray.CreateRange(
                             mid.Contour!.Loops[0].Points.Select(p => (X: p.U, Y: p.V)));
 
+                    var (openLeftCleanMm, openRightCleanMm) = SolidMeasurement.MeasureEndCleanSpans(
+                        shape, axis, tMin, tMax, openEnds.EndA, openEnds.EndB);
+                    evidence.Add($"cleanEndSpans: A={FormatCleanSpan(openLeftCleanMm)} B={FormatCleanSpan(openRightCleanMm)}");
+
                     openMeasurement = new PartObservation(
                         path, format, RecognitionStatus.Observed, null,
                         null, openEnds.EndA, openEnds.EndB, true, null, span, evidence.ToImmutable())
                     {
+                        LeftEndCleanSpanMm = openLeftCleanMm,
+                        RightEndCleanSpanMm = openRightCleanMm,
                         OpenSection = new OpenSectionObservation(
                             Family: openWireFamily,
                             HeightMm: openProfile.HeightMm,
@@ -1341,6 +1363,9 @@ public static class PartRecognizer
     private static string AngleText(EndObservation end) =>
         end.NormalAngleDeg is { } a ? $"({a:F3}°)" :
         end.Regions.Length > 0 ? $"({string.Join("+", end.Regions.Select(r => r.NormalAngleDeg.ToString("F3")))}°)" : string.Empty;
+
+    private static string FormatCleanSpan(double? cleanSpanMm) =>
+        cleanSpanMm is { } value ? FormattableString.Invariant($"{value:F3}mm") : "unmeasured";
 
     /// <summary>
     /// One line of end-profile evidence: kind, profile kind, the sample statistics and the cut

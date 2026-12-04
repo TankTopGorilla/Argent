@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using TPNA_V2.Application;
 using TPNA_V2.Desktop.Controls;
+using TPNA_V2.Desktop.Localization;
 using TPNA_V2.Desktop.Mvvm;
 
 namespace TPNA_V2.Desktop.ViewModels;
@@ -25,7 +26,9 @@ public sealed record PlacementLine(
     string SharedCut,
     bool IsReversed = false,
     string Orientation = "",
-    double RollDegrees = 0);
+    double RollDegrees = 0,
+    bool IsTailPiece = false,
+    string TailBadge = "");
 
 /// <summary>One cut-angle display choice shown on the results screen.</summary>
 public sealed record AngleDisplayOption(CutAngleDisplayMode Value, string DisplayName);
@@ -66,7 +69,13 @@ public sealed class StockResultView : ObservableObject
         double remnantWidth = 0,
         Action<string, int>? inspectStockIn3D = null,
         double headTrimX = 0,
-        double headTrimWidth = 0)
+        double headTrimWidth = 0,
+        double intermediateScrapX = 0,
+        double intermediateScrapWidth = 0,
+        string intermediateGapTooltip = "",
+        string remnantTooltip = "Reusable remnant",
+        bool hasTailPiece = false,
+        string tailOperatorNotice = "")
     {
         Index = index;
         JobId = jobId;
@@ -82,6 +91,12 @@ public sealed class StockResultView : ObservableObject
         RightClampWidth = rightClampWidth;
         RemnantX = remnantX;
         RemnantWidth = remnantWidth;
+        IntermediateScrapX = intermediateScrapX;
+        IntermediateScrapWidth = intermediateScrapWidth;
+        IntermediateGapTooltip = intermediateGapTooltip;
+        RemnantTooltip = remnantTooltip;
+        HasTailPiece = hasTailPiece;
+        TailOperatorNotice = tailOperatorNotice;
         _inspectStockIn3D = inspectStockIn3D;
 
         SelectInstanceCommand = new RelayCommand(SelectInstance);
@@ -129,6 +144,20 @@ public sealed class StockResultView : ObservableObject
     public double RemnantX { get; }
 
     public double RemnantWidth { get; }
+
+    public double IntermediateScrapX { get; }
+
+    public double IntermediateScrapWidth { get; }
+
+    public string IntermediateGapTooltip { get; }
+
+    public string RemnantTooltip { get; }
+
+    public bool HasTailPiece { get; }
+
+    public string TailOperatorNotice { get; }
+
+    public bool HasTailOperatorNotice => !string.IsNullOrEmpty(TailOperatorNotice);
 
     /// <summary>The selected placement row, kept in sync with the 2D <see cref="StockBar"/>.</summary>
     public PlacementLine? SelectedPlacement
@@ -494,6 +523,8 @@ public sealed class ResultsViewModel : ObservableObject
 
     public bool HasHeadTrim => Result is { Settings.HeadTrimMm: > 0 };
 
+    public bool HasTailRecovery => Result is { TotalTailPieces: > 0 };
+
     public string Headline => Result is null
         ? "No completed run yet."
         : $"{Result.TotalPlaced} parts placed on {Result.TotalStocks} stock bars.";
@@ -504,6 +535,9 @@ public sealed class ResultsViewModel : ObservableObject
           $"{Result.TotalCommonCuts} {Plural(Result.TotalCommonCuts, "common cut", "common cuts")}" +
           (Result.Settings.HeadTrimMm > 0
               ? $" · head trim {Mm(Result.Settings.HeadTrimMm)} mm ({Mm(Result.Settings.HeadTrimConsumedMm)} mm with kerf)"
+              : string.Empty) +
+          (Result.TotalTailPieces > 0
+              ? $" · {Result.TotalTailPieces} clamp tail {Plural(Result.TotalTailPieces, "piece", "pieces")} (+{Mm(Result.TotalRecoveredClampMm)} mm reclaimed)"
               : string.Empty);
 
     /// <summary>Shown inside the attention section only when a result exists and nothing needs attention.</summary>
@@ -766,7 +800,8 @@ public sealed class ResultsViewModel : ObservableObject
                         p.InstanceId,
                         p.StartMm,
                         p.LengthMm,
-                        SharedCutBefore: p.CommonCutPartnerId is not null)),
+                        SharedCutBefore: p.CommonCutPartnerId is not null,
+                        IsTailPiece: p.IsTailPiece)),
                     stockLengthMm,
                     BarWidth);
 
@@ -774,7 +809,10 @@ public sealed class ResultsViewModel : ObservableObject
 
                 double used = rows.Sum(p => p.LengthMm);
                 string meta = string.Create(CultureInfo.InvariantCulture,
-                    $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}");
+                    $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}") +
+                    (stock.HasTailPiece
+                        ? string.Create(CultureInfo.InvariantCulture, $" · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed")
+                        : string.Empty);
 
                 StockBarStartZones startZones = stockLengthMm > 0
                     ? StockBarGeometry.BuildStartZones(startGapMm, headTrimMm, kerfMm, stockLengthMm, BarWidth)
@@ -788,13 +826,47 @@ public sealed class ResultsViewModel : ObservableObject
                     : 0;
 
                 double remnantMm = stock.RemnantMm is double rem && rem > 0 ? rem : 0;
-                double rightEdgeX = BarWidth - rightClampWidth;
-                double remnantWidth = remnantMm > 0 && stockLengthMm > 0
-                    ? Math.Min(rightEdgeX, remnantMm / stockLengthMm * BarWidth)
-                    : 0;
-                double remnantX = remnantWidth > 0
-                    ? Math.Max(0, rightEdgeX - remnantWidth)
-                    : 0;
+                double remnantX = 0;
+                double remnantWidth = 0;
+                double intermediateScrapX = 0;
+                double intermediateScrapWidth = 0;
+                string remnantTooltip = "Reusable remnant";
+                string intermediateGapTooltip = string.Empty;
+
+                if (stock.HasTailPiece)
+                {
+                    if (stock.IntermediateGapMm > 0 && stockLengthMm > 0)
+                    {
+                        double gapX = Math.Clamp(stock.IntermediateGapStartMm / stockLengthMm * BarWidth, 0, BarWidth);
+                        double gapW = Math.Min(BarWidth - gapX, stock.IntermediateGapMm / stockLengthMm * BarWidth);
+                        double gapEndMm = stock.IntermediateGapStartMm + stock.IntermediateGapMm;
+
+                        if (remnantMm > 0)
+                        {
+                            remnantX = gapX;
+                            remnantWidth = gapW;
+                            remnantTooltip = string.Create(CultureInfo.InvariantCulture,
+                                $"Isolated intermediate remnant (drops ahead of chuck, reusable): {Mm(remnantMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)");
+                        }
+                        else
+                        {
+                            intermediateScrapX = gapX;
+                            intermediateScrapWidth = gapW;
+                            intermediateGapTooltip = string.Create(CultureInfo.InvariantCulture,
+                                $"Isolated intermediate scrap (drops ahead of chuck as SCRAP): {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)");
+                        }
+                    }
+                }
+                else
+                {
+                    double rightEdgeX = BarWidth - rightClampWidth;
+                    remnantWidth = remnantMm > 0 && stockLengthMm > 0
+                        ? Math.Min(rightEdgeX, remnantMm / stockLengthMm * BarWidth)
+                        : 0;
+                    remnantX = remnantWidth > 0
+                        ? Math.Max(0, rightEdgeX - remnantWidth)
+                        : 0;
+                }
 
                 string? materialName = ResolveJobMaterialName(job.MaterialKey);
                 string stockTitle = materialName is null
@@ -816,7 +888,13 @@ public sealed class ResultsViewModel : ObservableObject
                     remnantWidth,
                     inspectStockIn3D,
                     startZones.HeadTrimX,
-                    startZones.HeadTrimWidth));
+                    startZones.HeadTrimWidth,
+                    intermediateScrapX,
+                    intermediateScrapWidth,
+                    intermediateGapTooltip,
+                    remnantTooltip,
+                    stock.HasTailPiece,
+                    FormatTailOperatorNotice(stock)));
             }
         }
 
@@ -849,13 +927,17 @@ public sealed class ResultsViewModel : ObservableObject
                 row.InstanceId,
                 Mm(row.LengthMm),
                 FormatCut(row.LeftEnd, angleDisplayMode),
-                FormatCut(row.RightEnd, angleDisplayMode),
+                row.IsTailPiece ? "Raw 90° (no cut — in chuck)" : FormatCut(row.RightEnd, angleDisplayMode),
                 Mm(row.StartMm),
                 Mm(row.StartMm + row.LengthMm),
                 row.CommonCutPartnerId is null ? string.Empty : "shared",
                 IsReversed: row.IsReversed,
                 Orientation: FormatOrientation(row.IsReversed, row.RollDegrees),
-                RollDegrees: row.RollDegrees));
+                RollDegrees: row.RollDegrees,
+                IsTailPiece: row.IsTailPiece,
+                TailBadge: row.IsTailPiece
+                    ? (Loc.Current.Language == Loc.Turkish ? "AYNADA SAĞLAM" : "KEEP IN CHUCK")
+                    : string.Empty));
         }
 
         return placements.ToImmutable();
@@ -884,6 +966,25 @@ public sealed class ResultsViewModel : ObservableObject
 
     private static string FormatRemnantSummary(StockRow stock, PrototypeRunSettings settings)
     {
+        if (stock.HasTailPiece)
+        {
+            if (stock.IntermediateGapMm <= 0)
+            {
+                return string.Create(CultureInfo.InvariantCulture,
+                    $"Tail recovery: zero intermediate gap · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed");
+            }
+
+            double gapEndMm = stock.IntermediateGapStartMm + stock.IntermediateGapMm;
+            if (stock.RemnantMm is double gapRem && gapRem > 0)
+            {
+                return string.Create(CultureInfo.InvariantCulture,
+                    $"Isolated intermediate remnant: {Mm(gapRem)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, drops ahead of chuck — reusable)");
+            }
+
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Isolated intermediate scrap: {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, drops ahead of chuck as SCRAP — below {Mm(settings.RemnantThresholdMm)} mm min)");
+        }
+
         if (stock.RemnantMm is double rem && rem > 0)
         {
             return string.Create(CultureInfo.InvariantCulture,
@@ -898,6 +999,42 @@ public sealed class ResultsViewModel : ObservableObject
 
         return string.Create(CultureInfo.InvariantCulture,
             $"Leftover: {Mm(stock.WasteMm)} mm");
+    }
+
+    internal static string FormatTailOperatorNotice(StockRow stock)
+    {
+        PlacedRow? tail = stock.TailPlacement;
+        if (tail is null)
+        {
+            return string.Empty;
+        }
+
+        bool tr = Loc.Current.Language == Loc.Turkish;
+        double gapEndMm = stock.IntermediateGapStartMm + stock.IntermediateGapMm;
+        if (tr)
+        {
+            string gapText = stock.IntermediateGapMm <= 0
+                ? "Kuyruk parçası önünde ara fire oluşmaz."
+                : stock.RemnantMm is double rem && rem > 0
+                    ? string.Create(CultureInfo.InvariantCulture,
+                        $"Önünde düşen {Mm(rem)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm) parça İZOLE ARA ARTIKTIR (tekrar kullanılabilir).")
+                    : string.Create(CultureInfo.InvariantCulture,
+                        $"Önünde düşen {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm) parça İZOLE ARA FİREDİR (hurda).");
+
+            return string.Create(CultureInfo.InvariantCulture,
+                $"AYNADA SAĞLAM ÜRÜN (+{Mm(stock.RecoveredClampMm)} mm klemp geri kazanıldı): {tail.InstanceId} optimizasyonla profil sonuna çekildi. Aynada kalan bu parça hurda değil SAĞLAM ÜRÜNDÜR (arka 90° uç ham bırakılır, arka kesim yapılmaz). {gapText}");
+        }
+
+        string enGapText = stock.IntermediateGapMm <= 0
+            ? "No intermediate gap drops ahead of the tail piece."
+            : stock.RemnantMm is double enRem && enRem > 0
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"The {Mm(enRem)} mm drop ahead of the chuck ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm) is an ISOLATED INTERMEDIATE REMNANT (reusable).")
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"The {Mm(stock.IntermediateGapMm)} mm drop ahead of the chuck ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm) is ISOLATED INTERMEDIATE SCRAP.");
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"KEEP IN CHUCK (+{Mm(stock.RecoveredClampMm)} mm clamp reclaimed): {tail.InstanceId} was pulled to the stock end by optimization and stays GOOD in the chuck (rear 90° end left raw, no rear cut). {enGapText}");
     }
 
     private static ImmutableArray<AttentionItem> BuildAttention(PrototypeResult? result)

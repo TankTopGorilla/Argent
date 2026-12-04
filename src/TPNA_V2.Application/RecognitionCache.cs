@@ -115,7 +115,9 @@ public static class RecognitionCache
             d.Contour,
             d.LengthMm,
             d.LeftProfile,
-            d.RightProfile);
+            d.RightProfile,
+            d.LeftEndCleanSpanMm,
+            d.RightEndCleanSpanMm);
 
         return cached with { Definition = rebound };
     }

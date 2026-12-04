@@ -355,7 +355,8 @@ public static class RecentJobSnapshotStore
                 ? MaterialEstimator.DefaultMaterialKey
                 : currentSettings.MaterialKey,
             AllowUnlistedProfileFallback: currentSettings.AllowUnlistedProfileFallback,
-            HeadTrimMm: planResult.Settings.HeadTrimMm);
+            HeadTrimMm: planResult.Settings.HeadTrimMm,
+            ClampTailRecovery: planResult.Settings.AllowClampTailRecovery || planResult.TotalTailPieces > 0 || currentSettings.ClampTailRecovery);
     }
 
     private static bool IsValidSnapshotId(string? snapshotId)
@@ -426,6 +427,7 @@ public static class RecentJobSnapshotStore
             RemnantThresholdMm = s.RemnantThresholdMm,
             Objective = s.Objective.ToString(),
             HeadTrimMm = s.HeadTrimMm,
+            AllowClampTailRecovery = s.AllowClampTailRecovery,
         };
 
         DefinitionDto[] definitionsDto = (result.Definitions.IsDefault
@@ -477,6 +479,9 @@ public static class RecentJobSnapshotStore
                         CommonCutCount = st.CommonCutCount,
                         RemnantMm = st.RemnantMm,
                         StockLengthMm = st.StockLengthMm,
+                        IntermediateGapStartMm = st.IntermediateGapStartMm,
+                        IntermediateGapMm = st.IntermediateGapMm,
+                        RecoveredClampMm = st.RecoveredClampMm,
                         Placements = (st.Placements.IsDefault ? ImmutableArray<PlacedRow>.Empty : st.Placements)
                             .Select(p => new PlacedDto
                             {
@@ -490,6 +495,7 @@ public static class RecentJobSnapshotStore
                                 IsReversed = p.IsReversed,
                                 ProfileAdvanceMm = p.ProfileAdvanceMm,
                                 RollDegrees = p.RollDegrees,
+                                IsTailPiece = p.IsTailPiece,
                             }).ToArray(),
                     }).ToArray(),
                 Unplaced = (j.Unplaced.IsDefault ? ImmutableArray<UnplacedPart>.Empty : j.Unplaced)
@@ -570,7 +576,8 @@ public static class RecentJobSnapshotStore
             Inventory: inventory,
             RemnantThresholdMm: s.RemnantThresholdMm,
             Objective: objective,
-            HeadTrimMm: s.HeadTrimMm);
+            HeadTrimMm: s.HeadTrimMm,
+            AllowClampTailRecovery: s.AllowClampTailRecovery);
 
         ImmutableArray<DefinitionReport> definitions = (dto.Definitions ?? Array.Empty<DefinitionDto>())
             .Select(d => new DefinitionReport(
@@ -600,11 +607,15 @@ public static class RecentJobSnapshotStore
                         FromEndCutDto(p.RightEnd),
                         p.IsReversed,
                         p.ProfileAdvanceMm,
-                        p.RollDegrees)).ToImmutableArray(),
+                        p.RollDegrees,
+                        p.IsTailPiece)).ToImmutableArray(),
                     st.WasteMm,
                     st.CommonCutCount,
                     st.RemnantMm,
-                    st.StockLengthMm)).ToImmutableArray(),
+                    st.StockLengthMm,
+                    st.IntermediateGapStartMm,
+                    st.IntermediateGapMm,
+                    st.RecoveredClampMm)).ToImmutableArray(),
                 (j.Unplaced ?? Array.Empty<UnplacedDto>()).Select(u => new UnplacedPart(
                     new PartInstanceId(u.InstanceId ?? string.Empty),
                     u.LengthMm,
@@ -684,6 +695,7 @@ public static class RecentJobSnapshotStore
         double rightClampMm = ReadDouble(s, "rightClampDeadzoneMm", 0);
         double kerfMm = ReadDouble(s, "kerfMm", 0);
         double headTrimMm = ReadDouble(s, "headTrimMm", 0);
+        bool allowClampTailRecovery = ReadBool(s, "allowClampTailRecovery", defaultValue: false);
         string format = ReadString(s, "format", "STEP");
         if (string.IsNullOrWhiteSpace(format))
         {
@@ -743,7 +755,8 @@ public static class RecentJobSnapshotStore
             Inventory: inventory,
             RemnantThresholdMm: remnantThresholdMm,
             Objective: objective,
-            HeadTrimMm: headTrimMm);
+            HeadTrimMm: headTrimMm,
+            AllowClampTailRecovery: allowClampTailRecovery);
     }
 
     private static ImmutableArray<DefinitionReport> ReadPlanDefinitions(JsonElement root)
@@ -857,6 +870,9 @@ public static class RecentJobSnapshotStore
                     double stockLengthMm = ReadNullableDouble(st, "stockLengthMm") ?? defaultStockLengthMm;
                     double leftoverMm = ReadDouble(st, "leftoverMm", 0);
                     double? remnantMm = ReadNullableDouble(st, "remnantMm");
+                    double intermediateGapStartMm = ReadDouble(st, "intermediateGapStartMm", 0);
+                    double intermediateGapMm = ReadDouble(st, "intermediateGapMm", 0);
+                    double recoveredClampMm = ReadDouble(st, "recoveredClampMm", 0);
 
                     var placementsBuilder = ImmutableArray.CreateBuilder<PlacedRow>();
                     if (TryGetProperty(st, "placements", out JsonElement placementsElem) && placementsElem.ValueKind == JsonValueKind.Array)
@@ -876,6 +892,7 @@ public static class RecentJobSnapshotStore
                             bool isReversed = ReadBool(p, "reversed", defaultValue: false);
                             double rollDegrees = ReadDouble(p, "rollDegrees", 0);
                             double profileAdvanceMm = ReadDouble(p, "profileAdvanceMm", 0);
+                            bool isTailPiece = ReadBool(p, "isTailPiece", defaultValue: false);
                             EndCutDto? leftEnd = ReadPlanEndCut(p, "leftEnd");
                             EndCutDto? rightEnd = ReadPlanEndCut(p, "rightEnd");
 
@@ -889,7 +906,8 @@ public static class RecentJobSnapshotStore
                                 rightEnd,
                                 isReversed,
                                 profileAdvanceMm,
-                                rollDegrees));
+                                rollDegrees,
+                                isTailPiece));
                         }
                     }
 
@@ -901,7 +919,10 @@ public static class RecentJobSnapshotStore
                         leftoverMm,
                         commonCutCount,
                         remnantMm,
-                        stockLengthMm));
+                        stockLengthMm,
+                        intermediateGapStartMm,
+                        intermediateGapMm,
+                        recoveredClampMm));
                 }
             }
 
@@ -1066,6 +1087,7 @@ public static class RecentJobSnapshotStore
         public double RemnantThresholdMm { get; set; }
         public string? Objective { get; set; }
         public double HeadTrimMm { get; set; }
+        public bool AllowClampTailRecovery { get; set; }
     }
 
     private sealed class StockBatchDto
@@ -1117,6 +1139,9 @@ public static class RecentJobSnapshotStore
         public int CommonCutCount { get; set; }
         public double? RemnantMm { get; set; }
         public double StockLengthMm { get; set; }
+        public double IntermediateGapStartMm { get; set; }
+        public double IntermediateGapMm { get; set; }
+        public double RecoveredClampMm { get; set; }
         public PlacedDto[]? Placements { get; set; }
     }
 
@@ -1132,6 +1157,7 @@ public static class RecentJobSnapshotStore
         public bool IsReversed { get; set; }
         public double ProfileAdvanceMm { get; set; }
         public double RollDegrees { get; set; }
+        public bool IsTailPiece { get; set; }
     }
 
     private sealed class EndCutSnapshotDto

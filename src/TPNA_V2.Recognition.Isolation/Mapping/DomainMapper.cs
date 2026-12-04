@@ -90,7 +90,8 @@ public static class DomainMapper
         EndProfile rightProfile = EndProfileMath.ToCanonicalStockBasis(MapProfile(observation.EndB), thinAngleDeg);
         var definition = new ImportedPartDefinition(
             id, name, observation.SourcePath, profile, left, right, contour, observation.LengthMm,
-            leftProfile, rightProfile);
+            leftProfile, rightProfile,
+            observation.LeftEndCleanSpanMm, observation.RightEndCleanSpanMm);
 
         string? review = contour is null
             ? "contour equivalence not established (" + (observation.Contour?.Reason ?? "no evidence") + ") — do not group"
@@ -197,7 +198,8 @@ public static class DomainMapper
         // Length is the measured axial span, never a cutting-list value (same rule as the tube path).
         var definition = new ImportedPartDefinition(
             id, name, observation.SourcePath, profile, left, right, proof, observation.LengthMm,
-            MapProfile(observation.EndA), MapProfile(observation.EndB));
+            MapProfile(observation.EndA), MapProfile(observation.EndB),
+            observation.LeftEndCleanSpanMm, observation.RightEndCleanSpanMm);
 
         return new RecognitionOutcome(observation, definition, review);
     }

@@ -104,13 +104,20 @@ public sealed record Placement
     /// </summary>
     public double RollDegrees { get; }
 
+    /// <summary>
+    /// True when this placement was nested flush against the raw stock end (<c>EndX == StockLengthMm</c>)
+    /// via clamp tail recovery so the right clamp deadzone becomes part of its clean body (no rear cut).
+    /// </summary>
+    public bool IsTailPiece { get; }
+
     public Placement(
         PartInstanceId instanceId,
         RigidTransform3D transform,
         CommonCutPair? commonCut = null,
         double startXMm = 0,
         bool isReversed = false,
-        double rollDegrees = 0)
+        double rollDegrees = 0,
+        bool isTailPiece = false)
     {
         InstanceId = instanceId ?? throw new ArgumentException("Instance id is required.", nameof(instanceId));
         Transform = transform ?? throw new ArgumentException("Transform is required.", nameof(transform));
@@ -125,6 +132,7 @@ public sealed record Placement
         CommonCut = commonCut;
         IsReversed = isReversed;
         RollDegrees = Math.Abs(rollDegrees) <= 1e-9 ? 0.0 : rollDegrees;
+        IsTailPiece = isTailPiece;
     }
 }
 
@@ -157,13 +165,37 @@ public sealed record StockResult
     /// </summary>
     public double WasteMm { get; }
 
+    /// <summary>
+    /// Start X coordinate (mm) of the isolated intermediate gap before a clamp tail piece, when present;
+    /// <c>0</c> for classic bars or flush tail pieces with no intermediate gap.
+    /// </summary>
+    public double IntermediateGapStartMm { get; }
+
+    /// <summary>
+    /// Length (mm) of the isolated intermediate gap sitting immediately before a clamp tail piece
+    /// (classified as reusable remnant when &gt;= <see cref="JobSettings.RemnantThresholdMm"/>, otherwise
+    /// isolated scrap). <c>0</c> when no intermediate gap exists.
+    /// </summary>
+    public double IntermediateGapMm { get; }
+
+    /// <summary>
+    /// Right clamp deadzone length (mm) reclaimed into a tail piece on this bar; <c>0</c> on classic bars.
+    /// </summary>
+    public double RecoveredClampMm { get; }
+
+    /// <summary>True when this stock bar carries a clamp-tail-recovered part flush at its right end.</summary>
+    public bool HasTailPiece => Placements.Any(p => p.IsTailPiece);
+
     public StockResult(
         int index,
         IEnumerable<Placement> placements,
         double stockLengthMm = 0,
         double leftoverMm = 0,
         double remnantMm = 0,
-        double wasteMm = 0)
+        double wasteMm = 0,
+        double intermediateGapStartMm = 0,
+        double intermediateGapMm = 0,
+        double recoveredClampMm = 0)
     {
         if (index < 1)
             throw new ArgumentException("Stock index must be 1-based.", nameof(index));
@@ -180,6 +212,10 @@ public sealed record StockResult
             || !double.IsFinite(remnantMm) || remnantMm < 0
             || !double.IsFinite(wasteMm) || wasteMm < 0)
             throw new ArgumentException("Leftover, remnant and waste must be finite and non-negative.");
+        if (!double.IsFinite(intermediateGapStartMm) || intermediateGapStartMm < 0
+            || !double.IsFinite(intermediateGapMm) || intermediateGapMm < 0
+            || !double.IsFinite(recoveredClampMm) || recoveredClampMm < 0)
+            throw new ArgumentException("Intermediate gap and recovered clamp must be finite and non-negative.");
         if (Math.Abs(leftoverMm - (remnantMm + wasteMm)) > LengthMath.EpsilonMm)
         {
             throw new ArgumentException(
@@ -192,6 +228,9 @@ public sealed record StockResult
         LeftoverMm = leftoverMm;
         RemnantMm = remnantMm;
         WasteMm = wasteMm;
+        IntermediateGapStartMm = intermediateGapStartMm;
+        IntermediateGapMm = intermediateGapMm;
+        RecoveredClampMm = recoveredClampMm;
     }
 }
 

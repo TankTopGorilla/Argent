@@ -52,6 +52,8 @@ public static class WireObservations
                 : ImmutableArray.CreateRange(result.Evidence))
         {
             OpenSection = result.OpenSection is null ? null : ToOpenSection(result.OpenSection),
+            LeftEndCleanSpanMm = result.LeftEndCleanSpanMm,
+            RightEndCleanSpanMm = result.RightEndCleanSpanMm,
         };
     }
 

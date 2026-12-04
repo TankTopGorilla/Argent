@@ -14,7 +14,8 @@ public sealed record ExportPlan(
     ImmutableArray<PlanDefinition> Definitions,
     ImmutableArray<PlanJob> Jobs,
     double KerfMm = 0,
-    double HeadTrimMm = 0)
+    double HeadTrimMm = 0,
+    bool AllowClampTailRecovery = false)
 {
     public double HeadTrimConsumedMm => HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0;
 
@@ -38,7 +39,8 @@ public sealed record PlanPlacement(
     double StartMm,
     bool IsReversed = false,
     double ProfileAdvanceMm = 0,
-    double RollDegrees = 0);
+    double RollDegrees = 0,
+    bool IsTailPiece = false);
 
 /// <summary>
 /// Reads the <c>plan.json</c> written by <see cref="ReportWriter"/> into <see cref="ExportPlan"/>.
@@ -118,8 +120,10 @@ public static class PlanDocument
         // width those plans were nested with.
         double kerfMm = ReadGap(settings.KerfMm, "settings.kerfMm");
         double headTrimMm = ReadGap(settings.HeadTrimMm, "settings.headTrimMm");
+        bool allowClampTailRecovery = settings.AllowClampTailRecovery ?? false;
 
-        var window = new StockWindow(stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm, kerfMm, headTrimMm);
+        var window = new StockWindow(
+            stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm, kerfMm, headTrimMm, allowClampTailRecovery);
 
         ImmutableArray<PlanDefinition> definitions = ReadDefinitions(dto.Definitions);
         ImmutableArray<PlanJob> jobs = ReadJobs(dto.Jobs, definitions, window);
@@ -129,7 +133,7 @@ public static class PlanDocument
 
         return new ExportPlan(
             strategy, format, stockLengthMm, startGapMm, interPartGapMm, rightClampDeadzoneMm,
-            definitions, jobs, kerfMm, headTrimMm);
+            definitions, jobs, kerfMm, headTrimMm, allowClampTailRecovery);
     }
 
     private static double ReadGap(double? value, string field)
@@ -290,6 +294,15 @@ public static class PlanDocument
             }
         }
 
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            if (ordered[i].Placement.IsTailPiece && i != ordered.Length - 1)
+            {
+                throw new InvalidDataException(
+                    $"{stockWhere}: tail piece '{ordered[i].Placement.InstanceId}' must be the last placement on the stock");
+            }
+        }
+
         for (int i = 1; i < ordered.Length; i++)
         {
             PlanPlacement previous = ordered[i - 1].Placement;
@@ -390,7 +403,28 @@ public static class PlanDocument
 
         double usableEndMm = window.UsableEndMm;
         double endMm = startMm + lengthMm;
-        if (endMm > usableEndMm + ContainmentEpsilonMm)
+        bool isTailPiece = dto.IsTailPiece ?? false;
+        if (isTailPiece)
+        {
+            if (!window.AllowClampTailRecovery || window.RightClampDeadzoneMm <= 0)
+            {
+                throw new InvalidDataException(
+                    $"{where} is marked as a clamp tail piece, but clamp tail recovery is not enabled with a positive right clamp deadzone");
+            }
+
+            if (Math.Abs(endMm - window.StockLengthMm) > ContainmentEpsilonMm)
+            {
+                throw new InvalidDataException(
+                    $"{where} is a tail piece ending at {endMm:F6} mm, not flush with stock length {window.StockLengthMm:F6} mm");
+            }
+
+            if (startMm > usableEndMm + ContainmentEpsilonMm)
+            {
+                throw new InvalidDataException(
+                    $"{where} is a tail piece starting at {startMm:F6} mm, inside the right clamp deadzone starting at {usableEndMm:F6} mm");
+            }
+        }
+        else if (endMm > usableEndMm + ContainmentEpsilonMm)
         {
             throw new InvalidDataException(
                 $"{where} ends at {endMm:F6} mm, beyond the usable stock length {usableEndMm:F6} mm " +
@@ -413,7 +447,8 @@ public static class PlanDocument
             startMm,
             dto.Reversed ?? false,
             profileAdvanceMm,
-            rollDegrees);
+            rollDegrees,
+            isTailPiece);
     }
 
     private static string RequireText(string? value, string field) =>
@@ -433,7 +468,8 @@ public static class PlanDocument
         double InterPartGapMm,
         double RightClampDeadzoneMm,
         double KerfMm,
-        double HeadTrimMm = 0)
+        double HeadTrimMm = 0,
+        bool AllowClampTailRecovery = false)
     {
         public double HeadTrimConsumedMm => HeadTrimMm > 0 ? HeadTrimMm + KerfMm : 0.0;
 
@@ -461,6 +497,7 @@ public static class PlanDocument
         public double? RightClampDeadzoneMm { get; set; }
         public double? KerfMm { get; set; }
         public double? HeadTrimMm { get; set; }
+        public bool? AllowClampTailRecovery { get; set; }
     }
 
     private sealed class DefinitionDto
@@ -503,5 +540,8 @@ public static class PlanDocument
 
         /// <summary>Verified profile advance on a shared miter boundary (mm; negative recovers miter overlap).</summary>
         public double? ProfileAdvanceMm { get; set; }
+
+        /// <summary>True when this placement is a clamp-tail-recovered part flush at the stock end.</summary>
+        public bool? IsTailPiece { get; set; }
     }
 }

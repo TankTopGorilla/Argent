@@ -49,8 +49,16 @@
                        Width="{Binding RemnantWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
                        Fill="{StaticResource RemnantZoneBrush}"
                        Visibility="{Binding RemnantVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                       ToolTip="Reusable remnant"
+                       ToolTip="{Binding RemnantTooltip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                        Tag="remnant" />
+            <Rectangle Canvas.Left="{Binding IntermediateScrapX, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Canvas.Top="8"
+                       Height="30"
+                       Width="{Binding IntermediateScrapWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Fill="{StaticResource IntermediateScrapBrush}"
+                       Visibility="{Binding IntermediateScrapVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       ToolTip="{Binding IntermediateGapTooltip, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Tag="intermediate-scrap" />
             <Rectangle Canvas.Left="{Binding RightClampX, RelativeSource={RelativeSource AncestorType=UserControl}}"
                        Canvas.Top="8"
                        Height="30"
@@ -162,5 +170,27 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <!-- Non-occluding physical clamp boundary overlay drawn ABOVE parts when a tail piece
+             extends into the right clamp deadzone, so the tail piece stays fully readable and clickable. -->
+        <Canvas Height="46"
+                IsHitTestVisible="False"
+                Visibility="{Binding ClampOverlayVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}">
+            <Rectangle Canvas.Left="{Binding RightClampX, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Canvas.Top="6"
+                       Height="34"
+                       Width="{Binding RightClampWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Fill="Transparent"
+                       Stroke="{StaticResource ClampBoundaryStrokeBrush}"
+                       StrokeThickness="1.5"
+                       StrokeDashArray="4,2"
+                       Tag="clamp-overlay" />
+            <Rectangle Canvas.Left="{Binding RightClampX, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       Canvas.Top="2"
+                       Height="42"
+                       Width="2"
+                       Fill="{StaticResource ClampBoundaryStrokeBrush}"
+                       Tag="clamp-boundary" />
+        </Canvas>
     </Grid>
 </UserControl>

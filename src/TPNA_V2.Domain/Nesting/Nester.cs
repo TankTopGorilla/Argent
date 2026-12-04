@@ -39,6 +39,20 @@ public static class Nester
                     RightProfile: def.RightProfile,
                     AllowedOrientations: allowedOrientations);
             });
+        var tailEndInfos = job.Instances.ToDictionary(
+            i => i.Id,
+            i =>
+            {
+                ImportedPartDefinition def = definitions[i.DefinitionId];
+                return new ClampTailOptimizer.PartEndInfo(
+                    def.LeftEnd,
+                    def.RightEnd,
+                    def.LeftProfile,
+                    def.RightProfile,
+                    allowedOrientations,
+                    def.LeftEndCleanSpanMm,
+                    def.RightEndCleanSpanMm);
+            });
         var lengths = new Dictionary<PartInstanceId, double>();
         var missing = new SortedSet<string>(StringComparer.Ordinal);
 
@@ -63,10 +77,10 @@ public static class Nester
 
         return options.Strategy switch
         {
-            NestStrategy.FirstFitDecreasing => RunJob(job, descending, FitMode.FirstFit, ends),
-            NestStrategy.BestFitDecreasing => RunJob(job, descending, FitMode.BestFit, ends),
-            NestStrategy.RandomizedBestFit => RunRandomized(job, descending, options, lengths, ends),
-            NestStrategy.AutoBest => RunAutoBest(job, descending, options, lengths, ends),
+            NestStrategy.FirstFitDecreasing => RunJob(job, descending, FitMode.FirstFit, ends, tailEndInfos),
+            NestStrategy.BestFitDecreasing => RunJob(job, descending, FitMode.BestFit, ends, tailEndInfos),
+            NestStrategy.RandomizedBestFit => RunRandomized(job, descending, options, lengths, ends, tailEndInfos),
+            NestStrategy.AutoBest => RunAutoBest(job, descending, options, lengths, ends, tailEndInfos),
             _ => throw new ArgumentOutOfRangeException(nameof(options), options.Strategy, "Unknown strategy."),
         };
     }
@@ -102,12 +116,13 @@ public static class Nester
 
     private readonly record struct PlanSlot(
         int TubeIndex, PartInstanceId InstanceId, double StartMm, double LengthMm,
-        CommonCutPair? CommonCut, bool IsReversed = false, double RollDegrees = 0);
+        CommonCutPair? CommonCut, bool IsReversed = false, double RollDegrees = 0,
+        bool IsTailPiece = false);
 
     /// <summary>One open bar: its fit state, stock length, and the inventory batch index it came from.</summary>
     private readonly record struct AllocatedTube(TubePlan Plan, double StockLengthMm, int BatchIndex);
 
-    /// <summary>Mutable bar state used during cross-bar common-cut compaction.</summary>
+    /// <summary>Mutable bar state used during cross-bar common-cut and clamp-tail compaction.</summary>
     private sealed class CompactedBar
     {
         public AllocatedTube Tube { get; set; }
@@ -126,7 +141,8 @@ public static class Nester
         Job job,
         List<(PartInstance Instance, double Length)> order,
         FitMode mode,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         var tubes = new List<AllocatedTube>();
         var placements = new List<PlanSlot>();
@@ -178,14 +194,15 @@ public static class Nester
             placements.Add(new PlanSlot(chosen, instance.Id, chosenStart, length, null));
         }
 
+        var sequencerEnds = ends.ToDictionary(
+            kvp => kvp.Key,
+            kvp => (kvp.Value.Left, kvp.Value.Right, kvp.Value.LeftProfile, kvp.Value.RightProfile));
+
         if (placements.Count > 0)
         {
             var indexById = placements
                 .Select((p, i) => (p.InstanceId, Index: i))
                 .ToDictionary(x => x.InstanceId, x => x.Index);
-            var sequencerEnds = ends.ToDictionary(
-                kvp => kvp.Key,
-                kvp => (kvp.Value.Left, kvp.Value.Right, kvp.Value.LeftProfile, kvp.Value.RightProfile));
 
             for (int t = 0; t < tubes.Count; t++)
             {
@@ -221,26 +238,29 @@ public static class Nester
                         updated.LengthMm,
                         updated.CommonCut,
                         updated.IsReversed,
-                        updated.RollDegrees);
+                        updated.RollDegrees,
+                        updated.IsTailPiece);
                 }
             }
+        }
 
-            if (job.Settings.AllowCommonCuts)
-            {
-                CompactAcrossBars(job, tubes, placements, unplaced, remaining, ends, sequencerEnds);
-            }
+        if ((job.Settings.AllowCommonCuts && placements.Count > 0)
+            || (job.Settings.ClampTailRecoveryActive && (placements.Count > 0 || unplaced.Count > 0)))
+        {
+            CompactAcrossBars(job, tubes, placements, unplaced, remaining, ends, sequencerEnds, tailEndInfos);
         }
 
         return Build(job, tubes, placements, unplaced.ToImmutableArray());
     }
 
     /// <summary>
-    /// Deterministic common-cut-aware cross-bar compaction post-pass (runs strictly when
-    /// <see cref="JobSettings.AllowCommonCuts"/> is true):
+    /// Deterministic cross-bar compaction post-pass (runs when <see cref="JobSettings.AllowCommonCuts"/>
+    /// or <see cref="JobSettings.ClampTailRecoveryActive"/> is true):
     /// <list type="bullet">
-    /// <item><b>Pass A (Unplaced rescue):</b> attempts to rescue unplaced parts onto existing bars using shared-cut savings.</item>
-    /// <item><b>Pass B (Whole-bar elimination):</b> attempts atomic relocation of every part from low-utilization/tail bars onto surviving bars, crediting freed rack supply.</item>
-    /// <item><b>Pass C (Shortest-feasible rack downsizing):</b> swaps surviving bars onto strictly shorter available stock batches when their merged layout fits.</item>
+    /// <item><b>Pass A (Unplaced rescue):</b> rescues unplaced parts onto existing bars using shared-cut savings and/or clamp tail recovery, and opens solo-tail bars for parts longer than <c>L − clamp</c> that fit <c>L</c>.</item>
+    /// <item><b>Pass B (Whole-bar elimination):</b> atomically relocates every part from low-utilization/tail bars onto surviving bars (including shifting eligible parts into the clamp tail to free normal span), crediting freed rack supply.</item>
+    /// <item><b>Pass C (Shortest-feasible rack downsizing):</b> swaps surviving bars onto strictly shorter available stock batches when their layout fits.</item>
+    /// <item><b>Pass D (In-bar clamp tail recovery):</b> when clamp tail recovery is active, nests the best eligible part on remaining bars flush at <c>StockLengthMm</c> whenever doing so strictly reduces bar scrap or grows the reusable remnant.</item>
     /// </list>
     /// </summary>
     private static void CompactAcrossBars(
@@ -250,7 +270,8 @@ public static class Nester
         List<UnplacedPart> unplaced,
         int[] remaining,
         IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         var bars = new List<CompactedBar>(tubes.Count);
         for (int t = 0; t < tubes.Count; t++)
@@ -258,7 +279,7 @@ public static class Nester
             ImmutableArray<MergeSlot> barSlots = placements
                 .Where(p => p.TubeIndex == t)
                 .OrderBy(p => p.StartMm)
-                .Select(p => new MergeSlot(p.InstanceId, p.StartMm, p.LengthMm, p.CommonCut, p.IsReversed, 0, p.RollDegrees))
+                .Select(p => new MergeSlot(p.InstanceId, p.StartMm, p.LengthMm, p.CommonCut, p.IsReversed, 0, p.RollDegrees, p.IsTailPiece))
                 .ToImmutableArray();
             if (barSlots.Length > 0)
             {
@@ -266,25 +287,44 @@ public static class Nester
             }
         }
 
-        if (bars.Count == 0)
+        if (bars.Count == 0 && (!job.Settings.ClampTailRecoveryActive || unplaced.Count == 0))
             return;
 
-        // Pass A: Rescue unplaced parts onto existing bars using common-cut savings.
-        RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds);
+        // Pass A: Rescue unplaced parts onto existing bars (common cuts + clamp tail recovery).
+        RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds, tailEndInfos);
+
+        // When clamp tail recovery is active, a part longer than (L - D) that fits L as a clean tail
+        // piece may still be unplaced; open the shortest rack bar that can take it, then rescue onto it.
+        if (job.Settings.ClampTailRecoveryActive && unplaced.Count > 0)
+        {
+            if (TryOpenSoloTailBarsForUnplaced(job, bars, unplaced, remaining, tailEndInfos))
+            {
+                RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds, tailEndInfos);
+            }
+        }
 
         // Pass B: Eliminate whole bars by atomically relocating all parts onto surviving bars.
-        bool anyBarEliminated = EliminateWholeBars(job, bars, remaining, ends, sequencerEnds);
+        bool anyBarEliminated = EliminateWholeBars(job, bars, remaining, ends, sequencerEnds, tailEndInfos);
 
         // If Pass B freed rack bars while unplaced parts still remain, try opening freed bars
         // and rescuing any remaining unplaced parts onto them.
         if (anyBarEliminated && unplaced.Count > 0)
         {
-            TryPlaceUnplacedIntoFreedStock(job, bars, unplaced, remaining, ends, sequencerEnds);
-            RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds);
+            TryPlaceUnplacedIntoFreedStock(job, bars, unplaced, remaining, ends, sequencerEnds, tailEndInfos);
+            if (job.Settings.ClampTailRecoveryActive && unplaced.Count > 0)
+                TryOpenSoloTailBarsForUnplaced(job, bars, unplaced, remaining, tailEndInfos);
+            RescueUnplacedOntoExistingBars(job, bars, unplaced, ends, sequencerEnds, tailEndInfos);
         }
 
         // Pass C: Downsize surviving bars onto the shortest feasible available stock batch.
-        DownsizeBarsToShorterBatches(job, bars, remaining, ends, sequencerEnds);
+        DownsizeBarsToShorterBatches(job, bars, remaining, ends, sequencerEnds, tailEndInfos);
+
+        // Pass D: In-bar clamp tail recovery on surviving bars to eliminate dead clamp scrap
+        // (and/or extend reusable remnants) where strictly beneficial.
+        if (job.Settings.ClampTailRecoveryActive)
+        {
+            OptimizeInBarTailRecovery(job, bars, ends, sequencerEnds, tailEndInfos);
+        }
 
         // Rebuild tubes and placements from surviving compacted bars.
         tubes.Clear();
@@ -301,7 +341,122 @@ public static class Nester
                     slot.LengthMm,
                     slot.CommonCut,
                     slot.IsReversed,
-                    slot.RollDegrees));
+                    slot.RollDegrees,
+                    slot.IsTailPiece));
+            }
+        }
+    }
+
+    private static bool TryOpenSoloTailBarsForUnplaced(
+        Job job,
+        List<CompactedBar> bars,
+        List<UnplacedPart> unplaced,
+        int[] remaining,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
+    {
+        bool openedAnyOverall = false;
+        StockInventory inventory = job.Settings.Inventory;
+        int[] batchesByLength = Enumerable.Range(0, inventory.Batches.Length)
+            .OrderBy(i => inventory.Batches[i].LengthMm)
+            .ThenBy(i => i)
+            .ToArray();
+
+        bool openedAny;
+        do
+        {
+            openedAny = false;
+            int[] candidateOrder = Enumerable.Range(0, unplaced.Count)
+                .OrderByDescending(i => unplaced[i].LengthMm)
+                .ThenBy(i => unplaced[i].InstanceId.Value, StringComparer.Ordinal)
+                .ToArray();
+
+            foreach (int uIdx in candidateOrder)
+            {
+                UnplacedPart candidate = unplaced[uIdx];
+                ClampTailOptimizer.PartEndInfo info = tailEndInfos[candidate.InstanceId];
+
+                foreach (int batch in batchesByLength)
+                {
+                    if (remaining[batch] <= 0)
+                        continue;
+
+                    double barLength = inventory.Batches[batch].LengthMm;
+                    if (!TryNewTube(job.Settings, barLength, out TubePlan plan))
+                        continue;
+
+                    if (!ClampTailOptimizer.CanFitAsSoloTail(
+                            candidate.LengthMm, info, barLength, job.Settings,
+                            out ClampTailOptimizer.TailCandidate tail))
+                    {
+                        continue;
+                    }
+
+                    if (remaining[batch] != int.MaxValue)
+                        remaining[batch]--;
+
+                    var soloSlot = new MergeSlot(
+                        candidate.InstanceId,
+                        tail.StartMm,
+                        candidate.LengthMm,
+                        CommonCut: null,
+                        IsReversed: tail.Orientation.IsReversed,
+                        ProfileAdvanceMm: 0,
+                        RollDegrees: tail.Orientation.NormalizedRollDegrees,
+                        IsTailPiece: true);
+
+                    bars.Add(new CompactedBar(
+                        new AllocatedTube(plan, barLength, batch),
+                        ImmutableArray.Create(soloSlot)));
+                    unplaced.RemoveAt(uIdx);
+                    openedAny = true;
+                    openedAnyOverall = true;
+                    break;
+                }
+
+                if (openedAny)
+                    break;
+            }
+        }
+        while (openedAny && unplaced.Count > 0);
+
+        return openedAnyOverall;
+    }
+
+    private static void OptimizeInBarTailRecovery(
+        Job job,
+        List<CompactedBar> bars,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
+    {
+        for (int b = 0; b < bars.Count; b++)
+        {
+            if (bars[b].Slots.Any(s => s.IsTailPiece))
+                continue;
+
+            double barLength = bars[b].Tube.StockLengthMm;
+            var currentAcc = ClampTailOptimizer.ComputeBarAccounting(bars[b].Slots, barLength, job.Settings);
+            double currentEffectiveWaste = currentAcc.WasteMm + job.Settings.RightClampDeadzoneMm;
+
+            var parts = bars[b].Slots.Select(s => (s.InstanceId, s.LengthMm)).ToList();
+            if (!TryLayoutBarWithTail(
+                    parts, barLength, job, ends, sequencerEnds, tailEndInfos,
+                    out ImmutableArray<MergeSlot> tailLayout, out _))
+            {
+                continue;
+            }
+
+            var newAcc = ClampTailOptimizer.ComputeBarAccounting(tailLayout, barLength, job.Settings);
+            double newEffectiveWaste = newAcc.WasteMm; // clamp deadzone is 100% reclaimed
+
+            bool strictlyLessWaste = newEffectiveWaste < currentEffectiveWaste - LengthMath.EpsilonMm;
+            bool sameWasteLongerRemnant =
+                Math.Abs(newEffectiveWaste - currentEffectiveWaste) <= LengthMath.EpsilonMm
+                && newAcc.RemnantMm > currentAcc.RemnantMm + LengthMath.EpsilonMm;
+
+            if (strictlyLessWaste || sameWasteLongerRemnant)
+            {
+                bars[b].Slots = tailLayout;
             }
         }
     }
@@ -311,7 +466,8 @@ public static class Nester
         List<CompactedBar> bars,
         List<UnplacedPart> unplaced,
         IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         if (unplaced.Count == 0 || bars.Count == 0)
             return;
@@ -339,16 +495,16 @@ public static class Nester
                         parts.Add((s.InstanceId, s.LengthMm));
                     parts.Add((candidate.InstanceId, candidate.LengthMm));
 
-                    if (!TrySequenceAndMergeBar(
-                            parts, bars[b].Tube.StockLengthMm, job, ends, sequencerEnds,
+                    if (!TryLayoutBar(
+                            parts, bars[b].Tube.StockLengthMm, job, ends, sequencerEnds, tailEndInfos,
                             out ImmutableArray<MergeSlot> merged, out double usedSpan))
                     {
                         continue;
                     }
 
                     double deltaUsed = Math.Round(usedSpan - bars[b].UsedSpanMm, 6);
-                    double leftover = Math.Round(
-                        Math.Max(0, job.Settings.UsableLengthFor(bars[b].Tube.StockLengthMm) - usedSpan), 6);
+                    var acc = ClampTailOptimizer.ComputeBarAccounting(merged, bars[b].Tube.StockLengthMm, job.Settings);
+                    double leftover = Math.Round(acc.LeftoverMm, 6);
                     var score = (deltaUsed, leftover, b);
 
                     if (bestBar < 0 || score.CompareTo(bestScore) < 0)
@@ -376,7 +532,8 @@ public static class Nester
         List<CompactedBar> bars,
         int[] remaining,
         IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         bool anyEliminatedOverall = false;
         if (bars.Count < 2)
@@ -426,8 +583,8 @@ public static class Nester
                             parts.Add((s.InstanceId, s.LengthMm));
                         parts.Add((partId, partLen));
 
-                        if (!TrySequenceAndMergeBar(
-                                parts, bars[t].Tube.StockLengthMm, job, ends, sequencerEnds,
+                        if (!TryLayoutBar(
+                                parts, bars[t].Tube.StockLengthMm, job, ends, sequencerEnds, tailEndInfos,
                                 out ImmutableArray<MergeSlot> merged, out double usedSpan))
                         {
                             continue;
@@ -435,8 +592,8 @@ public static class Nester
 
                         double oldUsed = ComputeUsedSpan(targetSlots);
                         double deltaUsed = Math.Round(usedSpan - oldUsed, 6);
-                        double leftover = Math.Round(
-                            Math.Max(0, job.Settings.UsableLengthFor(bars[t].Tube.StockLengthMm) - usedSpan), 6);
+                        var acc = ClampTailOptimizer.ComputeBarAccounting(merged, bars[t].Tube.StockLengthMm, job.Settings);
+                        double leftover = Math.Round(acc.LeftoverMm, 6);
                         var score = (deltaUsed, leftover, t);
 
                         if (bestTarget < 0 || score.CompareTo(bestScore) < 0)
@@ -486,7 +643,8 @@ public static class Nester
         List<UnplacedPart> unplaced,
         int[] remaining,
         IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         bool openedAny;
         do
@@ -504,8 +662,8 @@ public static class Nester
                     continue;
 
                 var singlePart = new[] { (candidate.InstanceId, candidate.LengthMm) };
-                if (!TrySequenceAndMergeBar(
-                        singlePart, tube.StockLengthMm, job, ends, sequencerEnds,
+                if (!TryLayoutBar(
+                        singlePart, tube.StockLengthMm, job, ends, sequencerEnds, tailEndInfos,
                         out ImmutableArray<MergeSlot> merged, out _))
                 {
                     continue;
@@ -528,7 +686,8 @@ public static class Nester
         List<CompactedBar> bars,
         int[] remaining,
         IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         StockInventory inventory = job.Settings.Inventory;
         if (inventory.Batches.Length <= 1 || bars.Count == 0)
@@ -569,8 +728,8 @@ public static class Nester
                     if (!TryNewTube(job.Settings, candLength, out TubePlan candPlan))
                         continue;
 
-                    if (!TrySequenceAndMergeBar(
-                            parts, candLength, job, ends, sequencerEnds,
+                    if (!TryLayoutBar(
+                            parts, candLength, job, ends, sequencerEnds, tailEndInfos,
                             out ImmutableArray<MergeSlot> merged, out _))
                     {
                         continue;
@@ -592,6 +751,104 @@ public static class Nester
             }
         }
         while (downsizedAny);
+    }
+
+    private static bool TryLayoutBar(
+        IReadOnlyList<(PartInstanceId InstanceId, double LengthMm)> parts,
+        double stockLengthMm,
+        Job job,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos,
+        out ImmutableArray<MergeSlot> mergedSlots,
+        out double usedSpanMm)
+    {
+        if (TrySequenceAndMergeBar(parts, stockLengthMm, job, ends, sequencerEnds, out mergedSlots, out usedSpanMm))
+            return true;
+
+        if (job.Settings.ClampTailRecoveryActive
+            && TryLayoutBarWithTail(parts, stockLengthMm, job, ends, sequencerEnds, tailEndInfos, out mergedSlots, out usedSpanMm))
+        {
+            return true;
+        }
+
+        mergedSlots = ImmutableArray<MergeSlot>.Empty;
+        usedSpanMm = 0;
+        return false;
+    }
+
+    private static bool TryLayoutBarWithTail(
+        IReadOnlyList<(PartInstanceId InstanceId, double LengthMm)> parts,
+        double stockLengthMm,
+        Job job,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile)> sequencerEnds,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos,
+        out ImmutableArray<MergeSlot> bestSlots,
+        out double bestUsedSpanMm)
+    {
+        bestSlots = ImmutableArray<MergeSlot>.Empty;
+        bestUsedSpanMm = 0;
+
+        if (!job.Settings.ClampTailRecoveryActive || parts.Count == 0)
+            return false;
+
+        bool found = false;
+        (double WasteMm, double NegRemnantMm, int NegSharedCuts, double TailLenMm, int TailReversed, string TailId) bestKey = default;
+
+        for (int idx = 0; idx < parts.Count; idx++)
+        {
+            (PartInstanceId tailId, double tailLen) = parts[idx];
+            ClampTailOptimizer.PartEndInfo tailInfo = tailEndInfos[tailId];
+            if (ClampTailOptimizer.FindValidTailOrientations(tailLen, tailInfo, stockLengthMm, job.Settings).Count == 0)
+                continue;
+
+            ImmutableArray<MergeSlot> bodySlots;
+            if (parts.Count == 1)
+            {
+                bodySlots = ImmutableArray<MergeSlot>.Empty;
+            }
+            else
+            {
+                var bodyParts = new List<(PartInstanceId InstanceId, double LengthMm)>(parts.Count - 1);
+                for (int j = 0; j < parts.Count; j++)
+                {
+                    if (j != idx)
+                        bodyParts.Add(parts[j]);
+                }
+
+                if (!TrySequenceAndMergeBar(bodyParts, stockLengthMm, job, ends, sequencerEnds, out bodySlots, out _))
+                    continue;
+            }
+
+            if (!ClampTailOptimizer.TryAttachTail(
+                    bodySlots, tailId, tailLen, stockLengthMm, job.Settings, tailEndInfos,
+                    out MergeSlot tailSlot))
+            {
+                continue;
+            }
+
+            ImmutableArray<MergeSlot> combined = bodySlots.Add(tailSlot);
+            var acc = ClampTailOptimizer.ComputeBarAccounting(combined, stockLengthMm, job.Settings);
+            int sharedCuts = combined.Count(s => s.CommonCut is not null);
+            var key = (
+                WasteMm: Math.Round(acc.WasteMm, 6),
+                NegRemnantMm: -Math.Round(acc.RemnantMm, 6),
+                NegSharedCuts: -sharedCuts,
+                TailLenMm: Math.Round(tailLen, 6),
+                TailReversed: tailSlot.IsReversed ? 1 : 0,
+                TailId: tailId.Value);
+
+            if (!found || key.CompareTo(bestKey) < 0)
+            {
+                found = true;
+                bestKey = key;
+                bestSlots = combined;
+                bestUsedSpanMm = ComputeUsedSpan(combined);
+            }
+        }
+
+        return found;
     }
 
     private static bool TrySequenceAndMergeBar(
@@ -830,13 +1087,14 @@ public static class Nester
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
         IReadOnlyDictionary<PartInstanceId, double> lengths,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
-        NestOutcome best = RunJob(job, descending, FitMode.FirstFit, ends);
+        NestOutcome best = RunJob(job, descending, FitMode.FirstFit, ends, tailEndInfos);
         (int Unplaced, int Stocks, double Primary, double Secondary) bestScore =
             Score(best, job, lengths, options.Objective);
 
-        NestOutcome bestFit = RunJob(job, descending, FitMode.BestFit, ends);
+        NestOutcome bestFit = RunJob(job, descending, FitMode.BestFit, ends, tailEndInfos);
         (int Unplaced, int Stocks, double Primary, double Secondary) bestFitScore =
             Score(bestFit, job, lengths, options.Objective);
         if (bestFitScore.CompareTo(bestScore) < 0)
@@ -845,7 +1103,7 @@ public static class Nester
             bestScore = bestFitScore;
         }
 
-        NestOutcome randomized = RunRandomized(job, descending, options, lengths, ends);
+        NestOutcome randomized = RunRandomized(job, descending, options, lengths, ends, tailEndInfos);
         (int Unplaced, int Stocks, double Primary, double Secondary) randomizedScore =
             Score(randomized, job, lengths, options.Objective);
         if (randomizedScore.CompareTo(bestScore) < 0)
@@ -861,11 +1119,12 @@ public static class Nester
         List<(PartInstance Instance, double Length)> descending,
         NestingOptions options,
         IReadOnlyDictionary<PartInstanceId, double> lengths,
-        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends,
+        IReadOnlyDictionary<PartInstanceId, ClampTailOptimizer.PartEndInfo> tailEndInfos)
     {
         // Attempt 0 is the deterministic best-fit plan, so the randomized variant can
         // never be worse than the strategy it extends.
-        NestOutcome best = RunJob(job, descending, FitMode.BestFit, ends);
+        NestOutcome best = RunJob(job, descending, FitMode.BestFit, ends, tailEndInfos);
         (int Unplaced, int Stocks, double Primary, double Secondary) bestScore =
             Score(best, job, lengths, options.Objective);
 
@@ -879,7 +1138,7 @@ public static class Nester
                 (attemptOrder[i], attemptOrder[j]) = (attemptOrder[j], attemptOrder[i]);
             }
 
-            NestOutcome candidate = RunJob(job, attemptOrder, FitMode.BestFit, ends);
+            NestOutcome candidate = RunJob(job, attemptOrder, FitMode.BestFit, ends, tailEndInfos);
             (int Unplaced, int Stocks, double Primary, double Secondary) score =
                 Score(candidate, job, lengths, options.Objective);
             if (score.CompareTo(bestScore) < 0)
@@ -905,15 +1164,25 @@ public static class Nester
         double maxLeftover = 0;
         foreach (StockResult stock in outcome.Result.Stocks)
         {
-            double used = stock.Placements.Max(p => p.StartXMm + lengths[p.InstanceId])
-                          - stock.Placements.Min(p => p.StartXMm);
+            double leftover;
+            if (job.Settings.ClampTailRecoveryActive)
+            {
+                leftover = stock.LeftoverMm;
+                waste += stock.WasteMm + (stock.HasTailPiece ? 0 : job.Settings.RightClampDeadzoneMm);
+            }
+            else
+            {
+                double used = stock.Placements.Max(p => p.StartXMm + lengths[p.InstanceId])
+                              - stock.Placements.Min(p => p.StartXMm);
 
-            // A mixed rack wastes against each bar's own span, not the run's reference length.
-            double usable = stock.StockLengthMm > 0
-                ? job.Settings.UsableLengthFor(stock.StockLengthMm)
-                : job.Settings.UsableLengthMm;
-            double leftover = Math.Max(0, usable - used);
-            waste += leftover;
+                // A mixed rack wastes against each bar's own span, not the run's reference length.
+                double usable = stock.StockLengthMm > 0
+                    ? job.Settings.UsableLengthFor(stock.StockLengthMm)
+                    : job.Settings.UsableLengthMm;
+                leftover = Math.Max(0, usable - used);
+                waste += leftover;
+            }
+
             if (leftover > maxLeftover)
                 maxLeftover = leftover;
         }
@@ -955,9 +1224,10 @@ public static class Nester
             double usable = stock.StockLengthMm > 0
                 ? job.Settings.UsableLengthFor(stock.StockLengthMm)
                 : job.Settings.UsableLengthMm;
-            capacity += usable;
+            double effectiveCapacity = usable + stock.RecoveredClampMm;
+            capacity += effectiveCapacity;
             totalWaste += stock.LeftoverMm;
-            used += Math.Max(0, usable - stock.LeftoverMm);
+            used += Math.Max(0, effectiveCapacity - stock.LeftoverMm);
             if (stock.LeftoverMm > longestRemnant)
                 longestRemnant = stock.LeftoverMm;
         }
@@ -1001,27 +1271,27 @@ public static class Nester
                     p.CommonCut,
                     p.StartMm,
                     p.IsReversed,
-                    p.RollDegrees))
+                    p.RollDegrees,
+                    p.IsTailPiece))
                 .ToList();
 
-            // What the bar actually gives up: the part solids plus the real separation between
-            // neighbouring stations. A merged boundary is one kerf, a separate cut is gap + kerf,
-            // so the span is read from the placements, never from a stored total.
-            double used = slots.Sum(s => s.LengthMm);
-            for (int i = 1; i < slots.Count; i++)
-                used += slots[i].StartMm - (slots[i - 1].StartMm + slots[i - 1].LengthMm);
-
             double stockLengthMm = tubes[t].StockLengthMm;
-            double leftover = Math.Max(0, settings.UsableLengthFor(stockLengthMm) - used);
-            double remnant = leftover >= settings.RemnantThresholdMm ? leftover : 0;
+            var mergeSlots = slots
+                .Select(s => new MergeSlot(s.InstanceId, s.StartMm, s.LengthMm, s.CommonCut, s.IsReversed, 0, s.RollDegrees, s.IsTailPiece))
+                .ToArray();
+
+            var accounting = ClampTailOptimizer.ComputeBarAccounting(mergeSlots, stockLengthMm, settings);
 
             stocks.Add(new StockResult(
                 stocks.Count + 1,
                 stockPlacements,
                 stockLengthMm,
-                leftover,
-                remnant,
-                leftover - remnant));
+                accounting.LeftoverMm,
+                accounting.RemnantMm,
+                accounting.WasteMm,
+                accounting.IntermediateGapStartMm,
+                accounting.IntermediateGapMm,
+                accounting.RecoveredClampMm));
         }
 
         // The plan may never claim more bars than the rack declared: consumption is derived from

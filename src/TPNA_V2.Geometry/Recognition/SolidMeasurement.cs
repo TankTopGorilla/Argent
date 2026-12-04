@@ -446,6 +446,256 @@ public static class SolidMeasurement
     }
 
     /// <summary>
+    /// Measures the uninterrupted clean raw-stock span inward from each end (<c>tMin</c> and <c>tMax</c>)
+    /// before any non-raw-stock feature (hole, slot, window, notch, chamfer, miter/cope face) begins.
+    ///
+    /// <para><b>Fail-closed contract.</b> A non-square end immediately yields <c>0</c>. Any face outside
+    /// the square end planes whose surface normal has a non-zero component along the stock axis (or whose
+    /// surface cannot be evaluated) is treated as a feature boundary restricting both spans. When a square
+    /// end has interior features (<c>0 &lt; cleanSpan &lt; span</c>), an end-integrity cross-section cut
+    /// just inside that square end guards against end notches/slits/cutouts reaching the end plane. Any
+    /// unexpected measurement failure returns <c>(null, null)</c> so the part is never placed into the
+    /// clamp zone.</para>
+    /// </summary>
+    public static (double? LeftCleanSpanMm, double? RightCleanSpanMm) MeasureEndCleanSpans(
+        Shape solid,
+        (double X, double Y, double Z) axis,
+        double tMin,
+        double tMax,
+        EndObservation? endA,
+        EndObservation? endB)
+    {
+        if (!double.IsFinite(tMin) || !double.IsFinite(tMax) || tMax <= tMin)
+            return (null, null);
+
+        double span = tMax - tMin;
+        bool leftSquare = string.Equals(endA?.Kind, "SQUARE", StringComparison.Ordinal);
+        bool rightSquare = string.Equals(endB?.Kind, "SQUARE", StringComparison.Ordinal);
+        if (!leftSquare && !rightSquare)
+            return (0.0, 0.0);
+
+        const double endTolMm = 0.25;
+        const double lateralAxisDotLimit = 0.02;
+
+        try
+        {
+            double firstFeatureT = tMax;
+            double lastFeatureT = tMin;
+            bool anyFeature = false;
+
+            foreach (Shape face in solid.GetFaces())
+            {
+                if (!TryFaceAxialInterval(face, axis, out double fMin, out double fMax))
+                    return (null, null);
+
+                // Faces lying entirely on either square end plane are the stock caps, not interior features.
+                if (fMax <= tMin + endTolMm || fMin >= tMax - endTolMm)
+                    continue;
+
+                if (IsPureLateralBodyFace(face, axis, lateralAxisDotLimit))
+                    continue;
+
+                anyFeature = true;
+                if (fMax > tMin + endTolMm)
+                    firstFeatureT = Math.Min(firstFeatureT, Math.Max(tMin, fMin));
+                if (fMin < tMax - endTolMm)
+                    lastFeatureT = Math.Max(lastFeatureT, Math.Min(tMax, fMax));
+            }
+
+            double leftClean = leftSquare
+                ? Math.Clamp(firstFeatureT - tMin, 0.0, span)
+                : 0.0;
+            double rightClean = rightSquare
+                ? Math.Clamp(tMax - lastFeatureT, 0.0, span)
+                : 0.0;
+
+            if (anyFeature && (leftClean > endTolMm || rightClean > endTolMm))
+            {
+                if (!TryMeasureReferenceSection(solid, axis, tMin, span, out int refLoops, out double refArea))
+                    return (null, null);
+
+                if (leftClean > endTolMm && leftClean < span - endTolMm)
+                {
+                    double probeT = tMin + Math.Min(1.0, 0.25 * leftClean);
+                    if (!IsEndSectionIntact(solid, axis, probeT, refLoops, refArea))
+                        leftClean = 0.0;
+                }
+
+                if (rightClean > endTolMm && rightClean < span - endTolMm)
+                {
+                    double probeT = tMax - Math.Min(1.0, 0.25 * rightClean);
+                    if (!IsEndSectionIntact(solid, axis, probeT, refLoops, refArea))
+                        rightClean = 0.0;
+                }
+            }
+
+            return (Math.Round(leftClean, 3), Math.Round(rightClean, 3));
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return (null, null);
+        }
+    }
+
+    private static bool TryFaceAxialInterval(
+        Shape face,
+        (double X, double Y, double Z) axis,
+        out double fMin,
+        out double fMax)
+    {
+        fMin = double.PositiveInfinity;
+        fMax = double.NegativeInfinity;
+
+        foreach (Shape vertex in face.GetSubShapes(ShapeKind.Vertex))
+        {
+            var p = VertexPoint(vertex);
+            double t = p.X * axis.X + p.Y * axis.Y + p.Z * axis.Z;
+            if (!double.IsFinite(t)) continue;
+            if (t < fMin) fMin = t;
+            if (t > fMax) fMax = t;
+        }
+
+        var pts = new List<(double X, double Y, double Z)>(12);
+        foreach (Shape edge in face.GetSubShapes(ShapeKind.Edge))
+        {
+            pts.Clear();
+            EdgeSamples(edge, 8, pts);
+            foreach (var p in pts)
+            {
+                double t = p.X * axis.X + p.Y * axis.Y + p.Z * axis.Z;
+                if (!double.IsFinite(t)) continue;
+                if (t < fMin) fMin = t;
+                if (t > fMax) fMax = t;
+            }
+        }
+
+        return double.IsFinite(fMin) && double.IsFinite(fMax) && fMax >= fMin;
+    }
+
+    private static bool IsPureLateralBodyFace(
+        Shape face,
+        (double X, double Y, double Z) axis,
+        double lateralAxisDotLimit)
+    {
+        try
+        {
+            FaceSurfaceSnapshot snap = face.GetFaceSurfaceSnapshot();
+            double u0 = snap.FirstUParameter, u1 = snap.LastUParameter;
+            double v0 = snap.FirstVParameter, v1 = snap.LastVParameter;
+            if (double.IsFinite(u0) && double.IsFinite(u1) && double.IsFinite(v0) && double.IsFinite(v1))
+            {
+                int evaluated = 0;
+                for (int i = 0; i < 3; i++)
+                {
+                    double u = u0 + (u1 - u0) * (0.15 + 0.35 * i);
+                    for (int j = 0; j < 3; j++)
+                    {
+                        double v = v0 + (v1 - v0) * (0.15 + 0.35 * j);
+                        SurfaceEvaluation eval = face.EvaluateFace(u, v);
+                        var n = (eval.Normal.X, eval.Normal.Y, eval.Normal.Z);
+                        double len = Norm(n);
+                        if (!double.IsFinite(len) || len < 1e-9)
+                            continue;
+                        evaluated++;
+                        double dot = Math.Abs((n.Item1 * axis.X + n.Item2 * axis.Y + n.Item3 * axis.Z) / len);
+                        if (dot > lateralAxisDotLimit)
+                            return false;
+                    }
+                }
+
+                if (evaluated > 0)
+                    return true;
+            }
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Fall through to planar face check below.
+        }
+
+        return TryFacePlane(face, out var planeNormal, out double residual, out _)
+               && residual <= FlatFitResidualMm
+               && Math.Abs(planeNormal.X * axis.X + planeNormal.Y * axis.Y + planeNormal.Z * axis.Z) <= lateralAxisDotLimit;
+    }
+
+    private static bool TryMeasureReferenceSection(
+        Shape solid,
+        (double X, double Y, double Z) axis,
+        double tMin,
+        double span,
+        out int refLoops,
+        out double refArea)
+    {
+        refLoops = 0;
+        refArea = 0;
+        bool found = false;
+
+        foreach (double frac in new[] { 0.5, 0.4, 0.6, 0.3, 0.7 })
+        {
+            if (!ContourSectionReader.TryRead(solid, axis, tMin + frac * span, out SectionContour? contour, out _)
+                || contour is null || contour.Loops.IsDefaultOrEmpty)
+            {
+                continue;
+            }
+
+            double area = NetSectionArea(contour);
+            if (!double.IsFinite(area) || area <= 0)
+                continue;
+
+            if (!found || area > refArea)
+            {
+                found = true;
+                refLoops = contour.Loops.Length;
+                refArea = area;
+            }
+        }
+
+        return found;
+    }
+
+    private static bool IsEndSectionIntact(
+        Shape solid,
+        (double X, double Y, double Z) axis,
+        double probeT,
+        int refLoops,
+        double refArea)
+    {
+        if (!ContourSectionReader.TryRead(solid, axis, probeT, out SectionContour? probe, out _)
+            || probe is null || probe.Loops.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        if (probe.Loops.Length != refLoops)
+            return false;
+
+        double probeArea = NetSectionArea(probe);
+        if (!double.IsFinite(probeArea) || probeArea <= 0)
+            return false;
+
+        return probeArea >= refArea * 0.99;
+    }
+
+    private static double NetSectionArea(SectionContour contour)
+    {
+        double area = 0;
+        foreach (ContourLoop loop in contour.Loops)
+        {
+            double a = Math.Abs(SectionContourMath.SignedArea(loop));
+            area += loop.IsOuter ? a : -a;
+        }
+
+        return area;
+    }
+
+    /// <summary>
     /// The section scan stores support WIDTHS - <c>w(theta) = rho(theta) + rho(theta+180)</c>, a
     /// 32 tube measures 32 (see <c>ParametricSection.BuildProfile</c> / <c>ScanSection</c>). The
     /// cut-plane solve needs the support RADIUS rho(theta), and for a centrally symmetric

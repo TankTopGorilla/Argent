@@ -228,7 +228,7 @@
                                    VerticalAlignment="Center"
                                    Margin="6,0,0,0" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
                         <Rectangle Width="12"
                                    Height="12"
                                    Fill="{StaticResource RemnantZoneBrush}"
@@ -236,6 +236,50 @@
                                    StrokeThickness="1"
                                    VerticalAlignment="Center" />
                         <TextBlock Text="{Binding [Results.LegendRemnant], Source={x:Static loc:Loc.Current}}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,18,4"
+                                Visibility="{Binding HasTailRecovery, Converter={StaticResource BoolToVisibility}}">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource TailPieceFillBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding [Results.LegendTailPiece], Source={x:Static loc:Loc.Current}}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,18,4"
+                                Visibility="{Binding HasTailRecovery, Converter={StaticResource BoolToVisibility}}">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource IntermediateScrapBrush}"
+                                   Stroke="{StaticResource TrackStrokeBrush}"
+                                   StrokeThickness="1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding [Results.LegendIntermediateScrap], Source={x:Static loc:Loc.Current}}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,0,4"
+                                Visibility="{Binding HasTailRecovery, Converter={StaticResource BoolToVisibility}}">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="Transparent"
+                                   Stroke="{StaticResource ClampBoundaryStrokeBrush}"
+                                   StrokeThickness="1.5"
+                                   StrokeDashArray="3,2"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding [Results.LegendClampBoundary], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
@@ -692,6 +736,7 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <Grid Grid.Row="0">
                                         <Grid.ColumnDefinitions>
@@ -733,16 +778,35 @@
                                                            RightClampX="{Binding RightClampX}"
                                                            RightClampWidth="{Binding RightClampWidth}"
                                                            RemnantX="{Binding RemnantX}"
-                                                           RemnantWidth="{Binding RemnantWidth}" />
+                                                           RemnantWidth="{Binding RemnantWidth}"
+                                                           RemnantTooltip="{Binding RemnantTooltip}"
+                                                           IntermediateScrapX="{Binding IntermediateScrapX}"
+                                                           IntermediateScrapWidth="{Binding IntermediateScrapWidth}"
+                                                           IntermediateGapTooltip="{Binding IntermediateGapTooltip}"
+                                                           HasTailPiece="{Binding HasTailPiece}" />
                                     </ScrollViewer>
 
                                     <TextBlock Grid.Row="2"
                                                Text="{Binding RemnantSummary}"
                                                FontSize="12"
                                                Foreground="{StaticResource TextSecondaryBrush}"
-                                               Margin="0,0,0,10" />
+                                               Margin="0,0,0,8" />
 
-                                    <DataGrid Grid.Row="3"
+                                    <Border Grid.Row="3"
+                                            Background="{StaticResource OkSurfaceBrush}"
+                                            BorderBrush="{StaticResource OkBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="12,8"
+                                            Margin="0,0,0,10"
+                                            Visibility="{Binding HasTailOperatorNotice, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="{Binding TailOperatorNotice}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource OkTextBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </Border>
+
+                                    <DataGrid Grid.Row="4"
                                               ItemsSource="{Binding Placements}"
                                               SelectedItem="{Binding SelectedPlacement, Mode=TwoWay}"
                                               SelectionMode="Single"
@@ -761,7 +825,30 @@
                                               AlternatingRowBackground="{StaticResource PanelSunkenBrush}"
                                               BorderThickness="0">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Instance" Binding="{Binding InstanceId}" Width="1.6*" MinWidth="130" />
+                                            <DataGridTemplateColumn Header="Instance" Width="1.8*" MinWidth="165">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding InstanceId}"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <Border Background="{StaticResource OkSurfaceBrush}"
+                                                                    BorderBrush="{StaticResource OkBorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="4"
+                                                                    Padding="5,1"
+                                                                    Margin="8,0,0,0"
+                                                                    VerticalAlignment="Center"
+                                                                    Visibility="{Binding IsTailPiece, Converter={StaticResource BoolToVisibility}}">
+                                                                <TextBlock Text="{Binding TailBadge}"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource OkTextBrush}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                             <DataGridTextColumn Header="Length" Binding="{Binding Length}" Width="80" />
                                             <DataGridTextColumn Header="Left cut" Binding="{Binding LeftCut}" Width="1.1*" MinWidth="95" />
                                             <DataGridTextColumn Header="Right cut" Binding="{Binding RightCut}" Width="1.1*" MinWidth="95" />

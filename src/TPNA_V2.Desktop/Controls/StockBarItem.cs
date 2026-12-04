@@ -25,7 +25,8 @@ public sealed record StockBarItem(
     bool ShowLeftSeparator,
     Brush Fill,
     Brush? Stroke,
-    string Label)
+    string Label,
+    bool IsTailPiece = false)
 {
     /// <summary>Where one part ends and the next begins, drawn on the part fill itself.</summary>
     private static readonly Brush SharedCutStroke = Palette.Brush("NestedSeamBrush");
@@ -36,6 +37,12 @@ public sealed record StockBarItem(
     /// integers — so a part cannot end up one colour in the bar and another in the viewport.
     /// </summary>
     public static Brush PartFill { get; } = Palette.Brush("NestedFillBrush");
+
+    /// <summary>
+    /// The clamp-recovered tail piece fill, shared with the legend swatch AND the 3D viewport.
+    /// Visually distinguishes the part that stays GOOD in the chuck (rear 90° raw) from standard parts.
+    /// </summary>
+    public static Brush TailPartFill { get; } = Palette.Brush("TailPieceFillBrush");
 
     public double EndMm => StartMm + LengthMm;
 
@@ -59,9 +66,10 @@ public sealed record StockBarItem(
                 segment.LengthMm,
                 segment.SharedCutBefore,
                 ShowLeftSeparator: index > 0,
-                PartFill,
+                segment.IsTailPiece ? TailPartFill : PartFill,
                 segment.SharedCutBefore ? SharedCutStroke : null,
-                FormatLabel(segment)));
+                FormatLabel(segment),
+                segment.IsTailPiece));
             index++;
         }
 
@@ -69,7 +77,12 @@ public sealed record StockBarItem(
     }
 
     /// <summary>The tooltip: instance id, planned length, and its start–end stations.</summary>
-    public static string FormatLabel(StockBarSegment segment) =>
-        FormattableString.Invariant(
+    public static string FormatLabel(StockBarSegment segment)
+    {
+        string core = FormattableString.Invariant(
             $"{segment.InstanceId} · {segment.LengthMm:0.#} mm · {segment.StartMm:0.#}–{segment.StartMm + segment.LengthMm:0.#} mm");
+        return segment.IsTailPiece
+            ? core + " · TAIL · KEEP IN CHUCK (raw 90° rear end)"
+            : core;
+    }
 }
