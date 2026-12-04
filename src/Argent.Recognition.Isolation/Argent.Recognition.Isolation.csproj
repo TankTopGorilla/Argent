@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Parent-facing recognition boundary (process isolation task).
+       Dependency rule: references Argent.Domain ONLY. No Occt.NET, no native loader,
+       no geometry kernel types — the parent process loads this assembly and never the
+       CAD runtime. Hosts: the versioned wire protocol + response validation, the
+       observation/mapping records shared by both sides of the pipe (they are Occt-free),
+       and the process-isolated entry point (IsolatedPartRecognizer). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Argent.Recognition.Isolation</RootNamespace>
+    <AssemblyName>Argent.Recognition.Isolation</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Argent.Domain\Argent.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Test access to the narrow test seams only (kill-step override, bounded output
+         collector) — never granted to product assemblies outside this layer. -->
+    <InternalsVisibleTo Include="Argent.Recognition.Isolation.Tests" />
+  </ItemGroup>
+
+</Project>

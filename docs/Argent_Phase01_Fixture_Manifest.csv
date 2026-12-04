@@ -1,0 +1,27 @@
+Group,Part,Format,FileName,Path,Bytes,CsvMatched,CsvProfile,CsvQty,CsvQtyFilename,CsvLength,CsvLeftCut,CsvRightCut
+SQ,P1,STEP,"P1-40x40x4 x 2.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P1-40x40x4 x 2.step",45997,True,40x40x4,2,2,260,90,90
+SQ,P1,IGES,"P1-40x40x4 x 2.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P1-40x40x4 x 2.igs",110208,True,40x40x4,2,2,260,90,90
+SQ,P2,STEP,"P2-40x40x4 x 2.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P2-40x40x4 x 2.step",52865,True,40x40x4,2,2,1840,45,45
+SQ,P2,IGES,"P2-40x40x4 x 2.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P2-40x40x4 x 2.igs",119228,True,40x40x4,2,2,1840,45,45
+SQ,P3,STEP,"P3-40x40x4 x 4.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P3-40x40x4 x 4.step",49838,True,40x40x4,4,4,1320,90,45
+SQ,P3,IGES,"P3-40x40x4 x 4.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P3-40x40x4 x 4.igs",115292,True,40x40x4,4,4,1320,90,45
+SQ,P4,STEP,"P4-40x40x4 x 2.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P4-40x40x4 x 2.step",53006,True,40x40x4,2,2,1040,45,45
+SQ,P4,IGES,"P4-40x40x4 x 2.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P4-40x40x4 x 2.igs",119228,True,40x40x4,2,2,1040,45,45
+SQ,P5,STEP,"P5-40x40x4 x 4.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P5-40x40x4 x 4.step",46091,True,40x40x4,4,4,960,90,90
+SQ,P5,IGES,"P5-40x40x4 x 4.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P5-40x40x4 x 4.igs",110290,True,40x40x4,4,4,960,90,90
+SQ,P6,STEP,"P6-40x40x4 x 1.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P6-40x40x4 x 1.step",46209,True,40x40x4,1,1,1760,90,90
+SQ,P6,IGES,"P6-40x40x4 x 1.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P6-40x40x4 x 1.igs",104796,True,40x40x4,1,1,1760,90,90
+SQ,P7,STEP,"P7-40x40x4 x 4.step","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\STEP\P7-40x40x4 x 4.step",49575,True,40x40x4,4,4,500,90,45
+SQ,P7,IGES,"P7-40x40x4 x 4.igs","TestFiles\40x40x4SquareTubeWorkbenchChasisParts\naming\IGES\P7-40x40x4 x 4.igs",109880,True,40x40x4,4,4,500,90,45
+RECT,P1,STEP,"P1-40x60x3.2 x 2.step","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\STEP\P1-40x60x3.2 x 2.step",45949,True,40x60x3.2,2,2,3460,90,90
+RECT,P1,IGES,"P1-40x60x3.2 x 2.igs","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\IGES\P1-40x60x3.2 x 2.igs",109634,True,40x60x3.2,2,2,3460,90,90
+RECT,P2,STEP,"P2-40x60x3.2 x 2.step","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\STEP\P2-40x60x3.2 x 2.step",52910,True,40x60x3.2,2,2,4368,27.07,62.93
+RECT,P2,IGES,"P2-40x60x3.2 x 2.igs","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\IGES\P2-40x60x3.2 x 2.igs",122754,True,40x60x3.2,2,2,4368,27.07,62.93
+RECT,P3,STEP,"P3-40x60x3.2 x 2.step","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\STEP\P3-40x60x3.2 x 2.step",49945,True,40x60x3.2,2,2,1480.2,90,62.93
+RECT,P3,IGES,"P3-40x60x3.2 x 2.igs","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\IGES\P3-40x60x3.2 x 2.igs",116276,True,40x60x3.2,2,2,1480.2,90,62.93
+RECT,P4,STEP,"P4-40x60x3.2 x 2.step","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\STEP\P4-40x60x3.2 x 2.step",49822,True,40x60x3.2,2,2,4039.1,90,27.07
+RECT,P4,IGES,"P4-40x60x3.2 x 2.igs","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\IGES\P4-40x60x3.2 x 2.igs",116358,True,40x60x3.2,2,2,4039.1,90,27.07
+RECT,P5,STEP,"P5-40x60x3.2 x 2.step","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\STEP\P5-40x60x3.2 x 2.step",52911,True,40x60x3.2,2,2,4298.2,54.14,54.14
+RECT,P5,IGES,"P5-40x60x3.2 x 2.igs","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\IGES\P5-40x60x3.2 x 2.igs",118572,True,40x60x3.2,2,2,4298.2,54.14,54.14
+RECT,P6,STEP,"P6-40x60x3.2 x 2.step","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\STEP\P6-40x60x3.2 x 2.step",56912,True,40x60x3.2,2,2,4280.5,54.14,54.14 + 35.86
+RECT,P6,IGES,"P6-40x60x3.2 x 2.igs","TestFiles\60x40x3.2RectangularTubeStairChasisParts\naming\IGES\P6-40x60x3.2 x 2.igs",126936,True,40x60x3.2,2,2,4280.5,54.14,54.14 + 35.86

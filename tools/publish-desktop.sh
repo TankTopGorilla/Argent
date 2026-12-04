@@ -13,16 +13,16 @@ cd "$(dirname "$0")/.."
 
 out="${1:-publish}"
 
-dotnet publish src/TPNA_V2.Recognition.Worker \
+dotnet publish src/Argent.Recognition.Worker \
     -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false \
     -o "$out/worker"
 
-dotnet publish src/TPNA_V2.Desktop \
+dotnet publish src/Argent.Desktop \
     -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false \
     -o "$out"
 
-test -f "$out/TPNA_V2.Desktop.exe"
-test -f "$out/worker/TPNA_V2.Recognition.Worker.exe"
+test -f "$out/Argent.Desktop.exe"
+test -f "$out/worker/Argent.Recognition.Worker.exe"
 test -d "$out/worker/occt"
 test -n "$(find "$out/worker/occt" -maxdepth 1 -name '*.dll' -print -quit)"
 

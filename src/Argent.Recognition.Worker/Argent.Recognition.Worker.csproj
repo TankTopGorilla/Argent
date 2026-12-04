@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CHILD PROCESS entry point. Runs where all OCCT/native work must run: references
+       the measurement slice (Argent.Geometry) and the wire contract
+       (Argent.Recognition.Isolation). Protocol goes over FILES (request/response), never
+       over stdout, so native/vendor console output cannot corrupt a response.
+       The direct OcctSharp PackageReference is required here even though the project also
+       references Argent.Geometry: the package's build targets are NOT transitive, so only
+       a directly-referencing project gets occt/ copied into its own output — which is
+       exactly where the worker loads its natives from at runtime. No publish target is
+       needed: OcctSharp copies the same tree into publish. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>Argent.Recognition.Worker</RootNamespace>
+    <AssemblyName>Argent.Recognition.Worker</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OcctSharp" Version="8.0.1-preview.85" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Argent.Geometry\Argent.Geometry.csproj" />
+    <ProjectReference Include="..\Argent.Recognition.Isolation\Argent.Recognition.Isolation.csproj" />
+  </ItemGroup>
+
+</Project>

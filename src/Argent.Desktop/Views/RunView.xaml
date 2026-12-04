@@ -1,0 +1,109 @@
+<UserControl x:Class="Argent.Desktop.Views.RunView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource SurfaceBrush}">
+    <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
+         <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
+         resolves once the tree is built. A missed key would leave the background null rather
+         than throwing, so ThemePaletteTests asserts the resolved colour is SurfaceBrush. -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Argent.Desktop;component/Themes/Palette.xaml" />
+                <ResourceDictionary Source="/Argent.Desktop;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <StackPanel Margin="32,28,32,32">
+        <TextBlock Text="Running job"
+                   FontSize="26"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimaryBrush}" />
+        <TextBlock Foreground="{StaticResource TextMutedBrush}"
+                   FontSize="13"
+                   Margin="0,4,0,22">
+            <Run Text="{Binding Options.StockLengthMm, Mode=OneWay, StringFormat={}{0:0.###}}" />
+            <Run Text=" mm stock · " />
+            <Run Text="{Binding Options.Strategy, Mode=OneWay}" />
+            <Run Text=" · kerf " />
+            <Run Text="{Binding Options.KerfMm, Mode=OneWay, StringFormat={}{0:0.###}}" />
+            <Run Text=" mm" />
+        </TextBlock>
+
+        <Border Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource HairlineBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="24,22">
+            <StackPanel>
+                <TextBlock Text="{Binding StatusText}"
+                           FontSize="22"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           Margin="0,0,0,16" />
+                <ProgressBar Height="8"
+                             IsIndeterminate="{Binding IsRunning}"
+                             Foreground="{StaticResource AccentBrush}"
+                             Background="{StaticResource PanelSunkenBrush}"
+                             BorderThickness="0" />
+                <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
+                    <Button Content="Cancel"
+                            Command="{Binding CancelCommand}"
+                            Padding="22,8"
+                            FontSize="14"
+                            Background="{StaticResource DangerBrush}"
+                            Foreground="{StaticResource TextOnAccentBrush}"
+                            BorderBrush="{StaticResource DangerBrush}"
+                            Cursor="Hand"
+                            Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Back to setup"
+                            Command="{Binding BackCommand}"
+                            Padding="22,8"
+                            FontSize="14"
+                            Background="{StaticResource ControlBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            BorderBrush="{StaticResource HairlineStrongBrush}"
+                            Cursor="Hand"
+                            Visibility="{Binding IsFinished, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- The failure banner. Blocked, not warning: a run that failed produced nothing at all. The
+             title is the word that carries the state without colour. -->
+        <Border Background="{StaticResource BlockedSurfaceBrush}"
+                BorderBrush="{StaticResource BlockedBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="16,12"
+                Margin="0,18,0,0"
+                Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+                <TextBlock Text="The run failed"
+                           FontWeight="SemiBold"
+                           FontSize="14"
+                           Foreground="{StaticResource BlockedTextBrush}" />
+                <TextBlock Text="{Binding ErrorMessage}"
+                           FontSize="13"
+                           Foreground="{StaticResource BlockedTextBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Cancelled: neither a pass nor a failure. Its own notice pair, because mapping it to the
+             warning amber would say "something is wrong" about an action the operator chose. -->
+        <Border Background="{StaticResource NoticeSurfaceBrush}"
+                BorderBrush="{StaticResource NoticeBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="16,12"
+                Margin="0,18,0,0"
+                Visibility="{Binding IsCancelled, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="The run was cancelled; the recognition worker tree was stopped."
+                       FontSize="13"
+                       Foreground="{StaticResource NoticeTextBrush}" />
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,17 @@
+<Application x:Class="Argent.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- No StartupUri: Program.Main owns entry so the self-test flag is seen before any window.
+         Program.Main must therefore call InitializeComponent() itself, or the merged palette below
+         never lands in Application.Resources. -->
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- The one colour table. Every other XAML merges this same file too, so a view
+                     loads on its own in a test host with no Application. -->
+                <ResourceDictionary Source="Themes/Palette.xaml" />
+                <ResourceDictionary Source="Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

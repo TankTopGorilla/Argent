@@ -1,18 +1,18 @@
-# TPNA_V2
+# Argent
 
 **Offline true-geometry 3D tube and profile nesting for laser cutting**, built for Windows with a dark-themed WPF desktop application and a scriptable CLI host.
 
-TPNA_V2 reads STEP and IGES CAD files directly via an isolated Open CASCADE (OCCT 8.0.1 / MIT-licensed [OcctSharp](THIRD-PARTY-NOTICES.md)) worker process, measures each part's real cross-section and 3D end-cut geometry (square, miter, and curved cope/saddle cuts), sequences and packs parts onto stock bars with common-cut optimization, and exports one collision-verified STEP file per stock bar ready for CAM.
+Argent reads STEP and IGES CAD files directly via an isolated Open CASCADE (OCCT 8.0.1 / MIT-licensed [OcctSharp](THIRD-PARTY-NOTICES.md)) worker process, measures each part's real cross-section and 3D end-cut geometry (square, miter, and curved cope/saddle cuts), sequences and packs parts onto stock bars with common-cut optimization, and exports one collision-verified STEP file per stock bar ready for CAM.
 
 ---
 
 ## Download (Windows x64)
 
-Download the standalone release package from **[GitHub Releases (`v0.6.0`)](https://github.com/TankTopGorilla/TPNA_V2/releases/latest)**:
+Download the standalone release package from **[GitHub Releases (`v0.7.0`)](https://github.com/TankTopGorilla/Argent/releases/latest)**:
 
-1. Download `TPNA_V2-v0.6.0-win-x64.zip`.
+1. Download `Argent-v0.7.0-win-x64.zip`.
 2. Extract to any folder.
-3. Run `TPNA_V2.Desktop.exe` — no CAD software, license server, or internet connection required.
+3. Run `Argent.Desktop.exe` — no CAD software, license server, or internet connection required.
 
 ---
 
@@ -50,14 +50,15 @@ All profiles are supported in both **STEP** and **IGES** formats:
   - Square-to-square, parallel miter-to-miter, and complementary cope/saddle shared cuts.
   - Section-legal axial roll optimization (`0°/180°` for rectangular/open profiles, `0°/90°/180°/270°` for square tubes, and `0°–359°` cyclic roll discovery for coped round pipes).
   - Common-cut-aware cross-bar compaction: rescues unplaced parts, eliminates trailing bars, and downsizes bars onto shorter stock lengths from finite racks.
-- **Shop-Floor Allowances & Stock Rack:**
+- **Shop-Floor Allowances, Clamp Tail Recovery & Stock Rack:**
   - Categorized multi-length, multi-material stock rack with reusable remnant tracking and return-to-rack workflow.
   - Configurable inter-part gap, kerf, start clearance, stock **head-trim allowance** (`HeadTrimMm + KerfMm`), and right clamp deadzone.
+  - Optional **Clamp Tail Recovery** (`--clamp-tail-recovery`): reclaims the chuck deadzone by placing geometry-verified clean-end square parts flush at the bar end, with explicit operator alerts and non-occluding clamp overlays across 2D, 3D, and shop reports.
 - **3D Preview & CAM-Ready Exports:**
   - Interactive dark-themed 3D stock preview with per-part focus, shared-cut markers, and color-by-part mode.
   - Per-stock STEP export with configurable CAM frame conventions (`+X` start, `+X` chuck end, `+Z` vertical) and pairwise 3D boolean interference verification (`0 mm³`).
   - Shop deliverables alongside every run: `plan.json`, `report.md`, `report.html`, `labels.html`, and `cutlist.csv`.
-- **Bilingual UI & CLI Automation:** Full **English / Turkish** desktop UI, plus CLI `nest`, `export`, `--head-trim`, and `--repair`.
+- **Bilingual UI & CLI Automation:** Full **English / Turkish** desktop UI, portable `.argent` job files (backwards-compatible with legacy `.tpna` files), plus CLI `nest`, `export`, `--head-trim`, `--clamp-tail-recovery`, and `--repair`.
 
 ---
 
@@ -69,26 +70,26 @@ All profiles are supported in both **STEP** and **IGES** formats:
 
 ### Build & Run Tests
 ```powershell
-dotnet build TPNA_V2.sln -c Release
-dotnet build src/TPNA_V2.Recognition.Worker -c Release
-dotnet test TPNA_V2.sln -c Release --no-build
+dotnet build Argent.sln -c Release
+dotnet build src/Argent.Recognition.Worker -c Release
+dotnet test Argent.sln -c Release --no-build
 ```
 
-> **Note:** `TPNA_V2.Recognition.Worker` is an isolated child process carrying its own `TPNA_V2.Geometry.dll` and OCCT natives. Always rebuild the worker project after modifying `TPNA_V2.Domain`, `TPNA_V2.Geometry`, or `TPNA_V2.Recognition.Isolation`.
+> **Note:** `Argent.Recognition.Worker` is an isolated child process carrying its own `Argent.Geometry.dll` and OCCT natives. Always rebuild the worker project after modifying `Argent.Domain`, `Argent.Geometry`, or `Argent.Recognition.Isolation`.
 
 ### Run Locally
 ```powershell
 # Desktop app (WPF)
-dotnet run --project src/TPNA_V2.Desktop -c Release
+dotnet run --project src/Argent.Desktop -c Release
 
 # CLI: nest a STEP folder with kerf, head trim, and common cuts
-dotnet run --project src/TPNA_V2.Cli -c Release -- nest `
+dotnet run --project src/Argent.Cli -c Release -- nest `
   --parts "TestFiles/40x40x4SquareTubeWorkbenchChasisParts/naming/STEP" `
   --stock 6000 --gap 3 --kerf 2 --head-trim 5 --common-cuts true `
   --out out/sq
 
 # CLI: export per-stock STEP files + 3D preview mesh
-dotnet run --project src/TPNA_V2.Cli -c Release -- export `
+dotnet run --project src/Argent.Cli -c Release -- export `
   --plan out/sq/plan.json --out out/sq --preview-mesh
 ```
 
@@ -104,19 +105,19 @@ Publishes the worker (`publish/worker/` with OCCT natives and third-party licens
 ## Architecture
 
 ```text
-src/TPNA_V2.Domain                  Pure C# domain: profiles, end-cut math, sequencing, compaction, validation
-src/TPNA_V2.Recognition.Isolation   IPC wire protocols, validation, isolated process host
-src/TPNA_V2.Geometry                OCCT 8.0.1 import, section & end measurement, 3D stock export
-src/TPNA_V2.Recognition.Worker      Out-of-process CAD worker (--request/--export)
-src/TPNA_V2.Application             Orchestration, reports (HTML/MD/CSV/labels), settings, stock rack
-src/TPNA_V2.Cli                     CLI host (nest, export, --repair, --head-trim)
-src/TPNA_V2.Desktop                 Zero-package WPF desktop app (Setup, Run, Results, 3D Preview, Export)
-tests/                              Domain, Isolation, CLI, Desktop, Import, Integration suites (1,136 tests)
+src/Argent.Domain                  Pure C# domain: profiles, end-cut math, sequencing, compaction, validation
+src/Argent.Recognition.Isolation   IPC wire protocols, validation, isolated process host
+src/Argent.Geometry                OCCT 8.0.1 import, section & end measurement, 3D stock export
+src/Argent.Recognition.Worker      Out-of-process CAD worker (--request/--export)
+src/Argent.Application             Orchestration, reports (HTML/MD/CSV/labels), settings, stock rack
+src/Argent.Cli                     CLI host (nest, export, --repair, --head-trim, --clamp-tail-recovery)
+src/Argent.Desktop                 Zero-package WPF desktop app (Setup, Run, Results, 3D Preview, Export)
+tests/                              Domain, Isolation, CLI, Desktop, Import, Integration suites (1,182 tests)
 ```
 
 ---
 
 ## License & Third-Party Notices
 
-TPNA_V2 is licensed under the **MIT License** — see [`LICENSE`](LICENSE).  
+Argent is licensed under the **MIT License** — see [`LICENSE`](LICENSE).  
 Third-party components — including **Open CASCADE Technology (OCCT 8.0.1, LGPL-2.1 + Open CASCADE Exception)** and **OcctSharp (MIT)** — are documented in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and bundled in every published package under `worker/licenses/`.

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Application logic shared by the CLI host and the desktop host.
+       Dependency rule: Domain + Recognition.Isolation only; no Geometry, no OCCT. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Argent.Application</RootNamespace>
+    <AssemblyName>Argent.Application</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Argent.Domain\Argent.Domain.csproj" />
+    <ProjectReference Include="..\Argent.Recognition.Isolation\Argent.Recognition.Isolation.csproj" />
+  </ItemGroup>
+</Project>

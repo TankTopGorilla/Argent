@@ -1,0 +1,190 @@
+<Window x:Class="Argent.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:Argent.Desktop.Localization"
+        xmlns:vm="clr-namespace:Argent.Desktop.ViewModels"
+        xmlns:views="clr-namespace:Argent.Desktop.Views"
+        Title="Argent"
+        Height="720"
+        Width="1120"
+        MinHeight="560"
+        MinWidth="900"
+        Background="{DynamicResource SurfaceBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- Merged here too, so the window chrome and the rail resolve their keys even
+                     when this window is shown without App.xaml (as the tests do). -->
+                <ResourceDictionary Source="/Argent.Desktop;component/Themes/Palette.xaml" />
+                <ResourceDictionary Source="/Argent.Desktop;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <DataTemplate DataType="{x:Type vm:SetupViewModel}">
+                <views:SetupView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:RunViewModel}">
+                <views:RunView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ResultsViewModel}">
+                <views:ResultsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:PreviewViewModel}">
+                <views:PreviewView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ExportViewModel}">
+                <views:ExportView />
+            </DataTemplate>
+
+            <Style x:Key="RailButton" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource RailTextBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="Padding" Value="12,9" />
+                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    Padding="{TemplateBinding Padding}"
+                                    CornerRadius="4">
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="Center" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+                <Style.Triggers>
+                    <!-- The rail is a set of flat items, so hover is the only feedback it can give;
+                         without it the nav looks like static text. -->
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource RailTextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="200" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Border Background="{StaticResource RailBrush}">
+            <Grid Margin="16,26,16,18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0">
+                    <TextBlock Text="Argent"
+                               Foreground="{StaticResource RailTextBrush}"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               Margin="12,0,0,2" />
+                    <StackPanel Orientation="Horizontal" Margin="12,0,0,26">
+                        <TextBlock Text="{Binding [App.Subtitle], Source={x:Static loc:Loc.Current}}"
+                                   Foreground="{StaticResource RailMutedBrush}"
+                                   FontSize="12" />
+                        <TextBlock Text=" · v0.6.0"
+                                   Foreground="{StaticResource RailMutedBrush}"
+                                   FontSize="11"
+                                   VerticalAlignment="Bottom" />
+                    </StackPanel>
+
+                    <Button Content="{Binding [Nav.Setup], Source={x:Static loc:Loc.Current}}"
+                            Command="{Binding ShowSetupCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSetupActive}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                        <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="{Binding [Nav.Results], Source={x:Static loc:Loc.Current}}"
+                            Command="{Binding ShowResultsCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsResultsActive}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                        <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="{Binding [Nav.Preview], Source={x:Static loc:Loc.Current}}"
+                            Command="{Binding ShowPreviewCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPreviewActive}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                        <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="{Binding [Nav.Export], Source={x:Static loc:Loc.Current}}"
+                            Command="{Binding ShowExportCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsExportActive}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                        <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </StackPanel>
+
+                <Button Grid.Row="1"
+                        Content="{Binding [Nav.LangToggle], Source={x:Static loc:Loc.Current}}"
+                        ToolTip="{Binding [Nav.LangToggleTooltip], Source={x:Static loc:Loc.Current}}"
+                        Command="{Binding ToggleLanguageCommand}"
+                        HorizontalAlignment="Left"
+                        Margin="6,8,0,0">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource RailButton}">
+                            <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource RailTextBrush}" />
+                            <Setter Property="HorizontalContentAlignment" Value="Center" />
+                            <Setter Property="Padding" Value="12,6" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="FontSize" Value="12" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </Grid>
+        </Border>
+
+        <ContentControl Grid.Column="1" Content="{Binding Current}" />
+    </Grid>
+</Window>

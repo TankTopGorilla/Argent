@@ -1,4 +1,4 @@
-# === TPNA_V2 — generated outputs, logs, and machine-specific state ===
+# === Argent — generated outputs, logs, and machine-specific state ===
 # Tracked on purpose: source (.cs/.csproj/.sln), tests, requirements and design
 # documents (docs/), and the approved CAD test fixtures (TestFiles/**/naming/
 # STEP+IGES and the PartTable cutting lists).
@@ -48,6 +48,9 @@ selftest/
 
 # Headless end-to-end smoke run output (<repo>/smoke/smoke.txt)
 smoke/
+
+# Promotional / explainer video pipeline and rendered outputs
+video/
 
 # Local agent plans and scratch notes
 .hermes/

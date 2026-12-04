@@ -1,19 +1,19 @@
 # Third-party notices
 
-TPNA_V2 itself is MIT-licensed (see `LICENSE`). This file records the
+Argent itself is MIT-licensed (see `LICENSE`). This file records the
 third-party components that the **OcctSharp branch** builds and distributes.
 
 ## CAD kernel and .NET binding
 
 | Component | Version | License | Role |
 |---|---|---|---|
-| [OcctSharp](https://github.com/yoi102/OcctSharp) | 8.0.1-preview.85 | MIT | Managed .NET wrapper used by `TPNA_V2.Geometry` |
+| [OcctSharp](https://github.com/yoi102/OcctSharp) | 8.0.1-preview.85 | MIT | Managed .NET wrapper used by `Argent.Geometry` |
 | [OcctSharp.Native](https://www.nuget.org/packages/OcctSharp.Native.win-x64) | 8.0.1-preview.85 | OCCT + bundled notices | Native OCCT 8.0.1 binaries and dependencies |
 | [Open CASCADE Technology](https://dev.opencascade.org/) | 8.0.1 | LGPL-2.1 with Open CASCADE Exception 1.0 | B-rep kernel (read/measure/boolean/STEP) |
 
 OCCT is linked as separate DLLs under `worker/occt/`; it is not statically
-linked into TPNA_V2 code. The OCCT exception permits linking this application
-without applying the LGPL to TPNA_V2's own source. Redistributors must keep
+linked into Argent code. The OCCT exception permits linking this application
+without applying the LGPL to Argent's own source. Redistributors must keep
 the OCCT licence and exception text with the binaries and must not prevent
 replacement of the OCCT DLLs.
 
@@ -28,7 +28,7 @@ is therefore self-describing; do not redistribute it without that directory.
 
 `Occt.NET` 7.9 (TianTeng) was used on `master` and is **not** referenced or
 shipped by this branch. Its package declared no licence and contained no
-notice files; the detailed record is in `docs/TPNA_V2_License_Inventory.md`.
+notice files; the detailed record is in `docs/Argent_License_Inventory.md`.
 The migration to OcctSharp exists so the project can be released without that
 unlicensed dependency.
 

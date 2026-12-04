@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Prototype host: cutting list + STEP folder in, nesting report out.
+       Dependency rule: no reference to Argent.Geometry — all native CAD work happens
+       in the isolated worker child process, exactly like the parent boundary does. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Argent.Cli</RootNamespace>
+    <AssemblyName>Argent.Cli</AssemblyName>
+    <Version>0.7.0</Version>
+    <AssemblyVersion>0.7.0.0</AssemblyVersion>
+    <FileVersion>0.7.0.0</FileVersion>
+    <Product>Argent</Product>
+    <Description>True-geometry tube and profile nesting</Description>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Argent.Application\Argent.Application.csproj" />
+    <ProjectReference Include="..\Argent.Domain\Argent.Domain.csproj" />
+    <ProjectReference Include="..\Argent.Recognition.Isolation\Argent.Recognition.Isolation.csproj" />
+  </ItemGroup>
+
+</Project>
