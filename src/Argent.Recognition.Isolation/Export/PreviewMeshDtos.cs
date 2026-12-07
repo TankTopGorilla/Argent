@@ -369,6 +369,13 @@ public static class PreviewMeshJson
             return PreviewMeshLoad.Unavailable("payload carries no mesh");
         }
 
+        if (!string.Equals(file.Kind, PreviewMeshFormat.Kind, StringComparison.Ordinal)
+            && !string.Equals(file.Kind, "tpna-preview-mesh", StringComparison.Ordinal))
+        {
+            return PreviewMeshLoad.Unavailable(
+                $"payload kind '{file.Kind}' is not '{PreviewMeshFormat.Kind}'");
+        }
+
         if (file.Schema != PreviewMeshFormat.Schema)
         {
             return PreviewMeshLoad.Unavailable(
@@ -378,6 +385,17 @@ public static class PreviewMeshJson
         if (!string.Equals(file.Axis, PreviewMeshFormat.Axis, StringComparison.Ordinal))
         {
             return PreviewMeshLoad.Unavailable($"payload axis '{file.Axis}' is not '{PreviewMeshFormat.Axis}'");
+        }
+
+        if (!string.Equals(file.Up, PreviewMeshFormat.Up, StringComparison.Ordinal))
+        {
+            return PreviewMeshLoad.Unavailable($"payload up '{file.Up}' is not '{PreviewMeshFormat.Up}'");
+        }
+
+        if (!string.Equals(file.Handedness, PreviewMeshFormat.Handedness, StringComparison.Ordinal))
+        {
+            return PreviewMeshLoad.Unavailable(
+                $"payload handedness '{file.Handedness}' is not '{PreviewMeshFormat.Handedness}'");
         }
 
         if (!string.Equals(file.Unit, PreviewMeshFormat.Unit, StringComparison.Ordinal))

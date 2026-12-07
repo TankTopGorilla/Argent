@@ -358,7 +358,8 @@ public static class SolidMeasurement
     /// ends then classify exactly as before with <c>ProfileKind = "UNMEASURED"</c>.</param>
     public static (EndObservation A, EndObservation B) AnalyzeEnds(
         Shape solid, (double X, double Y, double Z) axis, double tMin, double tMax,
-        IReadOnlyList<double>? sectionOuterWidths = null)
+        IReadOnlyList<double>? sectionOuterWidths = null,
+        SectionContour? referenceContour = null)
     {
         double span = tMax - tMin;
         var facesA = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)>();
@@ -440,9 +441,126 @@ public static class SolidMeasurement
 
         Phase2ADiag.Count("ends.faces", endFaces);
         Phase2ADiag.Count("ends.nearEndFacesTried", endCandidates);
+        facesA = FilterInteriorFeaturesFromEnd(solid, facesA, axis, tMin, tMax, isLeftEnd: true, referenceContour);
+        facesB = FilterInteriorFeaturesFromEnd(solid, facesB, axis, tMin, tMax, isLeftEnd: false, referenceContour);
         double[]? outerRadii = ToSupportRadii(sectionOuterWidths);
         return (ClassifyEnd(solid, facesA, axis, outerRadii, tMin, isLeftEnd: true),
                 ClassifyEnd(solid, facesB, axis, outerRadii, tMax, isLeftEnd: false));
+    }
+
+    private static List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)>
+        FilterInteriorFeaturesFromEnd(
+            Shape solid,
+            List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)> faces,
+            (double X, double Y, double Z) axis,
+            double tMin,
+            double tMax,
+            bool isLeftEnd,
+            SectionContour? referenceContour)
+    {
+        if (faces.Count <= 1)
+            return faces;
+
+        const double frontierTolMm = 0.5;
+        double span = tMax - tMin;
+        if (!double.IsFinite(span) || span <= frontierTolMm * 2)
+            return faces;
+
+        var intervals = new (double Min, double Max)[faces.Count];
+        for (int i = 0; i < faces.Count; i++)
+        {
+            if (faces[i].Face is not Shape faceShape
+                || !TryFaceAxialInterval(faceShape, axis, out double fMin, out double fMax))
+            {
+                return faces;
+            }
+
+            intervals[i] = (fMin, fMax);
+        }
+
+        var inFrontier = new bool[faces.Count];
+        int frontierCount = 0;
+        double frontierRawEdge = isLeftEnd ? tMin : tMax;
+        double frontierLimit = isLeftEnd ? tMin + frontierTolMm : tMax - frontierTolMm;
+
+        bool grew;
+        do
+        {
+            grew = false;
+            for (int i = 0; i < faces.Count; i++)
+            {
+                if (inFrontier[i])
+                    continue;
+
+                bool touches = isLeftEnd
+                    ? intervals[i].Min <= frontierLimit
+                    : intervals[i].Max >= frontierLimit;
+                if (!touches)
+                    continue;
+
+                inFrontier[i] = true;
+                frontierCount++;
+                grew = true;
+
+                if (isLeftEnd)
+                {
+                    if (intervals[i].Max > frontierRawEdge)
+                    {
+                        frontierRawEdge = intervals[i].Max;
+                        frontierLimit = frontierRawEdge + frontierTolMm;
+                    }
+                }
+                else
+                {
+                    if (intervals[i].Min < frontierRawEdge)
+                    {
+                        frontierRawEdge = intervals[i].Min;
+                        frontierLimit = frontierRawEdge - frontierTolMm;
+                    }
+                }
+            }
+        }
+        while (grew);
+
+        if (frontierCount == 0 || frontierCount == faces.Count)
+            return faces;
+
+        double nearestExtraEdge = isLeftEnd ? double.PositiveInfinity : double.NegativeInfinity;
+        for (int i = 0; i < faces.Count; i++)
+        {
+            if (inFrontier[i])
+                continue;
+
+            if (isLeftEnd)
+                nearestExtraEdge = Math.Min(nearestExtraEdge, intervals[i].Min);
+            else
+                nearestExtraEdge = Math.Max(nearestExtraEdge, intervals[i].Max);
+        }
+
+        double gap = isLeftEnd
+            ? nearestExtraEdge - frontierRawEdge
+            : frontierRawEdge - nearestExtraEdge;
+        if (!double.IsFinite(gap) || gap <= frontierTolMm)
+            return faces;
+
+        double probeT = isLeftEnd
+            ? frontierRawEdge + Math.Min(1.0, 0.5 * gap)
+            : frontierRawEdge - Math.Min(1.0, 0.5 * gap);
+
+        if (!TryResolveReferenceSection(solid, axis, tMin, span, referenceContour, out SectionSignature refSig))
+            return faces;
+
+        if (!IsEndSectionIntact(solid, axis, probeT, refSig))
+            return faces;
+
+        var filtered = new List<((double X, double Y, double Z) Normal, double AngleDeg, double Area, bool Planar, double Residual, (double X, double Y, double Z) Centroid, double OffsetMm, Shape? Face)>(frontierCount);
+        for (int i = 0; i < faces.Count; i++)
+        {
+            if (inFrontier[i])
+                filtered.Add(faces[i]);
+        }
+
+        return filtered;
     }
 
     /// <summary>
@@ -463,7 +581,8 @@ public static class SolidMeasurement
         double tMin,
         double tMax,
         EndObservation? endA,
-        EndObservation? endB)
+        EndObservation? endB,
+        SectionContour? referenceContour = null)
     {
         if (!double.IsFinite(tMin) || !double.IsFinite(tMax) || tMax <= tMin)
             return (null, null);
@@ -511,20 +630,20 @@ public static class SolidMeasurement
 
             if (anyFeature && (leftClean > endTolMm || rightClean > endTolMm))
             {
-                if (!TryMeasureReferenceSection(solid, axis, tMin, span, out int refLoops, out double refArea))
+                if (!TryResolveReferenceSection(solid, axis, tMin, span, referenceContour, out SectionSignature refSig))
                     return (null, null);
 
-                if (leftClean > endTolMm && leftClean < span - endTolMm)
+                if (leftClean > endTolMm)
                 {
                     double probeT = tMin + Math.Min(1.0, 0.25 * leftClean);
-                    if (!IsEndSectionIntact(solid, axis, probeT, refLoops, refArea))
+                    if (!IsEndSectionIntact(solid, axis, probeT, refSig))
                         leftClean = 0.0;
                 }
 
-                if (rightClean > endTolMm && rightClean < span - endTolMm)
+                if (rightClean > endTolMm)
                 {
                     double probeT = tMax - Math.Min(1.0, 0.25 * rightClean);
-                    if (!IsEndSectionIntact(solid, axis, probeT, refLoops, refArea))
+                    if (!IsEndSectionIntact(solid, axis, probeT, refSig))
                         rightClean = 0.0;
                 }
             }
@@ -559,11 +678,11 @@ public static class SolidMeasurement
             if (t > fMax) fMax = t;
         }
 
-        var pts = new List<(double X, double Y, double Z)>(12);
+        var pts = new List<(double X, double Y, double Z)>(36);
         foreach (Shape edge in face.GetSubShapes(ShapeKind.Edge))
         {
             pts.Clear();
-            EdgeSamples(edge, 8, pts);
+            EdgeSamples(edge, 32, pts);
             foreach (var p in pts)
             {
                 double t = p.X * axis.X + p.Y * axis.Y + p.Z * axis.Z;
@@ -625,35 +744,50 @@ public static class SolidMeasurement
                && Math.Abs(planeNormal.X * axis.X + planeNormal.Y * axis.Y + planeNormal.Z * axis.Z) <= lateralAxisDotLimit;
     }
 
+    private readonly record struct SectionSignature(
+        int Loops,
+        double NetAreaMm2,
+        double TotalPerimeterMm,
+        double SpanUMm,
+        double SpanVMm);
+
+    private static bool TryResolveReferenceSection(
+        Shape solid,
+        (double X, double Y, double Z) axis,
+        double tMin,
+        double span,
+        SectionContour? referenceContour,
+        out SectionSignature signature)
+    {
+        if (referenceContour is not null && TryBuildSectionSignature(referenceContour, out signature))
+            return true;
+
+        return TryMeasureReferenceSection(solid, axis, tMin, span, out signature);
+    }
+
     private static bool TryMeasureReferenceSection(
         Shape solid,
         (double X, double Y, double Z) axis,
         double tMin,
         double span,
-        out int refLoops,
-        out double refArea)
+        out SectionSignature signature)
     {
-        refLoops = 0;
-        refArea = 0;
+        signature = default;
         bool found = false;
 
         foreach (double frac in new[] { 0.5, 0.4, 0.6, 0.3, 0.7 })
         {
             if (!ContourSectionReader.TryRead(solid, axis, tMin + frac * span, out SectionContour? contour, out _)
-                || contour is null || contour.Loops.IsDefaultOrEmpty)
+                || contour is null
+                || !TryBuildSectionSignature(contour, out SectionSignature candidate))
             {
                 continue;
             }
 
-            double area = NetSectionArea(contour);
-            if (!double.IsFinite(area) || area <= 0)
-                continue;
-
-            if (!found || area > refArea)
+            if (!found || candidate.NetAreaMm2 > signature.NetAreaMm2)
             {
                 found = true;
-                refLoops = contour.Loops.Length;
-                refArea = area;
+                signature = candidate;
             }
         }
 
@@ -664,35 +798,87 @@ public static class SolidMeasurement
         Shape solid,
         (double X, double Y, double Z) axis,
         double probeT,
-        int refLoops,
-        double refArea)
+        in SectionSignature reference)
     {
         if (!ContourSectionReader.TryRead(solid, axis, probeT, out SectionContour? probe, out _)
-            || probe is null || probe.Loops.IsDefaultOrEmpty)
+            || probe is null
+            || !TryBuildSectionSignature(probe, out SectionSignature probeSig))
         {
             return false;
         }
 
-        if (probe.Loops.Length != refLoops)
+        if (probeSig.Loops != reference.Loops)
             return false;
 
-        double probeArea = NetSectionArea(probe);
-        if (!double.IsFinite(probeArea) || probeArea <= 0)
+        double areaTol = Math.Max(0.5, reference.NetAreaMm2 * 0.005);
+        if (Math.Abs(probeSig.NetAreaMm2 - reference.NetAreaMm2) > areaTol)
             return false;
 
-        return probeArea >= refArea * 0.99;
+        // Narrow longitudinal slits/notches on open profiles can remove <1% area while adding
+        // perimeter or trimming outer U/V extents.
+        double perimTol = Math.Max(0.5, reference.TotalPerimeterMm * 0.005);
+        if (Math.Abs(probeSig.TotalPerimeterMm - reference.TotalPerimeterMm) > perimTol)
+            return false;
+
+        if (Math.Abs(probeSig.SpanUMm - reference.SpanUMm) > 0.3
+            || Math.Abs(probeSig.SpanVMm - reference.SpanVMm) > 0.3)
+        {
+            return false;
+        }
+
+        return true;
     }
 
-    private static double NetSectionArea(SectionContour contour)
+    private static bool TryBuildSectionSignature(SectionContour contour, out SectionSignature signature)
     {
+        signature = default;
+        if (contour.Loops.IsDefaultOrEmpty)
+            return false;
+
         double area = 0;
+        double perimeter = 0;
+        double minU = double.PositiveInfinity, maxU = double.NegativeInfinity;
+        double minV = double.PositiveInfinity, maxV = double.NegativeInfinity;
+
         foreach (ContourLoop loop in contour.Loops)
         {
+            if (loop.Points.IsDefaultOrEmpty || loop.Points.Length < 3)
+                return false;
+
             double a = Math.Abs(SectionContourMath.SignedArea(loop));
             area += loop.IsOuter ? a : -a;
+
+            ImmutableArray<(double U, double V)> pts = loop.Points;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                var p = pts[i];
+                var q = pts[(i + 1) % pts.Length];
+                double du = q.U - p.U;
+                double dv = q.V - p.V;
+                perimeter += Math.Sqrt(du * du + dv * dv);
+
+                if (p.U < minU) minU = p.U;
+                if (p.U > maxU) maxU = p.U;
+                if (p.V < minV) minV = p.V;
+                if (p.V > maxV) maxV = p.V;
+            }
         }
 
-        return area;
+        if (!double.IsFinite(area) || area <= 0
+            || !double.IsFinite(perimeter) || perimeter <= 0
+            || !double.IsFinite(minU) || !double.IsFinite(maxU)
+            || !double.IsFinite(minV) || !double.IsFinite(maxV))
+        {
+            return false;
+        }
+
+        signature = new SectionSignature(
+            contour.Loops.Length,
+            area,
+            perimeter,
+            maxU - minU,
+            maxV - minV);
+        return true;
     }
 
     /// <summary>
@@ -991,7 +1177,10 @@ public static class SolidMeasurement
                 "no planar cut face; residuals: " + string.Join("/", faces.Select(f => f.Residual.ToString("E2"))));
         }
 
-        // cluster planar normals (0.5 degrees)
+        // cluster planar faces by BOTH normal direction (0.5 degrees) AND signed plane offset (0.5 mm)
+        // so parallel stepped/notched end planes never collapse into a single SQUARE or MITER cluster.
+        const double planeOffsetTolMm = 0.5;
+        double cosHalfDeg = Math.Cos(0.5 * Math.PI / 180);
         var clusters = new List<(double X, double Y, double Z)>();
         var clusterAreas = new List<double>();
         // The plane of each cluster is carried separately from its angle key. The angle keeps
@@ -1008,11 +1197,20 @@ public static class SolidMeasurement
             double bestDot = 0;
             for (int i = 0; i < clusters.Count; i++)
             {
-                double d = Math.Abs(f.Normal.X * clusters[i].X + f.Normal.Y * clusters[i].Y + f.Normal.Z * clusters[i].Z);
+                var cp = clusterPlanes[i];
+                double signedDot = f.Normal.X * cp.Normal.X + f.Normal.Y * cp.Normal.Y + f.Normal.Z * cp.Normal.Z;
+                double d = Math.Abs(signedDot);
+                if (d < cosHalfDeg)
+                    continue;
+
+                double alignedOffset = signedDot >= 0 ? f.OffsetMm : -f.OffsetMm;
+                if (Math.Abs(alignedOffset - cp.OffsetMm) > planeOffsetTolMm)
+                    continue;
+
                 if (d > bestDot) { bestDot = d; best = i; }
             }
 
-            if (best < 0 || bestDot < Math.Cos(0.5 * Math.PI / 180))
+            if (best < 0)
             {
                 clusters.Add(f.Normal);
                 clusterAreas.Add(f.Area);
@@ -1410,6 +1608,11 @@ public static class SolidMeasurement
             if (len < 1e-12) break;
             v = (wx / len, wy / len, wz / len);
         }
+
+        // Canonical sign matching DetectAxis and ParametricSectionReader so Recognition and Export
+        // always agree on the stock +X direction for round pipes and arbitrarily oriented parts.
+        if (v.X < -1e-9 || (Math.Abs(v.X) <= 1e-9 && (v.Y < -1e-9 || (Math.Abs(v.Y) <= 1e-9 && v.Z < 0))))
+            v = (-v.X, -v.Y, -v.Z);
 
         return v;
     }

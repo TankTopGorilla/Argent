@@ -238,4 +238,45 @@ public sealed class Gap5ShapeTests : IDisposable
         Assert.Equal(ContourSectionReader.ContourRefusal.MultiInterval, refusal);
         Assert.Contains("multi-interval section: 3 loops", reason, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Square_tube_with_interior_hole_in_outer_25_percent_keeps_square_end_and_clamps_clean_span()
+    {
+        RecognitionOutcome outcome = Recognize(Step("sq40-endzone-hole", Gap5Solids.SquareTubeWithEndZoneHole()));
+
+        Assert.Equal(RecognitionStatus.Observed, outcome.Observation.Status);
+        Assert.NotNull(outcome.Definition);
+        ImportedPartDefinition def = outcome.Definition!;
+
+        // Both physical ends are square — the D8 hole at z=30 mm must NOT turn the end into COMPLEX.
+        Assert.IsType<SquareEndCut>(def.LeftEnd);
+        Assert.IsType<SquareEndCut>(def.RightEnd);
+        Assert.NotNull(def.LeftEndCleanSpanMm);
+        Assert.NotNull(def.RightEndCleanSpanMm);
+
+        // One end is ~26 mm from the D8 hole edge (30 - 4), the opposite end is ~166 mm (200 - 34).
+        double shortSpan = Math.Min(def.LeftEndCleanSpanMm!.Value, def.RightEndCleanSpanMm!.Value);
+        double longSpan = Math.Max(def.LeftEndCleanSpanMm!.Value, def.RightEndCleanSpanMm!.Value);
+        Assert.InRange(shortSpan, 24.0, 27.5);
+        Assert.InRange(longSpan, 164.0, 167.5);
+    }
+
+    [Fact]
+    public void Square_tube_with_parallel_stepped_end_is_classified_as_complex_not_square()
+    {
+        RecognitionOutcome outcome = Recognize(Step("sq40-stepped-end", Gap5Solids.SteppedEndSquareTube()));
+
+        Assert.Equal(RecognitionStatus.Observed, outcome.Observation.Status);
+        Assert.NotNull(outcome.Definition);
+        ImportedPartDefinition def = outcome.Definition!;
+
+        EndCut[] ends = { def.LeftEnd, def.RightEnd };
+        Assert.Equal(1, ends.Count(e => e is SquareEndCut));
+        Assert.Equal(1, ends.Count(e => e is ComplexEndCut));
+
+        double steppedCleanSpan = def.LeftEnd is ComplexEndCut
+            ? def.LeftEndCleanSpanMm!.Value
+            : def.RightEndCleanSpanMm!.Value;
+        Assert.Equal(0.0, steppedCleanSpan, 6);
+    }
 }

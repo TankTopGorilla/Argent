@@ -291,4 +291,41 @@ public class OpenSectionProtocolTests
         Assert.Equal(5.000m, dims.WebThicknessMm);
         Assert.Equal(8.000m, dims.FlangeThicknessMm);
     }
+
+    [Fact]
+    public void A_non_observed_result_carrying_an_open_section_is_a_violation()
+    {
+        var response = new RecognitionResponse(
+            RecognitionProtocol.ProtocolVersion,
+            "corr-open-incoh",
+            new[]
+            {
+                new PartRecognitionResult(
+                    "U/P1#1", "Part", "/parts/open.step",
+                    RecognitionStatus.MeasurementFailed.ToString(),
+                    "failed", "STEP", null,
+                    null, null, null, false, Array.Empty<string>())
+                {
+                    OpenSection = Channel(),
+                },
+            });
+
+        ProtocolValidationResult v = ResponseValidator.Validate(
+            Encode(response), "corr-open-incoh", new[] { "U/P1#1" });
+
+        Assert.False(v.IsSuccess);
+        Assert.Contains(v.Failures, f => f.Code == ProtocolViolationCode.IncoherentStatusPayload);
+    }
+
+    [Fact]
+    public void An_identity_leak_in_open_section_family_is_rejected()
+    {
+        OpenSectionWireDto leaked = Channel() with { Family = RecognitionProtocol.CanonicalFormPrefix + "U80x45" };
+
+        ProtocolValidationResult v = ResponseValidator.Validate(
+            ResponseWith("U/P1#1", open: leaked), "corr-open", new[] { "U/P1#1" });
+
+        Assert.False(v.IsSuccess);
+        Assert.Contains(v.Failures, f => f.Code == ProtocolViolationCode.IdentityOnWire);
+    }
 }

@@ -1,6 +1,3 @@
-using System.Diagnostics;
-using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using Argent.Recognition.Isolation.Protocol;
 
@@ -30,9 +27,6 @@ public sealed class AssemblySplitOptions
 /// </summary>
 public sealed class IsolatedAssemblySplitter
 {
-    private const int DrainChunkBytes = 4096;
-    private const int StderrRetentionChars = 4096;
-
     private readonly AssemblySplitOptions options;
 
     public IsolatedAssemblySplitter(AssemblySplitOptions options)
@@ -119,7 +113,7 @@ public sealed class IsolatedAssemblySplitter
         finally
         {
             if (!state.WorkerMayBeAlive)
-                TryDeleteDirectory(tempDir);
+                IsolatedProcessRunner.TryDeleteDirectory(tempDir);
         }
     }
 
@@ -138,68 +132,37 @@ public sealed class IsolatedAssemblySplitter
             Parts: Array.Empty<SplitPartDto>(),
             FailureReason: reason);
 
-        var stderr = new BoundedTail(StderrRetentionChars);
-
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = options.WorkerPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        startInfo.ArgumentList.Add("--split-assembly");
-        startInfo.ArgumentList.Add(requestPath);
-        startInfo.ArgumentList.Add("--response");
-        startInfo.ArgumentList.Add(responsePath);
-
-        using var process = new Process { StartInfo = startInfo };
-        try
-        {
-            if (!process.Start())
-                return Failed("assembly split worker did not start (Process.Start returned false)");
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            return Failed($"assembly split worker could not be started: {ex.GetType().Name}: {ex.Message}");
-        }
-
-        Task drainOut = DrainAsync(process.StandardOutput.BaseStream, sink: null);
-        Task drainErr = DrainAsync(process.StandardError.BaseStream, stderr);
-
-        bool timedOut = false, cancelled = false, terminationConfirmed = false;
-        using (var timeoutCts = new CancellationTokenSource(options.Timeout))
-        using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token))
-        {
-            try
-            {
-                await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled = cancellationToken.IsCancellationRequested;
-                timedOut = !cancelled;
-                terminationConfirmed = AttemptTerminate(process);
-            }
-        }
-
-        await Task.WhenAny(Task.WhenAll(drainOut, drainErr), Task.Delay(options.ShutdownBudget))
+        IsolatedProcessResult run = await IsolatedProcessRunner.RunAsync(
+                options.WorkerPath,
+                ["--split-assembly", requestPath, "--response", responsePath],
+                options.Timeout,
+                options.ShutdownBudget,
+                cancellationToken)
             .ConfigureAwait(false);
 
-        if (timedOut || cancelled)
+        if (run.Kind == IsolatedProcessOutcomeKind.StartFailed)
         {
-            string termination = terminationConfirmed
+            string reason = run.StartFailureDetail is null
+                ? "assembly split worker did not start (Process.Start returned false)"
+                : $"assembly split worker could not be started: {run.StartFailureDetail}";
+            return Failed(reason);
+        }
+
+        if (run.Kind is IsolatedProcessOutcomeKind.TimedOut or IsolatedProcessOutcomeKind.Cancelled)
+        {
+            bool timedOut = run.Kind == IsolatedProcessOutcomeKind.TimedOut;
+            string termination = run.TerminationConfirmed
                 ? "process tree termination confirmed within the shutdown budget"
                 : FormattableString.Invariant(
                     $"termination NOT CONFIRMED within {options.ShutdownBudget.TotalSeconds:F1}s — the worker may still be alive; request files retained at {Path.GetDirectoryName(responsePath)!}");
-            state.WorkerMayBeAlive = !terminationConfirmed;
+            state.WorkerMayBeAlive = run.WorkerMayBeAlive;
             string reason = (timedOut
                                 ? FormattableString.Invariant($"assembly split worker exceeded the {options.Timeout.TotalSeconds:F0}s timeout")
                                 : "assembly split was cancelled by the caller") + "; " + termination;
-            return Failed(reason + Diagnostic(stderr));
+            return Failed(reason + run.FormatDiagnostic());
         }
 
-        int exitCode = process.ExitCode;
+        int exitCode = run.ExitCode;
         if (!File.Exists(responsePath))
         {
             string detail = exitCode switch
@@ -208,7 +171,7 @@ public sealed class IsolatedAssemblySplitter
                 2 => "assembly split worker rejected the request (exit 2); no response written",
                 _ => FormattableString.Invariant($"assembly split worker exited abnormally (exit code {exitCode}) before writing a response"),
             };
-            return Failed(detail + Diagnostic(stderr));
+            return Failed(detail + run.FormatDiagnostic());
         }
 
         long length;
@@ -306,47 +269,6 @@ public sealed class IsolatedAssemblySplitter
         return null;
     }
 
-    private bool AttemptTerminate(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-        }
-        catch (InvalidOperationException)
-        {
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-        }
-
-        try
-        {
-            return process.WaitForExit(Math.Max(1, (int)options.ShutdownBudget.TotalMilliseconds));
-        }
-        catch (InvalidOperationException)
-        {
-            return true;
-        }
-    }
-
-    private static async Task DrainAsync(Stream stream, BoundedTail? sink)
-    {
-        byte[] buffer = new byte[DrainChunkBytes];
-        try
-        {
-            int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length)).ConfigureAwait(false)) > 0)
-                sink?.AppendChunk(Encoding.UTF8.GetString(buffer, 0, read));
-        }
-        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or IOException)
-        {
-        }
-    }
-
-    private static string Diagnostic(BoundedTail stderr) =>
-        stderr.Snapshot() is { Length: > 0 } text ? " | worker output: " + text : string.Empty;
-
     private static long? FileLength(string path)
     {
         try
@@ -378,57 +300,8 @@ public sealed class IsolatedAssemblySplitter
         }
     }
 
-    private static void TryDeleteDirectory(string path)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-                return;
-            }
-            catch (Exception ex) when (attempt < 2 && (ex is IOException or UnauthorizedAccessException))
-            {
-                Thread.Sleep(50);
-            }
-            catch (Exception)
-            {
-                return;
-            }
-        }
-    }
-
     private sealed class ExchangeState
     {
         public bool WorkerMayBeAlive { get; set; }
-    }
-
-    private sealed class BoundedTail
-    {
-        private readonly object gate = new();
-        private readonly int limit;
-        private string tail = string.Empty;
-        private long totalChars;
-
-        public BoundedTail(int limit) => this.limit = limit;
-
-        public void AppendChunk(string chunk)
-        {
-            lock (gate)
-            {
-                totalChars += chunk.Length;
-                tail += chunk;
-                if (tail.Length > limit) tail = tail[^limit..];
-            }
-        }
-
-        public string? Snapshot()
-        {
-            lock (gate)
-            {
-                if (totalChars == 0) return null;
-                return totalChars <= tail.Length ? tail.Trim() : $"… {tail.Trim()} ({totalChars} chars total)";
-            }
-        }
     }
 }

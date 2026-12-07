@@ -188,7 +188,8 @@ public static class PartRecognizer
                     ContourAttempt attempt = TryContourSection(
                         shape, path, format, evidence, out ParametricSection? contoured,
                         out string? contourReason, out int contourLoops,
-                        out PartObservation? openMeasurement);
+                        out PartObservation? openMeasurement,
+                        out SectionContour? referenceContour);
 
                     Phase2ADiag.Leaf("m.ContourSectionReader", tStage);
 
@@ -207,7 +208,8 @@ public static class PartRecognizer
                         return ObserveParametric(
                             path, format, shape, contoured, evidence, phase,
                             sectionSource: SectionSourceContour, censusReason: parametricReason,
-                            contourLoopCount: contourLoops);
+                            contourLoopCount: contourLoops,
+                            referenceContour: referenceContour);
                     }
 
                     if (attempt == ContourAttempt.Verdict)
@@ -431,7 +433,8 @@ public static class PartRecognizer
         System.Diagnostics.Stopwatch phase,
         string sectionSource = SectionSourceParametric,
         string? censusReason = null,
-        int contourLoopCount = 0)
+        int contourLoopCount = 0,
+        SectionContour? referenceContour = null)
     {
         var axis = parametric.Axis;
         bool fromContour = sectionSource == SectionSourceContour;
@@ -448,7 +451,7 @@ public static class PartRecognizer
         tStage = Phase2ADiag.Ts();
         // Parametric path: the section contour comes from the analytic face profile, so the end
         // profiles are solved against THAT contour (never a re-derived one).
-        var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax, parametric.OuterWidthsMm);
+        var (endA, endB) = SolidMeasurement.AnalyzeEnds(shape, axis, tMin, tMax, parametric.OuterWidthsMm, referenceContour);
         Phase2ADiag.Leaf("m.AnalyzeEnds", tStage);
         Console.Error.WriteLine($"[phase] ends done {phase.ElapsedMilliseconds}ms");
 
@@ -516,7 +519,7 @@ public static class PartRecognizer
             StationMm: tMin + 0.5 * span);
 
         var (leftCleanSpanMm, rightCleanSpanMm) = SolidMeasurement.MeasureEndCleanSpans(
-            shape, axis, tMin, tMax, endA, endB);
+            shape, axis, tMin, tMax, endA, endB, referenceContour);
         evidence.Add($"cleanEndSpans: A={FormatCleanSpan(leftCleanSpanMm)} B={FormatCleanSpan(rightCleanSpanMm)}");
 
         GC.KeepAlive(shape);
@@ -610,12 +613,14 @@ public static class PartRecognizer
         out ParametricSection? section,
         out string? reason,
         out int contourLoopCount,
-        out PartObservation? openMeasurement)
+        out PartObservation? openMeasurement,
+        out SectionContour? referenceContour)
     {
         section = null;
         reason = null;
         contourLoopCount = 0;
         openMeasurement = null;
+        referenceContour = null;
 
         // The census refused, so there is no axis to inherit: detect one. DetectAxis is the same
         // vote every other path uses, so the stations below mean the same thing they always do.
@@ -672,6 +677,7 @@ public static class PartRecognizer
             }
 
             section = mid.Section;
+            referenceContour = mid.Contour;
             return ContourAttempt.Classified;
         }
 
@@ -716,6 +722,7 @@ public static class PartRecognizer
                         $"section there) lowVsHighDeviation={agreement:F4}mm");
                     contourLoopCount = low.Loops;
                     section = low.Section;
+                    referenceContour = low.Contour;
                     return ContourAttempt.Classified;
                 }
 
@@ -869,7 +876,7 @@ public static class PartRecognizer
                     try
                     {
                         var (measuredA, measuredB) = SolidMeasurement.AnalyzeEnds(
-                            shape, axis, tMin, tMax, endOuterWidths);
+                            shape, axis, tMin, tMax, endOuterWidths, mid.Contour);
                         if (hasFacing && openProfile.Family == ContourSectionReader.FamilyIBeam)
                         {
                             measuredA = CanonicalizeEndProfile(measuredA, thinAngleDeg);
@@ -902,7 +909,7 @@ public static class PartRecognizer
                             mid.Contour!.Loops[0].Points.Select(p => (X: p.U, Y: p.V)));
 
                     var (openLeftCleanMm, openRightCleanMm) = SolidMeasurement.MeasureEndCleanSpans(
-                        shape, axis, tMin, tMax, openEnds.EndA, openEnds.EndB);
+                        shape, axis, tMin, tMax, openEnds.EndA, openEnds.EndB, mid.Contour);
                     evidence.Add($"cleanEndSpans: A={FormatCleanSpan(openLeftCleanMm)} B={FormatCleanSpan(openRightCleanMm)}");
 
                     openMeasurement = new PartObservation(
@@ -1198,31 +1205,6 @@ public static class PartRecognizer
         && high == ContourSectionReader.ContourRefusal.NoBore;
 
     /// <summary>
-    /// Support widths, or false when the section geometry cannot produce them.
-    ///
-    /// <para><b>Why this is not just a try/catch around <see cref="SectionContourMath.SupportWidths"/>.</b>
-    /// That helper casts a ray from the loop's AREA CENTROID, which is only guaranteed to be inside the
-    /// material for a section whose centroid lies within the ring. A closed tube satisfies it; a concave
-    /// open profile does NOT — an L110x110x9 angle's centroid lands in the notch, outside the steel, and
-    /// the ray finds no boundary. Failing there is CORRECT for the helper and meaningless for the part,
-    /// so the open path treats the profile as optional evidence rather than a precondition.</para>
-    /// </summary>
-    private static bool TrySafeSupportWidths(ContourLoop loop, out double[] widths)
-    {
-        try
-        {
-            widths = SectionContourMath.SupportWidths(loop, EndProfileBuilder.Samples);
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            // A centroid-ray failure is a statement about this section's shape, not about the part.
-            widths = Array.Empty<double>();
-            return false;
-        }
-    }
-
-    /// <summary>
     /// Cuts <paramref name="shape"/> at one station and classifies the resulting section. Never
     /// throws for a verdict: a reader exception is folded into the reason (a
     /// <see cref="NativeEnvironmentException"/> escapes untouched — it is a statement about the
@@ -1375,8 +1357,8 @@ public static class PartRecognizer
     private static string EndProfileEvidence(EndObservation end)
     {
         string plane = $"n=({end.PlaneNormalX:F6},{end.PlaneNormalY:F6},{end.PlaneNormalZ:F6}) d={end.PlaneOffsetMm:F4}";
-        if (end.ProfileKind == "PLANAR" && !end.ProfileMm.IsDefaultOrEmpty)
-            return $"PLANAR samples={end.ProfileMm.Length} min={end.ProfileMm.Min():F4} max={end.ProfileMm.Max():F4} {plane}";
+        if ((end.ProfileKind == "PLANAR" || end.ProfileKind == "BOUNDARY") && !end.ProfileMm.IsDefaultOrEmpty)
+            return $"{end.ProfileKind} samples={end.ProfileMm.Length} min={end.ProfileMm.Min():F4} max={end.ProfileMm.Max():F4} {plane}";
         return $"{end.ProfileKind} {plane}";
     }
 

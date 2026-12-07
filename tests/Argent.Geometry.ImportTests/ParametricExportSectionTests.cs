@@ -156,6 +156,18 @@ public class ParametricExportSectionTests
     }
 
     [Fact]
+    public void A_round_pipe_with_an_inverted_axis_fails_by_name()
+    {
+        ParametricExportSectionResult result = PartExporter.SectionFromParametric(
+            Section("RoundPipe", 32, 32, 2, 2, AxisY, outer: null),
+            axis: (0, -1, 0), stationMm: 5.0);
+
+        Assert.Null(result.Section);
+        Assert.Contains("disagrees with the measured axis", result.Failure);
+        Assert.False(result.IsRayFallback);
+    }
+
+    [Fact]
     public void A_family_without_an_export_convention_fails_by_name()
     {
         ParametricExportSectionResult result = PartExporter.SectionFromParametric(

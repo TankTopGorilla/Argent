@@ -132,4 +132,29 @@ public class ExportValidatorFileTests : IDisposable
         Assert.Contains(ExportValidator.Validate(negativeOverlap),
             v => v.Contains("allowed overlap", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void PreviewMeshJson_validates_kind_up_and_handedness_while_accepting_legacy_kind()
+    {
+        var body = new PreviewBodyMesh(
+            "A#1", "A", 0, 0, 100,
+            new[] { 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0 },
+            new[] { 0, 1, 2 });
+        PreviewMeshFile valid = PreviewMeshFile.Create(
+            new PreviewStockMesh("JOB", 1, "JOB_001.step", 6000, new[] { body }));
+
+        Assert.True(PreviewMeshJson.Parse(PreviewMeshJson.Serialize(valid)).IsAvailable);
+
+        PreviewMeshFile legacyKind = valid with { Kind = "tpna-preview-mesh" };
+        Assert.True(PreviewMeshJson.Parse(PreviewMeshJson.Serialize(legacyKind)).IsAvailable);
+
+        PreviewMeshFile badKind = valid with { Kind = "other-mesh-kind" };
+        Assert.False(PreviewMeshJson.Parse(PreviewMeshJson.Serialize(badKind)).IsAvailable);
+
+        PreviewMeshFile badUp = valid with { Up = "y" };
+        Assert.False(PreviewMeshJson.Parse(PreviewMeshJson.Serialize(badUp)).IsAvailable);
+
+        PreviewMeshFile badHandedness = valid with { Handedness = "left" };
+        Assert.False(PreviewMeshJson.Parse(PreviewMeshJson.Serialize(badHandedness)).IsAvailable);
+    }
 }

@@ -258,4 +258,59 @@ internal static class Gap5Solids
         };
         return Extrude(Polygon(points), null, length);
     }
+
+    /// <summary>
+    /// 40 x 40 x 4 square tube, 200 mm long, with square ends and a D8 through-hole drilled
+    /// across the tube at z = 30 mm (well inside the outer 25% band [0, 50]). The end itself
+    /// is completely square and undamaged, while the clean span from z = 0 stops at the hole.
+    /// </summary>
+    public static Shape SquareTubeWithEndZoneHole()
+    {
+        const double side = 40.0, wall = 4.0, length = 200.0, holeRadius = 4.0, holeZ = 30.0;
+        var outer = new List<SketchPoint2d>
+        {
+            P(-side / 2, -side / 2), P(side / 2, -side / 2), P(side / 2, side / 2), P(-side / 2, side / 2),
+        };
+        var inner = new List<SketchPoint2d>
+        {
+            P(-side / 2 + wall, -side / 2 + wall), P(side / 2 - wall, -side / 2 + wall),
+            P(side / 2 - wall, side / 2 - wall), P(-side / 2 + wall, side / 2 - wall),
+        };
+        using Shape tube = Extrude(Polygon(outer), new[] { Polygon(inner) }, length);
+        using Shape drill = ShapeFactory.CreateCylinder(holeRadius, 4 * side);
+        using GpTrsf layAlongX = GpTrsf.Create(0, 0, 0, 0, 1, 0, Math.PI / 2);
+        using Shape rotated = drill.Transformed(layAlongX);
+        using GpTrsf translate = GpTrsf.Create(-2 * side, 0, holeZ);
+        using Shape placed = rotated.Transformed(translate);
+        return tube.Cut(placed);
+    }
+
+    /// <summary>
+    /// 40 x 40 x 4 square tube, 200 mm long, with a 15 mm step notched out of the +Y half at
+    /// the z = 200 end. The stepped end has two parallel planar faces separated by 15 mm along
+    /// the axis and MUST classify as complex rather than square.
+    /// </summary>
+    public static Shape SteppedEndSquareTube()
+    {
+        const double side = 40.0, wall = 4.0, length = 200.0, stepDepth = 15.0;
+        var outer = new List<SketchPoint2d>
+        {
+            P(-side / 2, -side / 2), P(side / 2, -side / 2), P(side / 2, side / 2), P(-side / 2, side / 2),
+        };
+        var inner = new List<SketchPoint2d>
+        {
+            P(-side / 2 + wall, -side / 2 + wall), P(side / 2 - wall, -side / 2 + wall),
+            P(side / 2 - wall, side / 2 - wall), P(-side / 2 + wall, side / 2 - wall),
+        };
+        using Shape tube = Extrude(Polygon(outer), new[] { Polygon(inner) }, length);
+        var notch = new List<GpPoint>
+        {
+            new(-side, 0, length - stepDepth),
+            new(-side, side, length - stepDepth),
+            new(-side, side, length + 2.0),
+            new(-side, 0, length + 2.0),
+        };
+        using Shape tool = Prism(notch, GpVec.Create(2 * side, 0, 0));
+        return tube.Cut(tool);
+    }
 }

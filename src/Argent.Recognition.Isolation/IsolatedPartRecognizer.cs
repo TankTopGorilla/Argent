@@ -62,8 +62,7 @@ public sealed class IsolatedRecognitionOptions
 /// </summary>
 public sealed class IsolatedPartRecognizer
 {
-    internal const int StreamRetentionChars = 4096;
-    private const int DrainChunkBytes = 4096;
+    internal const int StreamRetentionChars = IsolatedProcessRunner.StreamRetentionChars;
     private readonly IsolatedRecognitionOptions options;
 
     // ---- Narrow test seam: the KILL step of shutdown. Production always kills the whole
@@ -154,7 +153,7 @@ public sealed class IsolatedPartRecognizer
             // NOT be confirmed, the temp directory is deliberately retained and the
             // outcome's reason states the retained path.
             if (!workerMayBeAlive)
-                TryDeleteDirectory(tempDir);
+                IsolatedProcessRunner.TryDeleteDirectory(tempDir);
         }
     }
 
@@ -165,73 +164,28 @@ public sealed class IsolatedPartRecognizer
         string correlationId,
         CancellationToken cancellationToken)
     {
-        var stdout = new OutputCollector();
-        var stderr = new OutputCollector();
+        IsolatedProcessResult run = await IsolatedProcessRunner.RunAsync(
+                options.WorkerPath,
+                ["--request", requestPath, "--response", responsePath],
+                options.Timeout,
+                options.ShutdownBudget,
+                cancellationToken,
+                TerminateOverride,
+                captureStdout: true)
+            .ConfigureAwait(false);
 
-        var startInfo = new ProcessStartInfo
+        if (run.Kind == IsolatedProcessOutcomeKind.StartFailed)
         {
-            FileName = options.WorkerPath,
-            UseShellExecute = false,   // NEVER a shell: arguments travel as list elements
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,   // drained continuously — a chatty/native flood
-            RedirectStandardError = true,    // can never fill a pipe and deadlock the parent
-        };
-        startInfo.ArgumentList.Add("--request");
-        startInfo.ArgumentList.Add(requestPath);
-        startInfo.ArgumentList.Add("--response");
-        startInfo.ArgumentList.Add(responsePath);
-
-        using var process = new Process { StartInfo = startInfo };
-
-        try
-        {
-            if (!process.Start())
-                return (BatchFailure(parts, RecognitionStatus.WorkerStartFailed,
-                    "worker process did not start (Process.Start returned false)"), false);
-        }
-        catch (Exception ex)
-        {
-            return (BatchFailure(parts, RecognitionStatus.WorkerStartFailed,
-                $"worker process could not be started: {ex.GetType().Name}: {ex.Message}"), false);
+            string reason = run.StartFailureDetail is null
+                ? "worker process did not start (Process.Start returned false)"
+                : $"worker process could not be started: {run.StartFailureDetail}";
+            return (BatchFailure(parts, RecognitionStatus.WorkerStartFailed, reason), false);
         }
 
-        // Fixed-size CHUNK drain (not BeginOutputReadLine): no line assembly at all, so an
-        // arbitrarily large unterminated line flows through in DrainChunkBytes pieces
-        // instead of accumulating unbounded inside the reader; the pipe is always emptied.
-        // Retention of diagnostics is bounded separately inside the collector.
-        Task drainOut = DrainAsync(process.StandardOutput.BaseStream, stdout);
-        Task drainErr = DrainAsync(process.StandardError.BaseStream, stderr);
-
-        // Precedence (exactly ONE classification per call, decided after a single await):
-        // cancellation observed during the wait wins over timeout (checked first below);
-        // timeout wins over exit/response classification; a process that exits before any
-        // token fires is classified by its exit/response. The flags are set only inside
-        // this one catch block, so there is no double-classification race even when the
-        // process exits while cancellation is being delivered.
-        bool timedOut = false, cancelled = false, terminationConfirmed = false;
-        using (var timeoutCts = new CancellationTokenSource(options.Timeout))
-        using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token))
+        if (run.Kind is IsolatedProcessOutcomeKind.TimedOut or IsolatedProcessOutcomeKind.Cancelled)
         {
-            try
-            {
-                await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled = cancellationToken.IsCancellationRequested;
-                timedOut = !cancelled;
-                terminationConfirmed = AttemptTerminate(process);   // kill + BOUNDED confirm
-            }
-        }
-
-        // Bounded stream-drain completion: after a real exit the pipes reach EOF promptly;
-        // if the worker survived (kill refused) we wait at most the shutdown budget and
-        // then proceed with whatever diagnostics were retained — never an unbounded wait.
-        await AwaitDrainAsync(drainOut, drainErr).ConfigureAwait(false);
-
-        if (timedOut || cancelled)
-        {
-            string termination = terminationConfirmed
+            bool timedOut = run.Kind == IsolatedProcessOutcomeKind.TimedOut;
+            string termination = run.TerminationConfirmed
                 ? "process tree termination confirmed within the shutdown budget"
                 : $"termination NOT CONFIRMED within {options.ShutdownBudget.TotalSeconds:F1}s — the worker " +
                   $"process may still be alive; request files retained at {Path.GetDirectoryName(responsePath)!}";
@@ -241,10 +195,10 @@ public sealed class IsolatedPartRecognizer
             RecognitionStatus status = timedOut
                 ? RecognitionStatus.WorkerTimeout
                 : RecognitionStatus.WorkerCancelled;
-            return (BatchFailure(parts, status, reason + Diagnostic(stderr)), !terminationConfirmed);
+            return (BatchFailure(parts, status, reason + run.FormatDiagnostic()), run.WorkerMayBeAlive);
         }
 
-        int exitCode = process.ExitCode;
+        int exitCode = run.ExitCode;
 
         if (!File.Exists(responsePath))
         {
@@ -253,14 +207,14 @@ public sealed class IsolatedPartRecognizer
             // an abnormal fault (native AV included — it never reaches managed code).
             if (exitCode == 0)
                 return (BatchFailure(parts, RecognitionStatus.ProtocolFailed,
-                    "worker exited cleanly but wrote no response file" + Diagnostic(stderr)), false);
+                    "worker exited cleanly but wrote no response file" + run.FormatDiagnostic()), false);
             if (exitCode == 2)
                 return (BatchFailure(parts, RecognitionStatus.ProtocolFailed,
                     "worker could not read/parse the request or fit the response (exit 2); no response written" +
-                    Diagnostic(stderr)), false);
+                    run.FormatDiagnostic()), false);
             return (BatchFailure(parts, RecognitionStatus.WorkerCrashed,
                 $"worker exited abnormally (exit code {exitCode}) before writing a response" +
-                Diagnostic(stderr)), false);
+                run.FormatDiagnostic()), false);
         }
 
         // ---- EXPLICIT response-then-abnormal-exit policy: a present response file is
@@ -313,9 +267,8 @@ public sealed class IsolatedPartRecognizer
                 "response — retained under the documented response-then-abnormal-exit policy " +
                 "(execution diagnostic, not a geometry verdict)",
             };
-            string? stderrTail = stderr.Snapshot();
-            if (stderrTail is not null)
-                execDiagnostics.Add("exec stderr: " + stderrTail);
+            if (run.StderrSnapshot is not null)
+                execDiagnostics.Add("exec stderr: " + run.StderrSnapshot);
         }
 
         var response = JsonSerializer.Deserialize<RecognitionResponse>(bytes, RecognitionProtocol.SharedOptions)!;
@@ -401,149 +354,16 @@ public sealed class IsolatedPartRecognizer
     private static string FormatOf(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".igs" or ".iges" ? "IGES" : "STEP";
 
-    private static string Diagnostic(OutputCollector stderr) =>
-        stderr.Snapshot() is { Length: > 0 } s ? " | worker output: " + s : string.Empty;
-
     /// <summary>
-    /// Kill step + bounded confirmation. Returns TRUE only when process exit was actually
-    /// OBSERVED within the shutdown budget — the sole basis on which callers may claim
-    /// "terminated". A refused/failed kill never blocks: the bounded wait decides, and a
-    /// false result is reported explicitly (never hidden).
-    /// </summary>
-    private bool AttemptTerminate(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                // Issuance is advisory (and test-seam replaceable); confirmation below is
-                // authoritative — an exit that raced the kill still confirms.
-                if (TerminateOverride is not null)
-                    TerminateOverride(process);
-                else
-                    process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // Exited between the check and the kill — confirmation still decides.
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // Kill refused — confirmation below decides (bounded, never unbounded).
-        }
-
-        try
-        {
-            return process.WaitForExit(Math.Max(1, (int)options.ShutdownBudget.TotalMilliseconds));
-        }
-        catch (InvalidOperationException)
-        {
-            return true;   // already exited
-        }
-    }
-
-    /// <summary>
-    /// Drains one redirected stream in fixed-size chunks. Never assembles lines (a huge
-    /// unterminated line cannot accumulate), never blocks the child (the pipe is always
-    /// emptied), and swallows only teardown races (stream disposed while reading).
-    /// </summary>
-    private static async Task DrainAsync(Stream stream, OutputCollector collector)
-    {
-        byte[] buffer = new byte[DrainChunkBytes];
-        try
-        {
-            int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length)).ConfigureAwait(false)) > 0)
-                collector.AppendChunk(System.Text.Encoding.UTF8.GetString(buffer, 0, read));
-        }
-        catch (ObjectDisposedException)
-        {
-            // Process/pipe teardown raced the read — diagnostics only, nothing to do.
-        }
-        catch (InvalidOperationException)
-        {
-            // Same teardown race (stream already closed).
-        }
-        catch (IOException)
-        {
-            // Pipe torn down mid-read (worker still alive case) — keep retained diagnostics.
-        }
-    }
-
-    /// <summary>
-    /// Waits for both drains to complete — bounded by the shutdown budget, never
-    /// unbounded. If the worker survived (kill refused) the drains may not finish; we
-    /// proceed with the diagnostics retained so far.
-    /// </summary>
-    private async Task AwaitDrainAsync(Task drainOut, Task drainErr)
-    {
-        await Task.WhenAny(
-            Task.WhenAll(drainOut, drainErr),
-            Task.Delay(options.ShutdownBudget)).ConfigureAwait(false);
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                if (Directory.Exists(path))
-                    Directory.Delete(path, recursive: true);
-                return;
-            }
-            catch (Exception ex) when (attempt < 2 &&
-                                       (ex is IOException or UnauthorizedAccessException))
-            {
-                Thread.Sleep(50);   // the worker may still be releasing handles
-            }
-            catch (Exception)
-            {
-                return;             // temp-only contents; never fail the caller over cleanup
-            }
-        }
-    }
-
-    /// <summary>
-    /// Receives drain chunks unconditionally — reading never blocks or throws, so a
-    /// stderr/stdout flood (line-terminated or not) can never fill the pipe and deadlock
-    /// the parent — while retaining only a bounded head+tail copy (plus the true total)
-    /// for diagnostics. Internal so the retention bound is directly testable.
+    /// Test seam exposing the shared bounded head+tail stream collector used by
+    /// <see cref="IsolatedProcessRunner"/>.
     /// </summary>
     internal sealed class OutputCollector
     {
-        private readonly object gate = new();
-        private string head = string.Empty;
-        private string tail = string.Empty;
-        private long totalChars;
+        private readonly IsolatedProcessRunner.BoundedOutputCollector inner = new(StreamRetentionChars);
 
-        public void AppendChunk(string chunk)
-        {
-            lock (gate)
-            {
-                totalChars += chunk.Length;
-                if (head.Length < StreamRetentionChars)
-                    head = Cut(head + chunk, fromEnd: false);
-                tail = Cut(tail + chunk, fromEnd: true);
-            }
-        }
+        public void AppendChunk(string chunk) => inner.AppendChunk(chunk);
 
-        public string? Snapshot()
-        {
-            lock (gate)
-            {
-                if (totalChars == 0)
-                    return null;
-                return totalChars <= head.Length
-                    ? head.Trim()
-                    : $"{head.Trim()} … {tail.Trim()} ({totalChars} chars total)";
-            }
-        }
-
-        private static string Cut(string s, bool fromEnd) =>
-            s.Length <= StreamRetentionChars
-                ? s
-                : fromEnd ? s[^StreamRetentionChars..] : s[..StreamRetentionChars];
+        public string? Snapshot() => inner.Snapshot();
     }
 }

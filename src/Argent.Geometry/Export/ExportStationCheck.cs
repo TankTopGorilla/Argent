@@ -12,8 +12,8 @@ namespace Argent.Geometry.Export;
 /// </summary>
 public static class ExportStationCheck
 {
-    /// <summary>Absolute tolerance of the plan arithmetic (mm) — the same value the request validator uses.</summary>
-    public const double EpsilonMm = 1e-6;
+    /// <summary>Absolute tolerance of the plan arithmetic (mm), aligned with <c>PlanDocument.ContainmentEpsilonMm</c> to absorb 9-decimal plan.json quantization drift on flush tail pieces.</summary>
+    public const double EpsilonMm = 5e-6;
 
     /// <summary>Absolute-station checks against a stock, after measurement.</summary>
     public static string[] Validate(

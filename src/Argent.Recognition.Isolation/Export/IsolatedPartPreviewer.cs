@@ -1,6 +1,3 @@
-using System.Diagnostics;
-using System.Text;
-
 namespace Argent.Recognition.Isolation.Export;
 
 /// <summary>Configuration for the process-isolated single-part preview.</summary>
@@ -61,9 +58,6 @@ public sealed record PartPreviewOutcome(PreviewMeshFile? File, string Reason)
 /// </summary>
 public sealed class IsolatedPartPreviewer
 {
-    private const int DrainChunkBytes = 4096;
-    private const int StderrRetentionChars = 4096;
-
     private readonly PartPreviewOptions options;
 
     public IsolatedPartPreviewer(PartPreviewOptions options)
@@ -92,10 +86,13 @@ public sealed class IsolatedPartPreviewer
 
         string tempDir = Path.Combine(Path.GetTempPath(), "argent-preview-" + Guid.NewGuid().ToString("N"));
         string responsePath = Path.Combine(tempDir, "preview.json");
+        bool workerMayBeAlive = false;
         try
         {
             Directory.CreateDirectory(tempDir);
-            return await RunWorkerAsync(sourcePath, responsePath, cancellationToken).ConfigureAwait(false);
+            var (outcome, alive) = await RunWorkerAsync(sourcePath, responsePath, cancellationToken).ConfigureAwait(false);
+            workerMayBeAlive = alive;
+            return outcome;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -104,85 +101,55 @@ public sealed class IsolatedPartPreviewer
         }
         finally
         {
-            TryDeleteDirectory(tempDir);
+            if (!workerMayBeAlive)
+                IsolatedProcessRunner.TryDeleteDirectory(tempDir);
         }
     }
 
-    private async Task<PartPreviewOutcome> RunWorkerAsync(
+    private async Task<(PartPreviewOutcome Outcome, bool WorkerMayBeAlive)> RunWorkerAsync(
         string sourcePath, string responsePath, CancellationToken cancellationToken)
     {
-        var stderr = new BoundedTail(StderrRetentionChars);
-
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = options.WorkerPath,
-            UseShellExecute = false,   // NEVER a shell: arguments travel as list elements
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        startInfo.ArgumentList.Add("--preview");
-        startInfo.ArgumentList.Add(sourcePath);
-        startInfo.ArgumentList.Add("--response");
-        startInfo.ArgumentList.Add(responsePath);
-
-        using var process = new Process { StartInfo = startInfo };
-        try
-        {
-            if (!process.Start())
-                return PartPreviewOutcome.Unavailable("the preview worker did not start");
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            return PartPreviewOutcome.Unavailable(
-                $"the preview worker could not be started: {ex.GetType().Name}: {ex.Message}");
-        }
-
-        Task drainOut = DrainAsync(process.StandardOutput.BaseStream, sink: null);
-        Task drainErr = DrainAsync(process.StandardError.BaseStream, stderr);
-
-        bool timedOut = false, cancelled = false, terminationConfirmed = false;
-        using (var timeoutCts = new CancellationTokenSource(options.Timeout))
-        using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token))
-        {
-            try
-            {
-                await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled = cancellationToken.IsCancellationRequested;
-                timedOut = !cancelled;
-                terminationConfirmed = AttemptTerminate(process);
-            }
-        }
-
-        await Task.WhenAny(Task.WhenAll(drainOut, drainErr), Task.Delay(options.ShutdownBudget))
+        IsolatedProcessResult run = await IsolatedProcessRunner.RunAsync(
+                options.WorkerPath,
+                ["--preview", sourcePath, "--response", responsePath],
+                options.Timeout,
+                options.ShutdownBudget,
+                cancellationToken)
             .ConfigureAwait(false);
 
-        if (timedOut || cancelled)
+        if (run.Kind == IsolatedProcessOutcomeKind.StartFailed)
         {
-            string termination = terminationConfirmed
-                ? "process tree terminated"
-                : $"termination NOT confirmed within {options.ShutdownBudget.TotalSeconds:F1}s";
-            return PartPreviewOutcome.Unavailable(
-                (timedOut
-                    ? $"preview exceeded the {options.Timeout.TotalSeconds:F0}s budget"
-                    : "preview was cancelled") + "; " + termination + Diagnostic(stderr));
+            string reason = run.StartFailureDetail is null
+                ? "the preview worker did not start"
+                : $"the preview worker could not be started: {run.StartFailureDetail}";
+            return (PartPreviewOutcome.Unavailable(reason), false);
         }
 
-        int exitCode = process.ExitCode;
+        if (run.Kind is IsolatedProcessOutcomeKind.TimedOut or IsolatedProcessOutcomeKind.Cancelled)
+        {
+            bool timedOut = run.Kind == IsolatedProcessOutcomeKind.TimedOut;
+            string termination = run.TerminationConfirmed
+                ? "process tree terminated"
+                : $"termination NOT confirmed within {options.ShutdownBudget.TotalSeconds:F1}s — request files retained at {Path.GetDirectoryName(responsePath)!}";
+            return (PartPreviewOutcome.Unavailable(
+                (timedOut
+                    ? $"preview exceeded the {options.Timeout.TotalSeconds:F0}s budget"
+                    : "preview was cancelled") + "; " + termination + run.FormatDiagnostic()),
+                run.WorkerMayBeAlive);
+        }
+
+        int exitCode = run.ExitCode;
 
         if (exitCode != 0 || !File.Exists(responsePath))
         {
             // The worker names its own reason on stderr; it is the operator's sentence, so it is
             // quoted unchanged rather than replaced by a generic one.
-            string worker = stderr.Snapshot() is { Length: > 0 } text
+            string worker = run.StderrSnapshot is { Length: > 0 } text
                 ? text.Trim()
                 : exitCode == 0
                     ? "the preview worker wrote no payload"
                     : $"the preview worker exited with code {exitCode} and gave no reason";
-            return PartPreviewOutcome.Unavailable(worker);
+            return (PartPreviewOutcome.Unavailable(worker), false);
         }
 
         long length;
@@ -192,107 +159,19 @@ public sealed class IsolatedPartPreviewer
         }
         catch (IOException ex)
         {
-            return PartPreviewOutcome.Unavailable(
-                $"preview payload unreadable: {ex.GetType().Name}: {ex.Message}");
+            return (PartPreviewOutcome.Unavailable(
+                $"preview payload unreadable: {ex.GetType().Name}: {ex.Message}"), false);
         }
 
         if (length > PreviewMeshFormat.MaxPayloadBytes)
         {
-            return PartPreviewOutcome.Unavailable(
-                $"preview payload of {length} bytes exceeds the {PreviewMeshFormat.MaxPayloadBytes}-byte limit");
+            return (PartPreviewOutcome.Unavailable(
+                $"preview payload of {length} bytes exceeds the {PreviewMeshFormat.MaxPayloadBytes}-byte limit"), false);
         }
 
         PreviewMeshLoad load = PreviewMeshJson.Read(responsePath);
-        return load.IsAvailable
+        return (load.IsAvailable
             ? new PartPreviewOutcome(load.File, string.Empty)
-            : PartPreviewOutcome.Unavailable(load.Message);
-    }
-
-    /// <summary>Kill step + bounded confirmation; true only when the exit was actually OBSERVED.</summary>
-    private bool AttemptTerminate(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-        }
-        catch (InvalidOperationException)
-        {
-            // Exited between the check and the kill — the confirmation below decides.
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // Kill refused — the confirmation below decides.
-        }
-
-        try
-        {
-            return process.WaitForExit(Math.Max(1, (int)options.ShutdownBudget.TotalMilliseconds));
-        }
-        catch (InvalidOperationException)
-        {
-            return true;   // already exited
-        }
-    }
-
-    /// <summary>Drains one redirected stream in fixed-size chunks: never line-assembled, never blocking.</summary>
-    private static async Task DrainAsync(Stream stream, BoundedTail? sink)
-    {
-        byte[] buffer = new byte[DrainChunkBytes];
-        try
-        {
-            int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length)).ConfigureAwait(false)) > 0)
-                sink?.AppendChunk(Encoding.UTF8.GetString(buffer, 0, read));
-        }
-        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or IOException)
-        {
-            // Process/pipe teardown raced the read — diagnostics only.
-        }
-    }
-
-    private static string Diagnostic(BoundedTail stderr) =>
-        stderr.Snapshot() is { Length: > 0 } text ? " | worker output: " + text : string.Empty;
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Temp-only contents; never fail the caller over cleanup.
-        }
-    }
-
-    /// <summary>Keeps only the tail of a stream for diagnostics; never blocks the reader.</summary>
-    private sealed class BoundedTail
-    {
-        private readonly object gate = new();
-        private readonly int limit;
-        private string tail = string.Empty;
-        private long totalChars;
-
-        public BoundedTail(int limit) => this.limit = limit;
-
-        public void AppendChunk(string chunk)
-        {
-            lock (gate)
-            {
-                totalChars += chunk.Length;
-                tail += chunk;
-                if (tail.Length > limit) tail = tail[^limit..];
-            }
-        }
-
-        public string? Snapshot()
-        {
-            lock (gate)
-            {
-                if (totalChars == 0) return null;
-                return totalChars <= tail.Length ? tail.Trim() : $"… {tail.Trim()} ({totalChars} chars total)";
-            }
-        }
+            : PartPreviewOutcome.Unavailable(load.Message), false);
     }
 }

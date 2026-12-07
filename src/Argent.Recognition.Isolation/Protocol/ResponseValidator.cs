@@ -86,13 +86,14 @@ public static class ResponseValidator
             // it is about to interpret.
             if (status != RecognitionStatus.Observed)
             {
-                if (result.Section is not null || result.EndA is not null || result.EndB is not null
+                if (result.Section is not null || result.OpenSection is not null
+                    || result.EndA is not null || result.EndB is not null
                     || result.ContourSampleValid || result.LengthMm is not null
                     || result.LeftEndCleanSpanMm is not null || result.RightEndCleanSpanMm is not null)
                 {
                     failures.Add(new ProtocolViolation(ProtocolViolationCode.IncoherentStatusPayload,
                         $"Result for part '{result.PartDefinitionId}' has status {result.Status} " +
-                        "but carries measurement payload (section/ends/length/contour-sample flag)."));
+                        "but carries measurement payload (section/open-section/ends/length/contour-sample flag)."));
                 }
 
                 continue;
@@ -126,7 +127,7 @@ public static class ResponseValidator
             ValidateCleanSpan(result.LeftEndCleanSpanMm, "LeftEndCleanSpanMm", failures);
             ValidateCleanSpan(result.RightEndCleanSpanMm, "RightEndCleanSpanMm", failures);
 
-            foreach (EndWireDto end in new[] { result.EndA, result.EndB })
+            foreach (EndWireDto? end in new[] { result.EndA, result.EndB })
                 ValidateEnd(end, failures);
         }
 
@@ -526,6 +527,7 @@ public static class ResponseValidator
         yield return r.FailureReason;
         yield return r.Format;
         yield return r.Section?.Family;
+        yield return r.OpenSection?.Family;
         if (r.Evidence is not null)
             foreach (string e in r.Evidence) yield return e;
         foreach (EndWireDto? end in new[] { r.EndA, r.EndB })

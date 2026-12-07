@@ -67,4 +67,20 @@ public class ExportStationCheckTests
 
         Assert.Empty(ExportStationCheck.Validate(items, StockMm));
     }
+
+    [Fact]
+    public void A_tail_piece_within_five_micron_quantization_epsilon_passes_and_above_fails()
+    {
+        var withinDrift = new[]
+        {
+            ("A#1", 5740.0, 260.0 + 3e-6),
+        };
+        Assert.Empty(ExportStationCheck.Validate(withinDrift, StockMm));
+
+        var realViolation = new[]
+        {
+            ("A#1", 5740.0, 260.0 + 1e-3),
+        };
+        Assert.Single(ExportStationCheck.Validate(realViolation, StockMm));
+    }
 }
