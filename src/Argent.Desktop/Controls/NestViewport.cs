@@ -252,11 +252,16 @@ public sealed class NestViewport : Grid
         PreviewSceneView? scene = Scene;
         if (scene is null) return;
 
+        (double minX, double maxX) = AxisBounds(scene);
+        double barSpan = Math.Max(1, maxX - minX);
         double sectionMm = Math.Max(scene.HalfYMm, scene.HalfZMm) * 2;
-        double windowMm = Math.Max(MinimumDetailWindowMm, sectionMm * DetailSectionSpan);
+        double windowMm = Math.Min(barSpan, Math.Max(MinimumDetailWindowMm, sectionMm * DetailSectionSpan));
 
-        double start = scene.Bodies.Length > 0 ? scene.Bodies[0].StartMm - (windowMm * 0.1) : 0;
-        FitWindow(Math.Max(0, Math.Min(start, scene.LengthMm - windowMm)), windowMm);
+        double desiredStart = scene.Bodies.Length > 0
+            ? scene.Bodies[0].StartMm - (windowMm * 0.1)
+            : minX;
+        double maxStart = Math.Max(minX, maxX - windowMm);
+        FitWindow(Math.Clamp(desiredStart, minX, maxStart), windowMm);
     }
 
     /// <summary>Station the camera looks at, in stock-local millimetres.</summary>
@@ -375,10 +380,12 @@ public sealed class NestViewport : Grid
         double visibleWidthMm = 2.0 * Math.Max(1, _distance) * Math.Tan(hHalf);
         double mmPerPixel = visibleWidthMm / Math.Max(1, ActualWidth);
         double yawRad = _yawDegrees * Math.PI / 180.0;
-        double sign = -Math.Sin(yawRad) >= 0 ? 1.0 : -1.0;
+        // Continuous X projection of the camera's right vector (-sin(yaw), cos(yaw), 0):
+        // smoothly scales to 0 when viewing end-on instead of flipping sign abruptly at 0°/180°.
+        double rightX = -Math.Sin(yawRad);
 
         (double minX, double maxX) = AxisBounds(scene);
-        _targetX = Math.Clamp(_dragTargetX - (sign * dx * mmPerPixel), minX, maxX);
+        _targetX = Math.Clamp(_dragTargetX - (rightX * dx * mmPerPixel), minX, maxX);
         UpdateCamera();
         e.Handled = true;
     }
@@ -530,15 +537,21 @@ public sealed class NestViewport : Grid
                 CutCount++;
             }
 
-            // Seams first, then the parts over them: where two parts meet, a 0.6 mm dark line is the 3D
-            // version of the 2D bar's white hairline. Without it a packed bar reads as one long member.
+            // Seams between adjacent non-shared bodies: draw a thin hollow perimeter ring (never a
+            // solid slab across the cross-section) so hollow bores stay open, miter overlaps aren't
+            // plugged, and shared-cut stations never Z-fight with the red shared-cut marker.
             Material seam = Solid(Palette.Color("NestedSeamBrush"));
-            foreach (PreviewBodyView body in scene.Bodies)
+            for (int i = 1; i < scene.Bodies.Length; i++)
             {
+                PreviewBodyView body = scene.Bodies[i];
                 if (body.StartMm <= 0.5) continue;
-                _root.Children.Add(Box(
-                    body.StartMm - 0.3, body.StartMm + 0.3,
-                    -scene.HalfYMm, scene.HalfYMm, -scene.HalfZMm, scene.HalfZMm, seam));
+                if (scene.SharedCutsXmm.Any(cutX => Math.Abs(cutX - body.StartMm) <= 1.5)) continue;
+
+                PreviewBodyView prev = scene.Bodies[i - 1];
+                double gap = body.StartMm - (prev.StartMm + prev.LengthMm);
+                if (gap < -0.5) continue;
+
+                AddSeamRing(body.StartMm, 0.3, scene.HalfYMm, scene.HalfZMm, seam);
             }
         }
 
@@ -724,6 +737,24 @@ public sealed class NestViewport : Grid
         }
 
         HasClampBoundaryMarker = true;
+    }
+
+    /// <summary>
+    /// Hollow 4-bar perimeter ring around the outer section envelope so adjacent square-cut bodies
+    /// stay visually distinct without plugging hollow bores.
+    /// </summary>
+    private void AddSeamRing(double stationX, double halfThicknessX, double halfY, double halfZ, Material seam)
+    {
+        double ring = Math.Max(0.4, Math.Min(1.2, Math.Min(halfY, halfZ) * 0.08));
+        double x0 = stationX - halfThicknessX;
+        double x1 = stationX + halfThicknessX;
+        double oy = halfY + 0.15;
+        double oz = halfZ + 0.15;
+
+        _root.Children.Add(Box(x0, x1, -oy, oy, oz - ring, oz, seam));
+        _root.Children.Add(Box(x0, x1, -oy, oy, -oz, -oz + ring, seam));
+        _root.Children.Add(Box(x0, x1, oy - ring, oy, -oz, oz, seam));
+        _root.Children.Add(Box(x0, x1, -oy, -oy + ring, -oz, oz, seam));
     }
 
     private void AddEdges(double x0, double x1, double halfY, double halfZ)

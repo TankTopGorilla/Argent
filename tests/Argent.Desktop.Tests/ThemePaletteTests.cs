@@ -32,6 +32,7 @@ namespace Argent.Desktop.Tests;
 public sealed class ThemePaletteTests
 {
     private const string PaletteRelativePath = "src/Argent.Desktop/Themes/Palette.xaml";
+    private const string ControlsRelativePath = "src/Argent.Desktop/Themes/Controls.xaml";
 
     /// <summary>Every Desktop XAML that is allowed to reference a palette key.</summary>
     private static readonly string[] ViewFiles =
@@ -45,7 +46,7 @@ public sealed class ThemePaletteTests
         "src/Argent.Desktop/Views/ExportView.xaml",
         "src/Argent.Desktop/Views/ImportPartsWindow.xaml",
         "src/Argent.Desktop/Controls/StockBar.xaml",
-        "src/Argent.Desktop/Themes/Controls.xaml",
+        ControlsRelativePath,
     };
 
     // ------------------------------------------------------------------ T1
@@ -60,10 +61,21 @@ public sealed class ThemePaletteTests
         Dictionary<string, string> palette = ReadPalette();
         Assert.True(palette.Count > 0, $"{PaletteRelativePath} declares no keys");
 
+        XDocument controlsDoc = Load(ControlsRelativePath);
+        var controlsKeys = new HashSet<string>(
+            controlsDoc.Descendants()
+                .Select(e => e.Attribute(XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml"))?.Value)
+                .Where(v => !string.IsNullOrEmpty(v))
+                .Select(v => v!),
+            StringComparer.Ordinal);
+
         var unresolved = new List<string>();
         foreach (string relative in ViewFiles)
         {
             XDocument document = Load(relative);
+            bool mergesControls = document.Descendants()
+                .Any(e => e.Name.LocalName == "ResourceDictionary" &&
+                          (e.Attribute("Source")?.Value?.EndsWith("Themes/Controls.xaml", StringComparison.OrdinalIgnoreCase) ?? false));
 
             // Keys the file defines itself (DataTemplates, styles, converters) are legitimate targets.
             var local = new HashSet<string>(
@@ -75,7 +87,7 @@ public sealed class ThemePaletteTests
 
             foreach ((string key, int line) in ReferencedKeys(document))
             {
-                if (palette.ContainsKey(key) || local.Contains(key))
+                if (palette.ContainsKey(key) || local.Contains(key) || (mergesControls && controlsKeys.Contains(key)))
                 {
                     continue;
                 }

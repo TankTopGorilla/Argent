@@ -34,73 +34,6 @@
                 <Setter Property="CaretBrush" Value="{StaticResource TextPrimaryBrush}" />
                 <Setter Property="Margin" Value="0,0,12,14" />
             </Style>
-            <Style x:Key="BrowseButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Height" Value="32" />
-                <Setter Property="Padding" Value="14,0" />
-                <Setter Property="Margin" Value="0,0,0,14" />
-                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
-                <Setter Property="Cursor" Value="Hand" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                    </Trigger>
-                </Style.Triggers>
-            </Style>
-            <!-- The primary action is disabled until both folders are set. A local
-                 Foreground="White" outranks the button template's disabled trigger, which left a
-                 white label on a near-white disabled background; the colour lives in the style so
-                 the disabled state can darken it. -->
-            <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Cursor" Value="Hand" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsPressed" Value="True">
-                        <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                    </Trigger>
-                </Style.Triggers>
-            </Style>
-            <!-- A small secondary button: Remove, Add stock, Save/Open job, Load recent. Same pair as BrowseButton, at 12 px. -->
-            <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
-                <Setter Property="Cursor" Value="Hand" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                    </Trigger>
-                </Style.Triggers>
-            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -211,7 +144,7 @@
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="{Binding [Setup.RemnantMin], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
                     <TextBox Grid.Row="2" Grid.Column="1"
                              Text="{Binding RemnantThresholdMm, StringFormat={}{0:0.###}}"
-                             ToolTip="Leftovers at least this long go back on the rack instead of the scrap bin."
+                             ToolTip="{Binding [Setup.RemnantMinTooltip], Source={x:Static loc:Loc.Current}}"
                              HorizontalAlignment="Left"
                              Width="160"
                              Style="{StaticResource FieldBox}" />
@@ -453,7 +386,7 @@
                                                               BorderBrush="{StaticResource HairlineStrongBrush}"
                                                               Margin="0,0,8,0" />
                                                     <TextBox Grid.Column="3"
-                                                             Text="{Binding LengthMm, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.###}}"
+                                                             Text="{Binding LengthMm, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.###}}"
                                                              Height="28"
                                                              Padding="6,2"
                                                              FontSize="12"
@@ -601,7 +534,7 @@
                                                     </Grid.ColumnDefinitions>
 
                                                     <TextBox Grid.Column="0"
-                                                             Text="{Binding LengthMm, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.###}}"
+                                                             Text="{Binding LengthMm, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.###}}"
                                                              Height="28"
                                                              Padding="6,2"
                                                              VerticalContentAlignment="Center"
@@ -685,7 +618,7 @@
                             FontWeight="SemiBold"
                             Padding="22,9"
                             Margin="0,0,10,0"
-                            ToolTip="Run nesting and immediately export STEP files" />
+                            ToolTip="{Binding [Setup.NestAndExportTooltip], Source={x:Static loc:Loc.Current}}" />
                     <Button Content="{Binding [Setup.RunJob], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding RunCommand}"
                             Style="{StaticResource PrimaryButton}"

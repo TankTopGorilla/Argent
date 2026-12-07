@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -36,16 +37,19 @@ public sealed class SetupViewModel : ObservableObject
     private static readonly string[] StrategyNames =
         StrategyCatalog.All.Select(option => option.Key).ToArray();
 
-    private static readonly ImmutableArray<ObjectiveOption> AllObjectiveOptions = ImmutableArray.Create(
-        new ObjectiveOption(NestObjective.MinimizeStocks, "Minimize bars used"),
-        new ObjectiveOption(NestObjective.MaximizeLongestRemnant, "Maximize single longest remnant"));
+    private static ImmutableArray<ObjectiveOption> BuildObjectiveOptions() => ImmutableArray.Create(
+        new ObjectiveOption(NestObjective.MinimizeStocks, Loc.Current["Setup.ObjectiveMinStocks"]),
+        new ObjectiveOption(NestObjective.MaximizeLongestRemnant, Loc.Current["Setup.ObjectiveMaxRemnant"]));
 
-    private static readonly ImmutableArray<ProfileCategoryOption> AllProfileCategoryOptions = ImmutableArray.Create(
-        new ProfileCategoryOption(StockProfileCategory.RectangularTube, "Rect / Square Tube"),
-        new ProfileCategoryOption(StockProfileCategory.RoundPipe, "Round Pipe"),
-        new ProfileCategoryOption(StockProfileCategory.Channel, "C-Channel (UNP)"),
-        new ProfileCategoryOption(StockProfileCategory.Angle, "L-Angle"),
-        new ProfileCategoryOption(StockProfileCategory.IBeam, "I / H Beam (IPE / HEA / HEB)"));
+    private static ImmutableArray<ProfileCategoryOption> BuildProfileCategoryOptions() => ImmutableArray.Create(
+        new ProfileCategoryOption(StockProfileCategory.RectangularTube, Loc.Current["Setup.CategoryRectTube"]),
+        new ProfileCategoryOption(StockProfileCategory.RoundPipe, Loc.Current["Setup.CategoryRoundPipe"]),
+        new ProfileCategoryOption(StockProfileCategory.Channel, Loc.Current["Setup.CategoryChannel"]),
+        new ProfileCategoryOption(StockProfileCategory.Angle, Loc.Current["Setup.CategoryAngle"]),
+        new ProfileCategoryOption(StockProfileCategory.IBeam, Loc.Current["Setup.CategoryIBeam"]));
+
+    private ImmutableArray<ObjectiveOption> _objectiveOptions;
+    private ImmutableArray<ProfileCategoryOption> _profileCategoryOptions;
 
     private readonly Func<string?> _pickFolder;
     private readonly Action<AppSettings>? _persist;
@@ -186,7 +190,11 @@ public sealed class SetupViewModel : ObservableObject
         RunCommand = new RelayCommand(ExecuteRun, () => CanRun);
         RunAndExportCommand = new RelayCommand(ExecuteRunAndExport, () => CanRun);
 
+        _objectiveOptions = BuildObjectiveOptions();
+        _profileCategoryOptions = BuildProfileCategoryOptions();
+
         RefreshRemnants();
+        PropertyChangedEventManager.AddHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
     }
 
     /// <summary>Raised with a fully built <see cref="PrototypeOptions"/> when Run is pressed.</summary>
@@ -231,30 +239,37 @@ public sealed class SetupViewModel : ObservableObject
     {
         get
         {
+            bool tr = Loc.Current.Language == Loc.Turkish;
             if (_importedParts is { SelectedParts.Count: > 0 } imported)
             {
                 int active = imported.SelectedParts.Count;
                 int pieces = imported.TotalPieces;
                 int skipped = imported.Rows.Count(r => r.Status == PartRowStatus.Ready && r.Quantity == 0);
-                string text = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{active} {(active == 1 ? "part" : "parts")} · {pieces} {(pieces == 1 ? "piece" : "pieces")}");
+                string text = tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"{active} parça · {pieces} adet")
+                    : string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{active} {(active == 1 ? "part" : "parts")} · {pieces} {(pieces == 1 ? "piece" : "pieces")}");
                 if (imported.AssemblyMultiplier > 1)
                 {
                     text = string.Create(CultureInfo.InvariantCulture, $"{text} (×{imported.AssemblyMultiplier})");
                 }
 
                 return skipped > 0
-                    ? string.Create(CultureInfo.InvariantCulture, $"{text} ({skipped} skipped)")
+                    ? (tr
+                        ? string.Create(CultureInfo.InvariantCulture, $"{text} ({skipped} atlandı)")
+                        : string.Create(CultureInfo.InvariantCulture, $"{text} ({skipped} skipped)"))
                     : text;
             }
 
             if (!string.IsNullOrWhiteSpace(PartsDirectory))
             {
-                return $"Folder: {PartsDirectory}";
+                return tr ? $"Klasör: {PartsDirectory}" : $"Folder: {PartsDirectory}";
             }
 
-            return "No parts imported yet — click Import parts… to choose CAD files.";
+            return tr
+                ? "Henüz parça içe aktarılmadı — CAD dosyalarını seçmek için Parçaları İçe Aktar… butonuna tıklayın."
+                : "No parts imported yet — click Import parts… to choose CAD files.";
         }
     }
 
@@ -345,15 +360,20 @@ public sealed class SetupViewModel : ObservableObject
     {
         get
         {
+            bool tr = Loc.Current.Language == Loc.Turkish;
             if (_savedRemnants.Length == 0)
             {
-                return "No saved remnants";
+                return tr ? "Kayıtlı artık yok" : "No saved remnants";
             }
 
             double totalMm = _savedRemnants.Sum(item => item.LengthMm);
-            return string.Create(
-                CultureInfo.InvariantCulture,
-                $"{_savedRemnants.Length} saved {(_savedRemnants.Length == 1 ? "remnant" : "remnants")} on rack (total {totalMm:0.#} mm)");
+            return tr
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Rafta {_savedRemnants.Length} kayıtlı artık (toplam {totalMm:0.#} mm)")
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{_savedRemnants.Length} saved {(_savedRemnants.Length == 1 ? "remnant" : "remnants")} on rack (total {totalMm:0.#} mm)");
         }
     }
 
@@ -513,13 +533,13 @@ public sealed class SetupViewModel : ObservableObject
 
     public IReadOnlyList<StrategyOption> StrategyOptions => StrategyCatalog.All;
 
-    public IReadOnlyList<ObjectiveOption> ObjectiveOptions => AllObjectiveOptions;
+    public IReadOnlyList<ObjectiveOption> ObjectiveOptions => _objectiveOptions;
 
     /// <summary>Built-in workshop material presets selectable for the default rack and per-profile rows.</summary>
     public ImmutableArray<MaterialPreset> MaterialPresets => MaterialEstimator.Presets;
 
     /// <summary>Structural profile families selectable in the categorized stock inventory editor.</summary>
-    public IReadOnlyList<ProfileCategoryOption> ProfileCategoryOptions => AllProfileCategoryOptions;
+    public IReadOnlyList<ProfileCategoryOption> ProfileCategoryOptions => _profileCategoryOptions;
 
     /// <summary>Default stock material preset key applied to profiles without a categorized material override.</summary>
     public string DefaultMaterialKey
@@ -558,10 +578,34 @@ public sealed class SetupViewModel : ObservableObject
     /// invalid field. Empty only when nothing blocks a run.
     /// </summary>
     public string ValidationMessage => !HasPaths()
-        ? (!HasParts()
-            ? "Import parts and select an output folder."
-            : "Select an output folder.")
+        ? (Loc.Current.Language == Loc.Turkish
+            ? (!HasParts()
+                ? "Parçaları içe aktarın ve bir çıktı klasörü seçin."
+                : "Bir çıktı klasörü seçin.")
+            : (!HasParts()
+                ? "Import parts and select an output folder."
+                : "Select an output folder."))
         : ValidationError ?? string.Empty;
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _objectiveOptions = BuildObjectiveOptions();
+        _profileCategoryOptions = BuildProfileCategoryOptions();
+
+        OnPropertyChanged(nameof(ObjectiveOptions));
+        OnPropertyChanged(nameof(Objective));
+        OnPropertyChanged(nameof(ProfileCategoryOptions));
+        foreach (ProfileRackRowViewModel row in _profileRackRows)
+        {
+            row.RefreshCategoryDisplay();
+        }
+
+        OnPropertyChanged(nameof(PartsSummary));
+        OnPropertyChanged(nameof(SavedRemnantsSummary));
+        OnPropertyChanged(nameof(ClampTailHint));
+        OnPropertyChanged(nameof(ValidationMessage));
+        OnPropertyChanged(nameof(StrategyDescription));
+    }
 
     public bool IsValid => ValidationError is null;
 

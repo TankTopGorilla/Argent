@@ -81,6 +81,8 @@ public sealed class ProfileRackRowViewModel : ObservableObject
         }
     }
 
+    internal void RefreshCategoryDisplay() => OnPropertyChanged(nameof(Category));
+
     /// <summary>
     /// Cross-section dimensions typed by the operator (e.g. <c>40x40x2</c>, <c>40x60x2</c>,
     /// <c>32x2</c>, <c>80x45x8</c>). Synchronizes <see cref="ProfileLabel"/> automatically.

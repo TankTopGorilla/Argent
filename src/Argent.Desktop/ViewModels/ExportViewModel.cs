@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -8,6 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Argent.Application;
+using Argent.Desktop.Localization;
 using Argent.Desktop.Mvvm;
 using Argent.Recognition.Isolation.Export;
 
@@ -16,7 +18,9 @@ namespace Argent.Desktop.ViewModels;
 /// <summary>One stock's outcome, ready to render.</summary>
 public sealed record ExportStockItem(int Index, string JobId, bool Written, string Status, string Detail)
 {
-    public string Title => string.Create(CultureInfo.InvariantCulture, $"Stock {Index} · {JobId}");
+    public string Title => Loc.Current.Language == Loc.Turkish
+        ? string.Create(CultureInfo.InvariantCulture, $"Stok {Index} · {JobId}")
+        : string.Create(CultureInfo.InvariantCulture, $"Stock {Index} · {JobId}");
 }
 
 /// <summary>One CAM coordinate-frame convention offered on the Export screen.</summary>
@@ -25,14 +29,16 @@ public sealed record FrameConventionOption(string Key, string DisplayName);
 /// <summary>One stock bar from the current plan that can be selected for STEP export.</summary>
 public sealed class SelectableStockExportItem : ObservableObject
 {
+    private string _title;
+    private string _meta;
     private bool _isSelected;
 
     public SelectableStockExportItem(string jobId, int index, string title, string meta, bool isSelected = true)
     {
         JobId = jobId ?? throw new ArgumentNullException(nameof(jobId));
         Index = index;
-        Title = title ?? string.Empty;
-        Meta = meta ?? string.Empty;
+        _title = title ?? string.Empty;
+        _meta = meta ?? string.Empty;
         _isSelected = isSelected;
     }
 
@@ -42,9 +48,15 @@ public sealed class SelectableStockExportItem : ObservableObject
 
     public int Index { get; }
 
-    public string Title { get; }
+    public string Title => _title;
 
-    public string Meta { get; }
+    public string Meta => _meta;
+
+    internal void UpdateDisplay(string title, string meta)
+    {
+        SetProperty(ref _title, title ?? string.Empty, nameof(Title));
+        SetProperty(ref _meta, meta ?? string.Empty, nameof(Meta));
+    }
 
     public bool IsSelected
     {
@@ -66,11 +78,11 @@ public sealed class SelectableStockExportItem : ObservableObject
 /// </summary>
 public sealed class ExportViewModel : ObservableObject
 {
-    private static readonly FrameConventionOption[] AllFrameConventions =
+    private static FrameConventionOption[] BuildFrameConventions() => new FrameConventionOption[]
     {
-        new(ExportProtocol.FramePlusXStart, "Standard (+X axis, origin at bar start)"),
-        new(ExportProtocol.FramePlusXEnd, "Chuck origin (+X axis, origin at bar end)"),
-        new(ExportProtocol.FramePlusZStart, "Vertical CAM (+Z axis, origin at start)"),
+        new(ExportProtocol.FramePlusXStart, Loc.Current["Export.FramePlusXStart"]),
+        new(ExportProtocol.FramePlusXEnd, Loc.Current["Export.FramePlusXEnd"]),
+        new(ExportProtocol.FramePlusZStart, Loc.Current["Export.FramePlusZStart"]),
     };
 
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exporter;
@@ -79,6 +91,9 @@ public sealed class ExportViewModel : ObservableObject
     private readonly Func<string?>? _pickFolder;
     private readonly PrototypeResult? _result;
 
+    private FrameConventionOption[] _frameConventions;
+    private ExportResponse? _lastResponse;
+    private bool _suppressFrameSelectionReset;
     private string _outputDirectory;
     private string _selectedFrameConvention = ExportProtocol.FramePlusXStart;
     private IReadOnlyList<ExportStockItem> _stocks = Array.Empty<ExportStockItem>();
@@ -101,25 +116,9 @@ public sealed class ExportViewModel : ObservableObject
         _openFolder = openFolder ?? OpenWithShell;
         _pickFolder = pickFolder;
 
+        _frameConventions = BuildFrameConventions();
         SelectableStocks = new ObservableCollection<SelectableStockExportItem>();
-        if (result is not null)
-        {
-            foreach (JobReport job in result.Jobs)
-            {
-                foreach (StockRow stock in job.Stocks)
-                {
-                    double barLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : result.Settings.StockLengthMm;
-                    int partCount = stock.Placements.Length;
-                    string title = string.Create(CultureInfo.InvariantCulture, $"Stock {stock.Index} · {job.JobId}");
-                    string meta = string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"{job.CrossSection} · {barLength:0.#} mm · {partCount} {(partCount == 1 ? "part" : "parts")}");
-                    var item = new SelectableStockExportItem(job.JobId, stock.Index, title, meta, isSelected: true);
-                    item.SelectionChanged += OnStockSelectionChanged;
-                    SelectableStocks.Add(item);
-                }
-            }
-        }
+        PopulateSelectableStocks(selectedKeys: null);
 
         ExportCommand = new AsyncRelayCommand(ExportAsync, () => CanExport);
         BrowseOutputCommand = new RelayCommand(BrowseOutput, () => _pickFolder is not null);
@@ -128,15 +127,22 @@ public sealed class ExportViewModel : ObservableObject
             () => HasOutputDirectory && Directory.Exists(OutputDirectory));
         SelectAllStocksCommand = new RelayCommand(SelectAllStocks, () => HasSelectableStocks);
         SelectNoStocksCommand = new RelayCommand(SelectNoStocks, () => HasSelectableStocks);
+
+        PropertyChangedEventManager.AddHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
     }
 
-    public IReadOnlyList<FrameConventionOption> FrameConventionOptions => AllFrameConventions;
+    public IReadOnlyList<FrameConventionOption> FrameConventionOptions => _frameConventions;
 
     public string SelectedFrameConvention
     {
         get => _selectedFrameConvention;
         set
         {
+            if (_suppressFrameSelectionReset && string.IsNullOrWhiteSpace(value))
+            {
+                return;
+            }
+
             string normalized = string.IsNullOrWhiteSpace(value)
                 ? ExportProtocol.FramePlusXStart
                 : value;
@@ -213,7 +219,105 @@ public sealed class ExportViewModel : ObservableObject
 
     public string IdleText => HasStocks
         ? string.Empty
-        : "No export yet. Choose the folder that holds the run's plan.json, then export.";
+        : (Loc.Current.Language == Loc.Turkish
+            ? "Henüz dışa aktarım yapılmadı. İşin plan.json dosyasını içeren klasörü seçip dışa aktarın."
+            : "No export yet. Choose the folder that holds the run's plan.json, then export.");
+
+    private void PopulateSelectableStocks(HashSet<(string JobId, int Index)>? selectedKeys)
+    {
+        foreach (SelectableStockExportItem old in SelectableStocks)
+        {
+            old.SelectionChanged -= OnStockSelectionChanged;
+        }
+
+        SelectableStocks.Clear();
+        if (_result is null)
+        {
+            return;
+        }
+
+        bool tr = Loc.Current.Language == Loc.Turkish;
+        string stockWord = tr ? "Stok" : "Stock";
+        foreach (JobReport job in _result.Jobs)
+        {
+            foreach (StockRow stock in job.Stocks)
+            {
+                double barLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : _result.Settings.StockLengthMm;
+                int partCount = stock.Placements.Length;
+                string partWord = tr ? "parça" : (partCount == 1 ? "part" : "parts");
+                string title = string.Create(CultureInfo.InvariantCulture, $"{stockWord} {stock.Index} · {job.JobId}");
+                string meta = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{job.CrossSection} · {barLength:0.#} mm · {partCount} {partWord}");
+                bool isSelected = selectedKeys is null || selectedKeys.Contains((job.JobId, stock.Index));
+                var item = new SelectableStockExportItem(job.JobId, stock.Index, title, meta, isSelected);
+                item.SelectionChanged += OnStockSelectionChanged;
+                SelectableStocks.Add(item);
+            }
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        string savedFrame = _selectedFrameConvention;
+        _suppressFrameSelectionReset = true;
+        try
+        {
+            _frameConventions = BuildFrameConventions();
+            OnPropertyChanged(nameof(FrameConventionOptions));
+        }
+        finally
+        {
+            _suppressFrameSelectionReset = false;
+        }
+
+        _selectedFrameConvention = savedFrame;
+        OnPropertyChanged(nameof(SelectedFrameConvention));
+
+        if (_result is not null)
+        {
+            RefreshSelectableStockDisplays();
+        }
+
+        if (_lastResponse is not null)
+        {
+            Apply(_lastResponse);
+        }
+
+        OnPropertyChanged(nameof(IdleText));
+    }
+
+    private void RefreshSelectableStockDisplays()
+    {
+        if (_result is null || SelectableStocks.Count == 0)
+        {
+            return;
+        }
+
+        bool tr = Loc.Current.Language == Loc.Turkish;
+        string stockWord = tr ? "Stok" : "Stock";
+        int itemIndex = 0;
+        foreach (JobReport job in _result.Jobs)
+        {
+            foreach (StockRow stock in job.Stocks)
+            {
+                if (itemIndex >= SelectableStocks.Count)
+                {
+                    return;
+                }
+
+                double barLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : _result.Settings.StockLengthMm;
+                int partCount = stock.Placements.Length;
+                string partWord = tr ? "parça" : (partCount == 1 ? "part" : "parts");
+                string title = string.Create(CultureInfo.InvariantCulture, $"{stockWord} {stock.Index} · {job.JobId}");
+                string meta = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{job.CrossSection} · {barLength:0.#} mm · {partCount} {partWord}");
+                SelectableStocks[itemIndex].UpdateDisplay(title, meta);
+                itemIndex++;
+            }
+        }
+    }
 
     public AsyncRelayCommand ExportCommand { get; }
 
@@ -239,6 +343,7 @@ public sealed class ExportViewModel : ObservableObject
         }
 
         IsExporting = true;
+        _lastResponse = null;
         Banner = string.Empty;
         Stocks = Array.Empty<ExportStockItem>();
 
@@ -248,13 +353,16 @@ public sealed class ExportViewModel : ObservableObject
             ExportRunResult run = _configuredExporter is not null
                 ? await _configuredExporter(OutputDirectory, SelectedFrameConvention, selectedStocks, CancellationToken.None).ConfigureAwait(true)
                 : await _exporter(OutputDirectory, CancellationToken.None).ConfigureAwait(true);
+            _lastResponse = run.Response;
             Apply(run.Response);
             Exported?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
             IsWarning = true;
-            Banner = "Export failed: " + ex.Message;
+            Banner = Loc.Current.Language == Loc.Turkish
+                ? "Dışa aktarım başarısız: " + ex.Message
+                : "Export failed: " + ex.Message;
         }
         finally
         {
@@ -306,6 +414,7 @@ public sealed class ExportViewModel : ObservableObject
 
     private void Apply(ExportResponse response)
     {
+        bool tr = Loc.Current.Language == Loc.Turkish;
         ExportStockItem[] items = response.Results
             .Select(r =>
             {
@@ -314,10 +423,10 @@ public sealed class ExportViewModel : ObservableObject
                     r.Index,
                     r.JobId,
                     written,
-                    written ? "Written" : "Failed",
+                    written ? (tr ? "Yazıldı" : "Written") : (tr ? "Başarısız" : "Failed"),
                     written
-                        ? $"{r.PlacedCount} parts · {r.Path}"
-                        : r.FailureReason ?? "export failed without a reason");
+                        ? (tr ? $"{r.PlacedCount} parça · {r.Path}" : $"{r.PlacedCount} parts · {r.Path}")
+                        : r.FailureReason ?? (tr ? "dışa aktarım neden belirtmeden başarısız oldu" : "export failed without a reason"));
             })
             .ToArray();
 
@@ -327,15 +436,17 @@ public sealed class ExportViewModel : ObservableObject
         if (failed == 0)
         {
             IsWarning = false;
-            Banner = $"All {items.Length} stock bars written.";
+            Banner = tr
+                ? $"{items.Length} stok boyunun tamamı yazıldı."
+                : $"All {items.Length} stock bars written.";
             return;
         }
 
         int partsNotWritten = PartsInFailedStocks(response);
         IsWarning = true;
         Banner = partsNotWritten > 0
-            ? $"{partsNotWritten} parts not written"
-            : $"{failed} stock bars not written";
+            ? (tr ? $"{partsNotWritten} parça yazılamadı" : $"{partsNotWritten} parts not written")
+            : (tr ? $"{failed} stok boyu yazılamadı" : $"{failed} stock bars not written");
     }
 
     /// <summary>
@@ -395,7 +506,9 @@ public sealed class ExportViewModel : ObservableObject
         catch (Exception ex)
         {
             IsWarning = true;
-            Banner = "Could not open the folder: " + ex.Message;
+            Banner = Loc.Current.Language == Loc.Turkish
+                ? "Klasör açılamadı: " + ex.Message
+                : "Could not open the folder: " + ex.Message;
         }
     }
 

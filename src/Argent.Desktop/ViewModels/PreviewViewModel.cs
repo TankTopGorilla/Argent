@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
 using Argent.Application;
+using Argent.Desktop.Localization;
 using Argent.Desktop.Mvvm;
 using Argent.Domain;
 using Argent.Recognition.Isolation.Export;
@@ -47,7 +49,8 @@ public sealed record PreviewSceneView(
     double RightClampDeadzoneMm = 0,
     double IntermediateGapStartMm = 0,
     double IntermediateGapMm = 0,
-    bool IntermediateGapIsRemnant = false)
+    bool IntermediateGapIsRemnant = false,
+    double? RemnantMmOverride = null)
 {
     public int BodyCount => Bodies.Length;
 
@@ -67,8 +70,8 @@ public sealed record PreviewSceneView(
     /// <summary>Placed length on the bar, i.e. the sum of the bodies' planned lengths.</summary>
     public double UsedMm => Bodies.Sum(b => b.LengthMm);
 
-    /// <summary>What is left at the right-hand end — the number the translucent envelope makes visible.</summary>
-    public double RemnantMm => Math.Max(0, LengthMm - UsedMm);
+    /// <summary>What is left at the right-hand end — prefers plan accounting when matched to a result.</summary>
+    public double RemnantMm => RemnantMmOverride ?? Math.Max(0, LengthMm - UsedMm);
 }
 
 /// <summary>One row of the stock selector.</summary>
@@ -126,7 +129,8 @@ public static class PreviewSceneBuilder
         double rightClampDeadzoneMm = 0,
         double intermediateGapStartMm = 0,
         double intermediateGapMm = 0,
-        bool intermediateGapIsRemnant = false)
+        bool intermediateGapIsRemnant = false,
+        double? remnantMmOverride = null)
     {
         ArgumentNullException.ThrowIfNull(stock);
 
@@ -191,7 +195,8 @@ public static class PreviewSceneBuilder
             RightClampDeadzoneMm: Math.Max(0, rightClampDeadzoneMm),
             IntermediateGapStartMm: Math.Max(0, intermediateGapStartMm),
             IntermediateGapMm: Math.Max(0, intermediateGapMm),
-            IntermediateGapIsRemnant: intermediateGapIsRemnant);
+            IntermediateGapIsRemnant: intermediateGapIsRemnant,
+            RemnantMmOverride: remnantMmOverride is double r && double.IsFinite(r) ? Math.Max(0, r) : null);
     }
 
     /// <summary>
@@ -258,6 +263,8 @@ public sealed class PreviewViewModel : ObservableObject
             () => CanGeneratePreview);
         NextPartCommand = new RelayCommand(SelectNextPart, () => _bodies.Length > 0);
         PreviousPartCommand = new RelayCommand(SelectPreviousPart, () => _bodies.Length > 0);
+
+        PropertyChangedEventManager.AddHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
     }
 
     /// <summary>Raised when the operator asks for the camera to frame the whole bar again.</summary>
@@ -425,18 +432,52 @@ public sealed class PreviewViewModel : ObservableObject
         }
     }
 
-    public string Headline => Scene is null
-        ? "No 3D view for this export yet."
-        : FormattableString.Invariant(
-            $"Stock {Scene.Index} · {Scene.JobId} · {Scene.LengthMm:0.#} mm bar");
-
-    public string Detail => Scene is null
-        ? "Generate a 3D preview below, or export with the 3D preview option on."
-        : Scene.HasTailPiece
-            ? FormattableString.Invariant(
-                $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.IntermediateGapMm:0.#} mm intermediate gap · tail piece stays GOOD in chuck")
+    public string Headline => Loc.Current.Language == Loc.Turkish
+        ? (Scene is null
+            ? "Bu dışa aktarım için henüz 3B görünüm yok."
             : FormattableString.Invariant(
-                $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.RemnantMm:0.#} mm left on the bar");
+                $"Stok {Scene.Index} · {Scene.JobId} · {Scene.LengthMm:0.#} mm boy"))
+        : (Scene is null
+            ? "No 3D view for this export yet."
+            : FormattableString.Invariant(
+                $"Stock {Scene.Index} · {Scene.JobId} · {Scene.LengthMm:0.#} mm bar"));
+
+    public string Detail
+    {
+        get
+        {
+            bool tr = Loc.Current.Language == Loc.Turkish;
+            if (Scene is null)
+            {
+                return tr
+                    ? "Aşağıdan 3B önizleme oluşturun veya 3B önizleme seçeneği açık olarak dışa aktarın."
+                    : "Generate a 3D preview below, or export with the 3D preview option on.";
+            }
+
+            string baseText = tr
+                ? (Scene.HasTailPiece
+                    ? FormattableString.Invariant(
+                        $"{Scene.BodyCount} parça · {Scene.TotalTriangles} üçgen · {Scene.IntermediateGapMm:0.#} mm ara boşluk · kuyruk parçası aynada SAĞLAM kalır")
+                    : FormattableString.Invariant(
+                        $"{Scene.BodyCount} parça · {Scene.TotalTriangles} üçgen · boy sonunda {Scene.RemnantMm:0.#} mm kalan"))
+                : (Scene.HasTailPiece
+                    ? FormattableString.Invariant(
+                        $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.IntermediateGapMm:0.#} mm intermediate gap · tail piece stays GOOD in chuck")
+                    : FormattableString.Invariant(
+                        $"{Scene.BodyCount} parts · {Scene.TotalTriangles} triangles · {Scene.RemnantMm:0.#} mm left on the bar"));
+
+            int totalPlanStocks = _result?.Invoke()?.TotalStocks ?? 0;
+            if (_file is not null && totalPlanStocks > _file.Stocks.Length)
+            {
+                string subsetNote = tr
+                    ? FormattableString.Invariant($" · Dışa aktarılan {totalPlanStocks} stoktan {_file.Stocks.Length} tanesi gösteriliyor")
+                    : FormattableString.Invariant($" · Showing {_file.Stocks.Length} of {totalPlanStocks} exported stocks");
+                return baseText + subsetNote;
+            }
+
+            return baseText;
+        }
+    }
 
     public string TailOperatorNotice
     {
@@ -545,18 +586,18 @@ public sealed class PreviewViewModel : ObservableObject
         }
 
         UnavailableMessage = string.Empty;
+        (string JobId, int Index)? priorSelection = _selectedStock is null
+            ? null
+            : (_selectedStock.JobId, _selectedStock.Index);
+
         _refreshOnSelect = false;
-        _stocks = _file.Stocks
-            .Select(stock => new PreviewStockOption(
-                stock.Index,
-                stock.JobId ?? string.Empty,
-                $"Stock {stock.Index} · {stock.JobId}",
-                FormattableString.Invariant(
-                    $"{stock.LengthMm:0.#} mm · {stock.Bodies?.Length ?? 0} {(stock.Bodies?.Length == 1 ? "part" : "parts")}")))
-            .ToImmutableArray();
+        _stocks = BuildStockOptions(_file);
         OnPropertyChanged(nameof(Stocks));
 
-        _selectedStock = _stocks.Length > 0 ? _stocks[0] : null;
+        _selectedStock = priorSelection is { } prev
+            ? _stocks.FirstOrDefault(s => s.Index == prev.Index && string.Equals(s.JobId, prev.JobId, StringComparison.Ordinal))
+              ?? (_stocks.Length > 0 ? _stocks[0] : null)
+            : (_stocks.Length > 0 ? _stocks[0] : null);
         OnPropertyChanged(nameof(SelectedStock));
 
         _refreshOnSelect = true;
@@ -565,6 +606,58 @@ public sealed class PreviewViewModel : ObservableObject
         RefreshStats();
         RaiseHeadline();
         RefreshCommandStates();
+    }
+
+    private static ImmutableArray<PreviewStockOption> BuildStockOptions(PreviewMeshFile file)
+    {
+        bool tr = Loc.Current.Language == Loc.Turkish;
+        string stockWord = tr ? "Stok" : "Stock";
+        return file.Stocks
+            .Select(stock =>
+            {
+                int count = stock.Bodies?.Length ?? 0;
+                string partWord = tr ? "parça" : (count == 1 ? "part" : "parts");
+                return new PreviewStockOption(
+                    stock.Index,
+                    stock.JobId ?? string.Empty,
+                    $"{stockWord} {stock.Index} · {stock.JobId}",
+                    FormattableString.Invariant($"{stock.LengthMm:0.#} mm · {count} {partWord}"));
+            })
+            .ToImmutableArray();
+    }
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_file is not null && Scene is not null)
+        {
+            (string JobId, int Index)? prior = _selectedStock is null
+                ? null
+                : (_selectedStock.JobId, _selectedStock.Index);
+
+            _refreshOnSelect = false;
+            _stocks = BuildStockOptions(_file);
+            OnPropertyChanged(nameof(Stocks));
+            _selectedStock = prior is { } prev
+                ? _stocks.FirstOrDefault(s => s.Index == prev.Index && string.Equals(s.JobId, prev.JobId, StringComparison.Ordinal))
+                : null;
+            OnPropertyChanged(nameof(SelectedStock));
+            _refreshOnSelect = true;
+
+            PreviewStockMesh? meshStock = _selectedStock is null
+                ? null
+                : _file.Stocks.FirstOrDefault(
+                    s => s.Index == _selectedStock.Index &&
+                         string.Equals(s.JobId, _selectedStock.JobId, StringComparison.Ordinal));
+            StockRow? matchedStock = meshStock is null ? null : FindStockRow(meshStock, out _);
+            TailOperatorNotice = matchedStock is { HasTailPiece: true }
+                ? ResultsViewModel.FormatTailOperatorNotice(matchedStock)
+                : string.Empty;
+
+            RebuildPartLists(preserveSelection: true, raiseCanExecute: false);
+            RefreshStats();
+        }
+
+        RaiseHeadline();
     }
 
     private void ClearScene(string message, double elapsedMs)
@@ -631,6 +724,7 @@ public sealed class PreviewViewModel : ObservableObject
         double gapStartMm = matchedStock?.IntermediateGapStartMm ?? 0;
         double gapMm = matchedStock?.IntermediateGapMm ?? 0;
         bool gapIsRemnant = matchedStock is { HasTailPiece: true, RemnantMm: > 0 };
+        double? remnantOverride = matchedStock?.WasteMm;
 
         Scene = PreviewSceneBuilder.Build(
             stock,
@@ -639,7 +733,8 @@ public sealed class PreviewViewModel : ObservableObject
             rightClampMm,
             gapStartMm,
             gapMm,
-            gapIsRemnant);
+            gapIsRemnant,
+            remnantOverride);
         TailOperatorNotice = matchedStock is { HasTailPiece: true }
             ? ResultsViewModel.FormatTailOperatorNotice(matchedStock)
             : string.Empty;
@@ -648,7 +743,7 @@ public sealed class PreviewViewModel : ObservableObject
         RaiseHeadline();
     }
 
-    private void RebuildPartLists(bool preserveSelection)
+    private void RebuildPartLists(bool preserveSelection, bool raiseCanExecute = true)
     {
         string? priorInstance = preserveSelection ? _selectedBody?.InstanceId : null;
         string? priorPart = preserveSelection ? _selectedLegendItem?.PartId : null;
@@ -680,8 +775,11 @@ public sealed class PreviewViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedLegendItem));
         OnPropertyChanged(nameof(SelectedInstanceId));
         OnPropertyChanged(nameof(SelectedPartId));
-        NextPartCommand.RaiseCanExecuteChanged();
-        PreviousPartCommand.RaiseCanExecuteChanged();
+        if (raiseCanExecute)
+        {
+            NextPartCommand.RaiseCanExecuteChanged();
+            PreviousPartCommand.RaiseCanExecuteChanged();
+        }
     }
 
     private void SelectNextPart()
@@ -762,22 +860,31 @@ public sealed class PreviewViewModel : ObservableObject
     /// <summary>"N bodies · M triangles · loaded in K ms" for whatever is on screen right now.</summary>
     private void RefreshStats()
     {
-        Stats = Scene is null
-            ? string.Empty
+        if (Scene is null)
+        {
+            Stats = string.Empty;
+            return;
+        }
+
+        bool tr = Loc.Current.Language == Loc.Turkish;
+        Stats = tr
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{Scene.BodyCount} gövde · {Scene.TotalTriangles} üçgen · {LoadMilliseconds:0} ms sürede yüklendi")
             : string.Create(
                 CultureInfo.InvariantCulture,
                 $"{Plural(Scene.BodyCount, "body", "bodies")} · {Plural(Scene.TotalTriangles, "triangle", "triangles")} · loaded in {LoadMilliseconds:0} ms");
     }
 
     /// <summary>
-    /// True when the payload's stocks and placed bodies match <paramref name="result"/> exactly:
-    /// same total stock count, every <c>(JobId, Index)</c> present once, same placement count per
-    /// stock, and every placed body's <c>InstanceId</c> and <c>StartMm</c> within 0.5 mm. Two
-    /// different nests of the same profile will therefore never falsely match.
+    /// True when the payload's stocks and placed bodies match a verified non-empty subset (or full
+    /// set) of <paramref name="result"/>: 1..TotalStocks unique <c>(JobId, Index)</c> entries, same
+    /// placement count per stock, and every placed body's <c>InstanceId</c> and <c>StartMm</c>
+    /// within 0.5 mm. Supports partial stock exports while still rejecting stale runs.
     /// </summary>
     internal static bool Matches(PrototypeResult result, PreviewMeshFile file)
     {
-        if (file.Stocks.Length != result.TotalStocks)
+        if (file.Stocks.Length == 0 || file.Stocks.Length > result.TotalStocks)
         {
             return false;
         }
@@ -864,9 +971,11 @@ public sealed class PreviewViewModel : ObservableObject
                     ? PreviewPalette.TailPieceArgb
                     : PreviewPalette.ArgbAt(0);
             int displayIndex = i + 1;
+            bool tr = Loc.Current.Language == Loc.Turkish;
+            string tailTag = tr ? " · [AYNADA SAĞLAM]" : " · [KEEP IN CHUCK]";
             string label = FormattableString.Invariant(
                 $"#{displayIndex} {body.InstanceId} · {body.LengthMm:0.#} mm @ {body.StartMm:0.#} mm") +
-                (body.IsTailPiece ? " · [KEEP IN CHUCK]" : string.Empty);
+                (body.IsTailPiece ? tailTag : string.Empty);
 
             builder.Add(new PreviewPlacedBodyItem(
                 displayIndex,

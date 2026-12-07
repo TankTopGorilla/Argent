@@ -1,9 +1,11 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using Argent.Application;
+using Argent.Desktop.Localization;
 using Argent.Desktop.Mvvm;
 
 namespace Argent.Desktop.ViewModels;
@@ -53,6 +55,7 @@ public sealed class RunViewModel : ObservableObject, IDisposable
 
         CancelCommand = new RelayCommand(Cancel, () => IsRunning && !_cancellation.IsCancellationRequested);
         BackCommand = new RelayCommand(GoBack, () => IsFinished);
+        PropertyChangedEventManager.AddHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
     }
 
     /// <summary>The run finished successfully with this result.</summary>
@@ -118,7 +121,28 @@ public sealed class RunViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Phase detail plus elapsed seconds, e.g. "recognizing: 19 parts · 12s".</summary>
-    public string StatusText => $"{_phaseText} · {_clock.Elapsed.TotalSeconds:0}s";
+    public string StatusText => $"{LocalizePhase(_phaseText)} · {_clock.Elapsed.TotalSeconds:0}s";
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e) =>
+        OnPropertyChanged(nameof(StatusText));
+
+    private static string LocalizePhase(string phaseText)
+    {
+        if (Loc.Current.Language != Loc.Turkish)
+        {
+            return phaseText;
+        }
+
+        return phaseText switch
+        {
+            "starting" => "başlatılıyor",
+            "done" => "tamamlandı",
+            "cancelled" => "iptal edildi",
+            "failed" => "başarısız",
+            "cancelling" => "iptal ediliyor",
+            _ => phaseText,
+        };
+    }
 
     public RelayCommand CancelCommand { get; }
 
@@ -192,6 +216,7 @@ public sealed class RunViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        PropertyChangedEventManager.RemoveHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
         _ticker.Stop();
         _ticker.Tick -= _tickHandler;
         _clock.Stop();

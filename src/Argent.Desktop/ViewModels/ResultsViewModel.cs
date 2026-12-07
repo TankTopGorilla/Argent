@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -28,7 +29,11 @@ public sealed record PlacementLine(
     string Orientation = "",
     double RollDegrees = 0,
     bool IsTailPiece = false,
-    string TailBadge = "");
+    string TailBadge = "")
+{
+    /// <summary>True whenever the part is flipped, rolled, or both.</summary>
+    public bool HasOrientation => !string.IsNullOrEmpty(Orientation);
+}
 
 /// <summary>One cut-angle display choice shown on the results screen.</summary>
 public sealed record AngleDisplayOption(CutAngleDisplayMode Value, string DisplayName);
@@ -213,19 +218,24 @@ public sealed class ResultsViewModel : ObservableObject
     /// <summary>The bar's drawing width in device units; <see cref="StockBarGeometry"/> scales to it.</summary>
     public const double BarWidth = 800;
 
-    private static readonly ImmutableArray<AngleDisplayOption> AllAngleDisplayOptions = ImmutableArray.Create(
-        new AngleDisplayOption(CutAngleDisplayMode.NormalVsAxis, "Normal-vs-axis (0° = square)"),
-        new AngleDisplayOption(CutAngleDisplayMode.SawSetting, "Saw setting (90° = square)"),
-        new AngleDisplayOption(CutAngleDisplayMode.Both, "Both (normal + saw)"));
+    private static ImmutableArray<AngleDisplayOption> BuildAngleDisplayOptions() => ImmutableArray.Create(
+        new AngleDisplayOption(CutAngleDisplayMode.NormalVsAxis, Loc.Current["Results.AngleNormal"]),
+        new AngleDisplayOption(CutAngleDisplayMode.SawSetting, Loc.Current["Results.AngleSaw"]),
+        new AngleDisplayOption(CutAngleDisplayMode.Both, Loc.Current["Results.AngleBoth"]));
 
-    private static readonly ImmutableArray<PricingModeOption> AllPricingModeOptions = ImmutableArray.Create(
-        new PricingModeOption(MaterialPricingMode.PerKg, "Per kg"),
-        new PricingModeOption(MaterialPricingMode.PerMeter, "Per meter"));
+    private static ImmutableArray<PricingModeOption> BuildPricingModeOptions() => ImmutableArray.Create(
+        new PricingModeOption(MaterialPricingMode.PerKg, Loc.Current["Results.PricingPerKg"]),
+        new PricingModeOption(MaterialPricingMode.PerMeter, Loc.Current["Results.PricingPerMeter"]));
 
     private readonly string _outputDirectory;
     private readonly Action<string> _openFile;
     private readonly string _remnantsPath;
     private readonly Action<CutAngleDisplayMode, MaterialSpec>? _onPreferencesChanged;
+    private ImmutableArray<SummaryCard> _summary;
+    private ImmutableArray<StockResultView> _stocks;
+    private ImmutableArray<AttentionItem> _attention;
+    private ImmutableArray<AngleDisplayOption> _angleDisplayOptions;
+    private ImmutableArray<PricingModeOption> _pricingModeOptions;
     private string _remnantsSavedMessage = string.Empty;
     private string _shopOutputBanner = string.Empty;
     private bool _isShopOutputError;
@@ -285,9 +295,11 @@ public sealed class ResultsViewModel : ObservableObject
         }
 
         Result = result;
-        Summary = BuildSummary(result);
-        Stocks = BuildStocks(result, _angleDisplayMode, RaiseInspectStockIn3D);
-        Attention = BuildAttention(result);
+        _angleDisplayOptions = BuildAngleDisplayOptions();
+        _pricingModeOptions = BuildPricingModeOptions();
+        _summary = BuildSummary(result);
+        _stocks = BuildStocks(result, _angleDisplayMode, RaiseInspectStockIn3D);
+        _attention = BuildAttention(result);
         StrategyComparisons = BuildStrategyComparisons(result);
         OpenHtmlReportCommand = new RelayCommand(OpenHtmlReport, CanOpenHtmlReport);
         OpenLabelsCommand = new RelayCommand(OpenLabels, CanWriteShopOutputs);
@@ -296,6 +308,7 @@ public sealed class ResultsViewModel : ObservableObject
         InspectStockIn3DCommand = new RelayCommand(InspectStockIn3D);
 
         RecalculateEstimate(notify: false);
+        PropertyChangedEventManager.AddHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
     }
 
     /// <summary>Raised when the operator asks to inspect a specific stock in the 3D preview.</summary>
@@ -326,7 +339,7 @@ public sealed class ResultsViewModel : ObservableObject
     public RelayCommand InspectStockIn3DCommand { get; }
 
     /// <summary>Selectable cut-angle conventions for the live cut-schedule toggle.</summary>
-    public IReadOnlyList<AngleDisplayOption> AngleDisplayOptions => AllAngleDisplayOptions;
+    public IReadOnlyList<AngleDisplayOption> AngleDisplayOptions => _angleDisplayOptions;
 
     /// <summary>Active cut-angle display convention; changing it updates all placement rows live.</summary>
     public CutAngleDisplayMode AngleDisplayMode
@@ -346,16 +359,27 @@ public sealed class ResultsViewModel : ObservableObject
     }
 
     /// <summary>Operator explanation of the active cut-angle convention.</summary>
-    public string AngleConventionNote => _angleDisplayMode switch
-    {
-        CutAngleDisplayMode.NormalVsAxis =>
-            "Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal).",
-        CutAngleDisplayMode.SawSetting =>
-            "Cut angles are shown as saw-setting degrees (90° = square, saw = 90° - normal).",
-        CutAngleDisplayMode.Both =>
-            "Cut angles show both normal-vs-axis (0° = square) and saw setting (90° = square).",
-        _ => "Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal).",
-    };
+    public string AngleConventionNote => Loc.Current.Language == Loc.Turkish
+        ? _angleDisplayMode switch
+        {
+            CutAngleDisplayMode.NormalVsAxis =>
+                "Kesim açıları kesim düzlemi normali ile profil ekseni arasındadır (0° = düz, testere = 90° - normal).",
+            CutAngleDisplayMode.SawSetting =>
+                "Kesim açıları testere açısı olarak gösterilir (90° = düz, testere = 90° - normal).",
+            CutAngleDisplayMode.Both =>
+                "Kesim açıları hem eksen normalini (0° = düz) hem testere ayarını (90° = düz) gösterir.",
+            _ => "Kesim açıları kesim düzlemi normali ile profil ekseni arasındadır (0° = düz, testere = 90° - normal).",
+        }
+        : _angleDisplayMode switch
+        {
+            CutAngleDisplayMode.NormalVsAxis =>
+                "Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal).",
+            CutAngleDisplayMode.SawSetting =>
+                "Cut angles are shown as saw-setting degrees (90° = square, saw = 90° - normal).",
+            CutAngleDisplayMode.Both =>
+                "Cut angles show both normal-vs-axis (0° = square) and saw setting (90° = square).",
+            _ => "Cut angles are cut-plane normal vs. tube axis (0° = square, saw = 90° - normal).",
+        };
 
     /// <summary>Built-in material density presets.</summary>
     public ImmutableArray<MaterialPreset> MaterialPresets => MaterialEstimator.Presets;
@@ -408,7 +432,7 @@ public sealed class ResultsViewModel : ObservableObject
     }
 
     /// <summary>Selectable supplier pricing bases.</summary>
-    public IReadOnlyList<PricingModeOption> PricingModeOptions => AllPricingModeOptions;
+    public IReadOnlyList<PricingModeOption> PricingModeOptions => _pricingModeOptions;
 
     /// <summary>Whether raw bar cost is calculated per kilogram or per meter.</summary>
     public MaterialPricingMode PricingMode
@@ -518,11 +542,11 @@ public sealed class ResultsViewModel : ObservableObject
     }
 
     /// <summary>Summary tiles in reading order; empty before the first completed run.</summary>
-    public ImmutableArray<SummaryCard> Summary { get; }
+    public ImmutableArray<SummaryCard> Summary => _summary;
 
-    public ImmutableArray<StockResultView> Stocks { get; }
+    public ImmutableArray<StockResultView> Stocks => _stocks;
 
-    public ImmutableArray<AttentionItem> Attention { get; }
+    public ImmutableArray<AttentionItem> Attention => _attention;
 
     /// <summary>Side-by-side strategy comparisons populated when multi-strategy (auto) nesting ran.</summary>
     public ImmutableArray<StrategyComparisonGroup> StrategyComparisons { get; }
@@ -533,25 +557,78 @@ public sealed class ResultsViewModel : ObservableObject
 
     public bool HasTailRecovery => Result is { TotalTailPieces: > 0 };
 
-    public string Headline => Result is null
-        ? "No completed run yet."
-        : $"{Result.TotalPlaced} parts placed on {Result.TotalStocks} stock bars.";
+    public string Headline => Loc.Current.Language == Loc.Turkish
+        ? (Result is null
+            ? "Henüz tamamlanan bir iş yok."
+            : $"{Result.TotalPlaced} parça, {Result.TotalStocks} stok boyuna yerleştirildi.")
+        : (Result is null
+            ? "No completed run yet."
+            : $"{Result.TotalPlaced} parts placed on {Result.TotalStocks} stock bars.");
 
-    public string Detail => Result is null
-        ? "Run a job from Setup to see its results here."
-        : $"{Result.TotalUnplaced} unplaced · {Result.TotalBlocked} blocked · " +
-          $"{Result.TotalCommonCuts} {Plural(Result.TotalCommonCuts, "common cut", "common cuts")}" +
-          (Result.Settings.HeadTrimMm > 0
-              ? $" · head trim {Mm(Result.Settings.HeadTrimMm)} mm ({Mm(Result.Settings.HeadTrimConsumedMm)} mm with kerf)"
-              : string.Empty) +
-          (Result.TotalTailPieces > 0
-              ? $" · {Result.TotalTailPieces} clamp tail {Plural(Result.TotalTailPieces, "piece", "pieces")} (+{Mm(Result.TotalRecoveredClampMm)} mm reclaimed)"
-              : string.Empty);
+    public string Detail => Loc.Current.Language == Loc.Turkish
+        ? (Result is null
+            ? "Sonuçları burada görmek için Kurulum ekranından bir iş çalıştırın."
+            : $"{Result.TotalUnplaced} yerleşmeyen · {Result.TotalBlocked} engellenen · " +
+              $"{Result.TotalCommonCuts} ortak kesim" +
+              (Result.Settings.HeadTrimMm > 0
+                  ? $" · baş kesim {Mm(Result.Settings.HeadTrimMm)} mm (kerfle {Mm(Result.Settings.HeadTrimConsumedMm)} mm)"
+                  : string.Empty) +
+              (Result.TotalTailPieces > 0
+                  ? $" · {Result.TotalTailPieces} klemp kuyruk parçası (+{Mm(Result.TotalRecoveredClampMm)} mm geri kazanıldı)"
+                  : string.Empty))
+        : (Result is null
+            ? "Run a job from Setup to see its results here."
+            : $"{Result.TotalUnplaced} unplaced · {Result.TotalBlocked} blocked · " +
+              $"{Result.TotalCommonCuts} {Plural(Result.TotalCommonCuts, "common cut", "common cuts")}" +
+              (Result.Settings.HeadTrimMm > 0
+                  ? $" · head trim {Mm(Result.Settings.HeadTrimMm)} mm ({Mm(Result.Settings.HeadTrimConsumedMm)} mm with kerf)"
+                  : string.Empty) +
+              (Result.TotalTailPieces > 0
+                  ? $" · {Result.TotalTailPieces} clamp tail {Plural(Result.TotalTailPieces, "piece", "pieces")} (+{Mm(Result.TotalRecoveredClampMm)} mm reclaimed)"
+                  : string.Empty));
 
     /// <summary>Shown inside the attention section only when a result exists and nothing needs attention.</summary>
     public string AttentionSummary => Result is not null && Attention.Length == 0
-        ? "No parts need attention."
+        ? (Loc.Current.Language == Loc.Turkish ? "Dikkat gerektiren parça yok." : "No parts need attention.")
         : string.Empty;
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Dictionary<(string JobId, int Index), string?> selectedByStock = new();
+        foreach (StockResultView stock in _stocks)
+        {
+            if (stock.SelectedInstanceId is not null)
+            {
+                selectedByStock[(stock.JobId, stock.Index)] = stock.SelectedInstanceId;
+            }
+        }
+
+        _angleDisplayOptions = BuildAngleDisplayOptions();
+        _pricingModeOptions = BuildPricingModeOptions();
+        _summary = BuildSummary(Result);
+        _stocks = BuildStocks(Result, _angleDisplayMode, RaiseInspectStockIn3D);
+        foreach (StockResultView stock in _stocks)
+        {
+            if (selectedByStock.TryGetValue((stock.JobId, stock.Index), out string? selectedId) && selectedId is not null)
+            {
+                stock.SelectInstanceCommand.Execute(selectedId);
+            }
+        }
+
+        _attention = BuildAttention(Result);
+
+        OnPropertyChanged(nameof(AngleDisplayOptions));
+        OnPropertyChanged(nameof(AngleDisplayMode));
+        OnPropertyChanged(nameof(AngleConventionNote));
+        OnPropertyChanged(nameof(PricingModeOptions));
+        OnPropertyChanged(nameof(PricingMode));
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(Stocks));
+        OnPropertyChanged(nameof(Attention));
+        OnPropertyChanged(nameof(Headline));
+        OnPropertyChanged(nameof(Detail));
+        OnPropertyChanged(nameof(AttentionSummary));
+    }
 
     private string HtmlReportPath => string.IsNullOrWhiteSpace(_outputDirectory)
         ? string.Empty
@@ -665,7 +742,9 @@ public sealed class ResultsViewModel : ObservableObject
         catch (Exception ex)
         {
             IsShopOutputError = true;
-            ShopOutputBanner = $"Could not open HTML report: {ex.Message}";
+            ShopOutputBanner = Loc.Current.Language == Loc.Turkish
+                ? $"HTML raporu açılamadı: {ex.Message}"
+                : $"Could not open HTML report: {ex.Message}";
         }
     }
 
@@ -692,7 +771,9 @@ public sealed class ResultsViewModel : ObservableObject
         catch (Exception ex)
         {
             IsShopOutputError = true;
-            ShopOutputBanner = $"Could not open printable labels: {ex.Message}";
+            ShopOutputBanner = Loc.Current.Language == Loc.Turkish
+                ? $"Yazdırılabilir etiketler açılamadı: {ex.Message}"
+                : $"Could not open printable labels: {ex.Message}";
         }
     }
 
@@ -709,14 +790,20 @@ public sealed class ResultsViewModel : ObservableObject
                 Result!, _outputDirectory, AngleDisplayMode, Estimate);
 
             IsShopOutputError = false;
-            ShopOutputBanner = purchasingPath is not null
-                ? $"Exported cutlist.csv and purchasing.csv to {_outputDirectory}"
-                : $"Exported cutlist.csv to {_outputDirectory}";
+            ShopOutputBanner = Loc.Current.Language == Loc.Turkish
+                ? (purchasingPath is not null
+                    ? $"cutlist.csv ve purchasing.csv şu klasöre aktarıldı: {_outputDirectory}"
+                    : $"cutlist.csv şu klasöre aktarıldı: {_outputDirectory}")
+                : (purchasingPath is not null
+                    ? $"Exported cutlist.csv and purchasing.csv to {_outputDirectory}"
+                    : $"Exported cutlist.csv to {_outputDirectory}");
         }
         catch (Exception ex)
         {
             IsShopOutputError = true;
-            ShopOutputBanner = $"Could not export CSV files: {ex.Message}";
+            ShopOutputBanner = Loc.Current.Language == Loc.Turkish
+                ? $"CSV dosyaları dışa aktarılamadı: {ex.Message}"
+                : $"Could not export CSV files: {ex.Message}";
         }
     }
 
@@ -737,22 +824,25 @@ public sealed class ResultsViewModel : ObservableObject
                 return;
             }
 
+            bool tr = Loc.Current.Language == Loc.Turkish;
             string ids = added.Length <= 3
                 ? string.Join(", ", added.Select(item => item.Id))
-                : string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{string.Join(", ", added.Take(3).Select(item => item.Id))} +{added.Length - 3} more");
+                : tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"{string.Join(", ", added.Take(3).Select(item => item.Id))} +{added.Length - 3} daha")
+                    : string.Create(CultureInfo.InvariantCulture, $"{string.Join(", ", added.Take(3).Select(item => item.Id))} +{added.Length - 3} more");
 
-            RemnantsSavedMessage = string.Create(
-                CultureInfo.InvariantCulture,
-                $"Saved {added.Length} reusable {Plural(added.Length, "remnant", "remnants")} to rack inventory ({ids})");
+            RemnantsSavedMessage = tr
+                ? string.Create(CultureInfo.InvariantCulture, $"{added.Length} kullanılabilir artık stok rafına kaydedildi ({ids})")
+                : string.Create(CultureInfo.InvariantCulture, $"Saved {added.Length} reusable {Plural(added.Length, "remnant", "remnants")} to rack inventory ({ids})");
 
             RemnantsSaved?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
             IsShopOutputError = true;
-            ShopOutputBanner = $"Could not save remnants: {ex.Message}";
+            ShopOutputBanner = Loc.Current.Language == Loc.Turkish
+                ? $"Artıklar kaydedilemedi: {ex.Message}"
+                : $"Could not save remnants: {ex.Message}";
         }
     }
 
@@ -794,14 +884,15 @@ public sealed class ResultsViewModel : ObservableObject
             return ImmutableArray<SummaryCard>.Empty;
         }
 
+        bool tr = Loc.Current.Language == Loc.Turkish;
         return ImmutableArray.Create(
-            new SummaryCard("Stocks", Int(result.TotalStocks)),
-            new SummaryCard("Placed", Int(result.TotalPlaced)),
-            new SummaryCard("Unplaced", Int(result.TotalUnplaced)),
-            new SummaryCard("Blocked", Int(result.TotalBlocked)),
-            new SummaryCard("Review", Int(result.TotalReviewQuantity)),
-            new SummaryCard("Utilization", Pct(OverallUtilization(result))),
-            new SummaryCard("Shared cuts", Int(result.TotalCommonCuts)));
+            new SummaryCard(tr ? "Stoklar" : "Stocks", Int(result.TotalStocks)),
+            new SummaryCard(tr ? "Yerleştirilen" : "Placed", Int(result.TotalPlaced)),
+            new SummaryCard(tr ? "Yerleşmeyen" : "Unplaced", Int(result.TotalUnplaced)),
+            new SummaryCard(tr ? "Engellenen" : "Blocked", Int(result.TotalBlocked)),
+            new SummaryCard(tr ? "İnceleme" : "Review", Int(result.TotalReviewQuantity)),
+            new SummaryCard(tr ? "Verimlilik" : "Utilization", Pct(OverallUtilization(result))),
+            new SummaryCard(tr ? "Ortak kesim" : "Shared cuts", Int(result.TotalCommonCuts)));
     }
 
     private void RaiseInspectStockIn3D(string jobId, int stockIndex) =>
@@ -858,12 +949,19 @@ public sealed class ResultsViewModel : ObservableObject
 
                 ImmutableArray<PlacementLine> placements = BuildPlacements(rows, angleDisplayMode);
 
+                bool tr = Loc.Current.Language == Loc.Turkish;
                 double used = Math.Max(0.0, rows.Sum(p => p.LengthMm + (p.ProfileAdvanceMm < 0 ? p.ProfileAdvanceMm : 0.0)));
-                string meta = string.Create(CultureInfo.InvariantCulture,
-                    $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}") +
-                    (stock.HasTailPiece
-                        ? string.Create(CultureInfo.InvariantCulture, $" · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed")
-                        : string.Empty);
+                string meta = tr
+                    ? string.Create(CultureInfo.InvariantCulture,
+                        $"{used:0.#} / {stockLengthMm:0.#} mm kullanıldı · {stock.CommonCutCount} ortak kesim") +
+                      (stock.HasTailPiece
+                          ? string.Create(CultureInfo.InvariantCulture, $" · +{Mm(stock.RecoveredClampMm)} mm klemp kazanımı")
+                          : string.Empty)
+                    : string.Create(CultureInfo.InvariantCulture,
+                        $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}") +
+                      (stock.HasTailPiece
+                          ? string.Create(CultureInfo.InvariantCulture, $" · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed")
+                          : string.Empty);
 
                 StockBarStartZones startZones = stockLengthMm > 0
                     ? StockBarGeometry.BuildStartZones(startGapMm, headTrimMm, kerfMm, stockLengthMm, BarWidth)
@@ -881,7 +979,7 @@ public sealed class ResultsViewModel : ObservableObject
                 double remnantWidth = 0;
                 double intermediateScrapX = 0;
                 double intermediateScrapWidth = 0;
-                string remnantTooltip = "Reusable remnant";
+                string remnantTooltip = tr ? "Kullanılabilir artık" : "Reusable remnant";
                 string intermediateGapTooltip = string.Empty;
 
                 if (stock.HasTailPiece)
@@ -896,15 +994,17 @@ public sealed class ResultsViewModel : ObservableObject
                         {
                             remnantX = gapX;
                             remnantWidth = gapW;
-                            remnantTooltip = string.Create(CultureInfo.InvariantCulture,
-                                $"Isolated intermediate remnant (drops ahead of chuck, reusable): {Mm(remnantMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)");
+                            remnantTooltip = tr
+                                ? string.Create(CultureInfo.InvariantCulture, $"İzole ara artık (ayna önünde düşer, tekrar kullanılabilir): {Mm(remnantMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)")
+                                : string.Create(CultureInfo.InvariantCulture, $"Isolated intermediate remnant (drops ahead of chuck, reusable): {Mm(remnantMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)");
                         }
                         else
                         {
                             intermediateScrapX = gapX;
                             intermediateScrapWidth = gapW;
-                            intermediateGapTooltip = string.Create(CultureInfo.InvariantCulture,
-                                $"Isolated intermediate scrap (drops ahead of chuck as SCRAP): {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)");
+                            intermediateGapTooltip = tr
+                                ? string.Create(CultureInfo.InvariantCulture, $"İzole ara fire (ayna önünde HURDA olarak düşer): {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)")
+                                : string.Create(CultureInfo.InvariantCulture, $"Isolated intermediate scrap (drops ahead of chuck as SCRAP): {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm)");
                         }
                     }
                 }
@@ -920,9 +1020,10 @@ public sealed class ResultsViewModel : ObservableObject
                 }
 
                 string? materialName = ResolveJobMaterialName(job.MaterialKey);
+                string stockWord = tr ? "Stok" : "Stock";
                 string stockTitle = materialName is null
-                    ? $"Stock {stock.Index} · {job.JobId}"
-                    : $"Stock {stock.Index} · {job.JobId} · {materialName}";
+                    ? $"{stockWord} {stock.Index} · {job.JobId}"
+                    : $"{stockWord} {stock.Index} · {job.JobId} · {materialName}";
 
                 stocks.Add(new StockResultView(
                     stock.Index,
@@ -971,6 +1072,7 @@ public sealed class ResultsViewModel : ObservableObject
         PlacedRow[] rows,
         CutAngleDisplayMode angleDisplayMode)
     {
+        bool tr = Loc.Current.Language == Loc.Turkish;
         var placements = ImmutableArray.CreateBuilder<PlacementLine>(rows.Length);
         foreach (PlacedRow row in rows)
         {
@@ -978,16 +1080,18 @@ public sealed class ResultsViewModel : ObservableObject
                 row.InstanceId,
                 Mm(row.LengthMm),
                 FormatCut(row.LeftEnd, angleDisplayMode),
-                row.IsTailPiece ? "Raw 90° (no cut — in chuck)" : FormatCut(row.RightEnd, angleDisplayMode),
+                row.IsTailPiece
+                    ? (tr ? "Ham 90° (kesim yok — aynada)" : "Raw 90° (no cut — in chuck)")
+                    : FormatCut(row.RightEnd, angleDisplayMode),
                 Mm(row.StartMm),
                 Mm(row.StartMm + row.LengthMm),
-                row.CommonCutPartnerId is null ? string.Empty : "shared",
+                row.CommonCutPartnerId is null ? string.Empty : (tr ? "ortak" : "shared"),
                 IsReversed: row.IsReversed,
                 Orientation: FormatOrientation(row.IsReversed, row.RollDegrees),
                 RollDegrees: row.RollDegrees,
                 IsTailPiece: row.IsTailPiece,
                 TailBadge: row.IsTailPiece
-                    ? (Loc.Current.Language == Loc.Turkish ? "AYNADA SAĞLAM" : "KEEP IN CHUCK")
+                    ? (tr ? "AYNADA SAĞLAM" : "KEEP IN CHUCK")
                     : string.Empty));
         }
 
@@ -996,11 +1100,13 @@ public sealed class ResultsViewModel : ObservableObject
 
     private static string FormatOrientation(bool isReversed, double rollDegrees)
     {
+        bool tr = Loc.Current.Language == Loc.Turkish;
+        string flipped = tr ? "↻ Ters" : "↻ Flipped";
         bool hasRoll = Math.Abs(rollDegrees) > 1e-6;
         if (isReversed && hasRoll)
-            return string.Create(CultureInfo.InvariantCulture, $"↻ Flipped · ⟲ {rollDegrees:0.#}°");
+            return string.Create(CultureInfo.InvariantCulture, $"{flipped} · ⟲ {rollDegrees:0.#}°");
         if (isReversed)
-            return "↻ Flipped";
+            return flipped;
         if (hasRoll)
             return string.Create(CultureInfo.InvariantCulture, $"⟲ {rollDegrees:0.#}°");
         return string.Empty;
@@ -1017,39 +1123,46 @@ public sealed class ResultsViewModel : ObservableObject
 
     private static string FormatRemnantSummary(StockRow stock, PrototypeRunSettings settings)
     {
+        bool tr = Loc.Current.Language == Loc.Turkish;
         if (stock.HasTailPiece)
         {
             if (stock.IntermediateGapMm <= 0)
             {
-                return string.Create(CultureInfo.InvariantCulture,
-                    $"Tail recovery: zero intermediate gap · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed");
+                return tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"Kuyruk geri kazanımı: sıfır ara boşluk · +{Mm(stock.RecoveredClampMm)} mm klemp kazanıldı")
+                    : string.Create(CultureInfo.InvariantCulture, $"Tail recovery: zero intermediate gap · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed");
             }
 
             double gapEndMm = stock.IntermediateGapStartMm + stock.IntermediateGapMm;
             if (stock.RemnantMm is double gapRem && gapRem > 0)
             {
-                return string.Create(CultureInfo.InvariantCulture,
-                    $"Isolated intermediate remnant: {Mm(gapRem)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, drops ahead of chuck — reusable)");
+                return tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"İzole ara artık: {Mm(gapRem)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, ayna önünde düşer — tekrar kullanılabilir)")
+                    : string.Create(CultureInfo.InvariantCulture, $"Isolated intermediate remnant: {Mm(gapRem)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, drops ahead of chuck — reusable)");
             }
 
-            return string.Create(CultureInfo.InvariantCulture,
-                $"Isolated intermediate scrap: {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, drops ahead of chuck as SCRAP — below {Mm(settings.RemnantThresholdMm)} mm min)");
+            return tr
+                ? string.Create(CultureInfo.InvariantCulture, $"İzole ara fire: {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, ayna önünde HURDA düşer — min. {Mm(settings.RemnantThresholdMm)} mm altı)")
+                : string.Create(CultureInfo.InvariantCulture, $"Isolated intermediate scrap: {Mm(stock.IntermediateGapMm)} mm ({Mm(stock.IntermediateGapStartMm)}–{Mm(gapEndMm)} mm, drops ahead of chuck as SCRAP — below {Mm(settings.RemnantThresholdMm)} mm min)");
         }
 
         if (stock.RemnantMm is double rem && rem > 0)
         {
-            return string.Create(CultureInfo.InvariantCulture,
-                $"Reusable remnant: {Mm(rem)} mm (back on rack)");
+            return tr
+                ? string.Create(CultureInfo.InvariantCulture, $"Kullanılabilir artık: {Mm(rem)} mm (rafa geri)")
+                : string.Create(CultureInfo.InvariantCulture, $"Reusable remnant: {Mm(rem)} mm (back on rack)");
         }
 
         if (stock.RemnantMm is not null)
         {
-            return string.Create(CultureInfo.InvariantCulture,
-                $"Scrap waste: {Mm(stock.WasteMm)} mm (below {Mm(settings.RemnantThresholdMm)} mm min)");
+            return tr
+                ? string.Create(CultureInfo.InvariantCulture, $"Hurda fire: {Mm(stock.WasteMm)} mm (min. {Mm(settings.RemnantThresholdMm)} mm altı)")
+                : string.Create(CultureInfo.InvariantCulture, $"Scrap waste: {Mm(stock.WasteMm)} mm (below {Mm(settings.RemnantThresholdMm)} mm min)");
         }
 
-        return string.Create(CultureInfo.InvariantCulture,
-            $"Leftover: {Mm(stock.WasteMm)} mm");
+        return tr
+            ? string.Create(CultureInfo.InvariantCulture, $"Kalan: {Mm(stock.WasteMm)} mm")
+            : string.Create(CultureInfo.InvariantCulture, $"Leftover: {Mm(stock.WasteMm)} mm");
     }
 
     internal static string FormatTailOperatorNotice(StockRow stock)
@@ -1095,6 +1208,7 @@ public sealed class ResultsViewModel : ObservableObject
             return ImmutableArray<AttentionItem>.Empty;
         }
 
+        bool tr = Loc.Current.Language == Loc.Turkish;
         var items = ImmutableArray.CreateBuilder<AttentionItem>();
 
         foreach (JobReport job in result.Jobs)
@@ -1102,7 +1216,7 @@ public sealed class ResultsViewModel : ObservableObject
             foreach (var part in job.Unplaced)
             {
                 items.Add(new AttentionItem(
-                    "Unplaced",
+                    tr ? "Yerleşmeyen" : "Unplaced",
                     $"{part.InstanceId} · {Mm(part.LengthMm)} mm",
                     part.Reason));
             }
@@ -1114,25 +1228,29 @@ public sealed class ResultsViewModel : ObservableObject
                 ? string.Join("; ", definition.Failures)
                 : definition.Warnings.Length > 0
                     ? string.Join("; ", definition.Warnings)
-                    : "not placement-ready";
+                    : (tr ? "yerleşime hazır değil" : "not placement-ready");
 
             items.Add(new AttentionItem(
-                "Review",
-                $"{definition.Name} ({definition.DefinitionId}) · qty {definition.Quantity}",
+                tr ? "İnceleme" : "Review",
+                tr
+                    ? $"{definition.Name} ({definition.DefinitionId}) · adet {definition.Quantity}"
+                    : $"{definition.Name} ({definition.DefinitionId}) · qty {definition.Quantity}",
                 reason));
         }
 
         foreach (BlockedDefinition blocked in result.Blocked)
         {
             items.Add(new AttentionItem(
-                "Blocked",
-                $"{blocked.Name} ({blocked.DefinitionId}) · qty {blocked.Quantity}",
+                tr ? "Engellenen" : "Blocked",
+                tr
+                    ? $"{blocked.Name} ({blocked.DefinitionId}) · adet {blocked.Quantity}"
+                    : $"{blocked.Name} ({blocked.DefinitionId}) · qty {blocked.Quantity}",
                 blocked.Reason));
         }
 
         foreach (string warning in result.Warnings)
         {
-            items.Add(new AttentionItem("Warning", warning, string.Empty));
+            items.Add(new AttentionItem(tr ? "Uyarı" : "Warning", warning, string.Empty));
         }
 
         return items.ToImmutable();

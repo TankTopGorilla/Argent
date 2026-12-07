@@ -15,25 +15,6 @@
                 <ResourceDictionary Source="/Argent.Desktop;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-            <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
-                <Setter Property="FontSize" Value="13" />
-                <Setter Property="Cursor" Value="Hand" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                    </Trigger>
-                </Style.Triggers>
-            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -375,11 +356,11 @@
                                                         <ColumnDefinition Width="130" />
                                                         <ColumnDefinition Width="85" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Strategy" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <TextBlock Grid.Column="1" Text="Stocks" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <TextBlock Grid.Column="2" Text="Utilization" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <TextBlock Grid.Column="3" Text="Longest remnant" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <TextBlock Grid.Column="4" Text="Status" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="0" Text="{Binding [Results.ColStrategy], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding [Results.ColStocks], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="2" Text="{Binding [Results.ColUtilization], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="3" Text="{Binding [Results.ColLongestRemnant], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="4" Text="{Binding [Results.ColStatus], Source={x:Static loc:Loc.Current}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
                                                 </Grid>
                                                 <ItemsControl ItemsSource="{Binding Rows}">
                                                     <ItemsControl.ItemTemplate>
@@ -424,7 +405,7 @@
                                                                             HorizontalAlignment="Left"
                                                                             VerticalAlignment="Center"
                                                                             Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}">
-                                                                        <TextBlock Text="Selected"
+                                                                        <TextBlock Text="{Binding [Results.StatusSelected], Source={x:Static loc:Loc.Current}}"
                                                                                    FontSize="11"
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{StaticResource OkTextBrush}" />
@@ -482,7 +463,7 @@
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
                                            Margin="0,0,6,0" />
-                                <TextBox Text="{Binding DensityKgPerM3, UpdateSourceTrigger=PropertyChanged, Delay=250, StringFormat={}{0:0.##}}"
+                                <TextBox Text="{Binding DensityKgPerM3, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.##}}"
                                          Width="78"
                                          Height="28"
                                          Padding="6,2"
@@ -517,7 +498,7 @@
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"
                                            Margin="0,0,6,0" />
-                                <TextBox Text="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged, Delay=250, StringFormat={}{0:0.##}}"
+                                <TextBox Text="{Binding UnitPrice, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.##}}"
                                          Width="74"
                                          Height="28"
                                          Padding="6,2"
@@ -785,26 +766,23 @@
                                                 VerticalAlignment="Center" />
                                     </Grid>
 
-                                    <ScrollViewer Grid.Row="1"
-                                                  HorizontalScrollBarVisibility="Auto"
-                                                  VerticalScrollBarVisibility="Disabled"
-                                                  Margin="0,14,0,6">
-                                        <controls:StockBar Segments="{Binding Segments}"
-                                                           SelectedInstanceId="{Binding SelectedInstanceId}"
-                                                           SelectSegmentCommand="{Binding SelectInstanceCommand}"
-                                                           StartGapWidth="{Binding StartGapWidth}"
-                                                           HeadTrimX="{Binding HeadTrimX}"
-                                                           HeadTrimWidth="{Binding HeadTrimWidth}"
-                                                           RightClampX="{Binding RightClampX}"
-                                                           RightClampWidth="{Binding RightClampWidth}"
-                                                           RemnantX="{Binding RemnantX}"
-                                                           RemnantWidth="{Binding RemnantWidth}"
-                                                           RemnantTooltip="{Binding RemnantTooltip}"
-                                                           IntermediateScrapX="{Binding IntermediateScrapX}"
-                                                           IntermediateScrapWidth="{Binding IntermediateScrapWidth}"
-                                                           IntermediateGapTooltip="{Binding IntermediateGapTooltip}"
-                                                           HasTailPiece="{Binding HasTailPiece}" />
-                                    </ScrollViewer>
+                                    <controls:StockBar Grid.Row="1"
+                                                       Margin="0,14,0,6"
+                                                       Segments="{Binding Segments}"
+                                                       SelectedInstanceId="{Binding SelectedInstanceId}"
+                                                       SelectSegmentCommand="{Binding SelectInstanceCommand}"
+                                                       StartGapWidth="{Binding StartGapWidth}"
+                                                       HeadTrimX="{Binding HeadTrimX}"
+                                                       HeadTrimWidth="{Binding HeadTrimWidth}"
+                                                       RightClampX="{Binding RightClampX}"
+                                                       RightClampWidth="{Binding RightClampWidth}"
+                                                       RemnantX="{Binding RemnantX}"
+                                                       RemnantWidth="{Binding RemnantWidth}"
+                                                       RemnantTooltip="{Binding RemnantTooltip}"
+                                                       IntermediateScrapX="{Binding IntermediateScrapX}"
+                                                       IntermediateScrapWidth="{Binding IntermediateScrapWidth}"
+                                                       IntermediateGapTooltip="{Binding IntermediateGapTooltip}"
+                                                       HasTailPiece="{Binding HasTailPiece}" />
 
                                     <TextBlock Grid.Row="2"
                                                Text="{Binding RemnantSummary}"
@@ -845,7 +823,7 @@
                                               AlternatingRowBackground="{StaticResource PanelSunkenBrush}"
                                               BorderThickness="0">
                                         <DataGrid.Columns>
-                                            <DataGridTemplateColumn Header="Instance" Width="1.8*" MinWidth="165">
+                                            <DataGridTemplateColumn Header="{Binding [Results.ColInstance], Source={x:Static loc:Loc.Current}}" Width="1.8*" MinWidth="165">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -869,13 +847,13 @@
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
-                                            <DataGridTextColumn Header="Length" Binding="{Binding Length}" Width="80" />
-                                            <DataGridTextColumn Header="Left cut" Binding="{Binding LeftCut}" Width="1.1*" MinWidth="95" />
-                                            <DataGridTextColumn Header="Right cut" Binding="{Binding RightCut}" Width="1.1*" MinWidth="95" />
-                                            <DataGridTextColumn Header="Start" Binding="{Binding Start}" Width="75" />
-                                            <DataGridTextColumn Header="End" Binding="{Binding End}" Width="75" />
-                                            <DataGridTextColumn Header="Shared cut" Binding="{Binding SharedCut}" Width="80" />
-                                            <DataGridTemplateColumn Header="Orientation" Width="95">
+                                            <DataGridTextColumn Header="{Binding [Results.ColLength], Source={x:Static loc:Loc.Current}}" Binding="{Binding Length}" Width="80" />
+                                            <DataGridTextColumn Header="{Binding [Results.ColLeftCut], Source={x:Static loc:Loc.Current}}" Binding="{Binding LeftCut}" Width="1.1*" MinWidth="95" />
+                                            <DataGridTextColumn Header="{Binding [Results.ColRightCut], Source={x:Static loc:Loc.Current}}" Binding="{Binding RightCut}" Width="1.1*" MinWidth="95" />
+                                            <DataGridTextColumn Header="{Binding [Results.ColStart], Source={x:Static loc:Loc.Current}}" Binding="{Binding Start}" Width="75" />
+                                            <DataGridTextColumn Header="{Binding [Results.ColEnd], Source={x:Static loc:Loc.Current}}" Binding="{Binding End}" Width="75" />
+                                            <DataGridTextColumn Header="{Binding [Results.ColSharedCut], Source={x:Static loc:Loc.Current}}" Binding="{Binding SharedCut}" Width="80" />
+                                            <DataGridTemplateColumn Header="{Binding [Results.ColOrientation], Source={x:Static loc:Loc.Current}}" Width="95">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <Border Background="{StaticResource NoticeSurfaceBrush}"
@@ -885,7 +863,7 @@
                                                                 Padding="6,1"
                                                                 HorizontalAlignment="Left"
                                                                 VerticalAlignment="Center"
-                                                                Visibility="{Binding IsReversed, Converter={StaticResource BoolToVisibility}}">
+                                                                Visibility="{Binding HasOrientation, Converter={StaticResource BoolToVisibility}}">
                                                             <TextBlock Text="{Binding Orientation}"
                                                                        FontSize="11"
                                                                        FontWeight="SemiBold"

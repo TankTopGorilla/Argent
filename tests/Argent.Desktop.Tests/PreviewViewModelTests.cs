@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Argent.Application;
 using Argent.Desktop.ViewModels;
+using Argent.Domain;
 using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Desktop.Tests;
@@ -198,6 +200,67 @@ public sealed class PreviewViewModelTests
         PreviewMeshFile shifted = PreviewMeshFile.Create(
             new PreviewStockMesh(s0.JobId, s0.Index, s0.File, s0.LengthMm, shiftedBodies));
         Assert.False(PreviewViewModel.Matches(result, shifted));
+
+        // 5. Empty stock list must still fail.
+        PreviewMeshFile empty = PreviewMeshFile.Create();
+        Assert.False(PreviewViewModel.Matches(result, empty));
+    }
+
+    [Fact]
+    public void Partial_subset_export_matches_result_and_surfaces_subset_detail_while_preserving_selection_on_refresh()
+    {
+        PrototypeResult result = ResultsFixture.Create(); // 4 stocks in job-1
+        PreviewMeshFile full = BuildMeshForResult(result);
+        Assert.Equal(4, full.Stocks.Length);
+
+        // Partial export of just stock 3 (1 of 4 stocks) must be accepted as valid for this run.
+        PreviewMeshFile partial = PreviewMeshFile.Create(full.Stocks[2]);
+        Assert.True(PreviewViewModel.Matches(result, partial));
+
+        var partialVm = new PreviewViewModel(() => PreviewMeshLoad.Ok(partial), () => result);
+        partialVm.Refresh();
+        Assert.True(partialVm.HasScene);
+        Assert.Single(partialVm.Stocks);
+        Assert.Equal(3, partialVm.Scene!.Index);
+        Assert.Contains("Showing 1 of 4 exported stocks", partialVm.Detail, StringComparison.Ordinal);
+
+        // Refreshing a multi-stock preview must preserve the previously selected stock.
+        var fullVm = new PreviewViewModel(() => PreviewMeshLoad.Ok(full), () => result);
+        fullVm.Refresh();
+        Assert.True(fullVm.SelectStock("job-1", 3));
+        Assert.Equal(3, fullVm.SelectedStock!.Index);
+
+        fullVm.Refresh();
+        Assert.NotNull(fullVm.SelectedStock);
+        Assert.Equal(3, fullVm.SelectedStock!.Index);
+        Assert.Equal(3, fullVm.Scene!.Index);
+    }
+
+    [Fact]
+    public void Preview_scene_RemnantMm_uses_plan_WasteMm_when_result_is_matched()
+    {
+        var stockRow = new StockRow(
+            Index: 1,
+            Placements: ImmutableArray.Create(new PlacedRow("p#1", "p", 1000, 100)),
+            WasteMm: 4650, // e.g. 6000 - 100 startGap - 1000 part - 250 rightClamp
+            CommonCutCount: 0,
+            RemnantMm: 4650,
+            StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 100, 3, 250, "STEP", 3),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-rem", "40x40x4", ImmutableArray.Create(stockRow), ImmutableArray<UnplacedPart>.Empty, 1000.0 / 5650.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+        PreviewMeshFile mesh = BuildMeshForResult(result);
+
+        var vm = new PreviewViewModel(() => PreviewMeshLoad.Ok(mesh), () => result);
+        vm.Refresh();
+
+        Assert.True(vm.HasScene);
+        Assert.Equal(4650d, vm.Scene!.RemnantMm, precision: 3);
+        Assert.Contains("4650 mm left on the bar", vm.Detail, StringComparison.Ordinal);
     }
 
     [Fact]

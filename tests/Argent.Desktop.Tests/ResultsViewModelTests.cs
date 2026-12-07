@@ -902,6 +902,40 @@ public sealed class ResultsViewModelTests
         Assert.Equal(20.0, s.HeadTrimWidth, precision: 6);
     }
 
+    [Fact]
+    public void Placement_line_HasOrientation_is_true_for_roll_only_and_flipped_parts()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("plain#1", "d1", 1000, 0, IsReversed: false, RollDegrees: 0),
+            new PlacedRow("roll#1", "d2", 1000, 1003, IsReversed: false, RollDegrees: 90),
+            new PlacedRow("flip#1", "d3", 1000, 2006, IsReversed: true, RollDegrees: 0),
+            new PlacedRow("both#1", "d4", 1000, 3009, IsReversed: true, RollDegrees: 180));
+        var stock = new StockRow(1, rows, 1991, 0, RemnantMm: 1991, StockLengthMm: 6000);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 0),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(new JobReport(
+                "job-orient", "40x40x4", ImmutableArray.Create(stock), ImmutableArray<UnplacedPart>.Empty, 4000.0 / 6000.0)),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var vm = new ResultsViewModel(result);
+        ImmutableArray<PlacementLine> placements = vm.Stocks[0].Placements;
+
+        Assert.False(placements[0].HasOrientation);
+        Assert.Equal(string.Empty, placements[0].Orientation);
+
+        Assert.False(placements[1].IsReversed);
+        Assert.True(placements[1].HasOrientation);
+        Assert.Equal("⟲ 90°", placements[1].Orientation);
+
+        Assert.True(placements[2].HasOrientation);
+        Assert.Equal("↻ Flipped", placements[2].Orientation);
+
+        Assert.True(placements[3].HasOrientation);
+        Assert.Equal("↻ Flipped · ⟲ 180°", placements[3].Orientation);
+    }
+
     private static string Value(ResultsViewModel vm, string label) =>
         vm.Summary.Single(c => c.Label == label).Value;
 }

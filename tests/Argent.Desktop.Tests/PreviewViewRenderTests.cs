@@ -309,6 +309,60 @@ public sealed class PreviewViewRenderTests
     }
 
     [Fact]
+    public void FitDetail_frames_part_frame_and_short_bars_inside_axis_bounds()
+    {
+        double partTarget = double.NaN;
+        double partDist = double.NaN;
+        double shortTarget = double.NaN;
+        double shortDist = double.NaN;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                // Single-part frame centered on [-LengthMm/2, +LengthMm/2].
+                PreviewMeshFile partPayload = PreviewMeshFile.Create(
+                    new PreviewStockMesh("part", 1, "part.step", 1200, new[] { PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[0] }));
+                PreviewSceneView partScene = PreviewSceneBuilder.BuildPart(partPayload);
+                var partViewport = new NestViewport { Scene = partScene };
+                var partHost = new Border { Width = 900, Height = 560, Child = partViewport };
+                partHost.Measure(new Size(900, 560));
+                partHost.Arrange(new Rect(0, 0, 900, 560));
+                partHost.UpdateLayout();
+                partViewport.FitDetail();
+                partTarget = partViewport.TargetXMm;
+                partDist = partViewport.CameraDistance;
+
+                // Short bar shorter than MinimumDetailWindowMm (600 mm).
+                PreviewMeshFile shortPayload = PreviewMeshFile.Create(
+                    new PreviewStockMesh("short", 1, "short.step", 240, new[] { PreviewMeshSynthetic.CreateMesh().Stocks[0].Bodies[0] }));
+                PreviewSceneView shortScene = PreviewSceneBuilder.Build(shortPayload.Stocks[0], Array.Empty<double>());
+                var shortViewport = new NestViewport { Scene = shortScene };
+                var shortHost = new Border { Width = 900, Height = 560, Child = shortViewport };
+                shortHost.Measure(new Size(900, 560));
+                shortHost.Arrange(new Rect(0, 0, 900, 560));
+                shortHost.UpdateLayout();
+                shortViewport.FitDetail();
+                shortTarget = shortViewport.TargetXMm;
+                shortDist = shortViewport.CameraDistance;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        Run(thread);
+
+        Assert.Null(failure);
+        Assert.InRange(partTarget, -600d, 600d);
+        Assert.True(double.IsFinite(partDist) && partDist > 0);
+        Assert.Equal(120d, shortTarget, 3);
+        Assert.True(double.IsFinite(shortDist) && shortDist > 0);
+    }
+
+    [Fact]
     public void Nest_viewport_focus_interval_frames_parts_along_the_bar_and_zooms_in()
     {
         double wholeDistance = 0;

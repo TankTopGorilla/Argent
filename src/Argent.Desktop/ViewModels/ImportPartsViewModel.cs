@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Argent.Application;
+using Argent.Desktop.Localization;
 using Argent.Desktop.Models;
 using Argent.Desktop.Mvvm;
 using Argent.Recognition.Isolation.Export;
@@ -36,7 +38,8 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
 
     private PartImportRowViewModel? _selectedRow;
     private PreviewSceneView? _previewScene;
-    private string _previewStatusMessage = "Click + or drop STEP/IGES files to add parts, then select one to preview in 3D.";
+    private string _previewStatusMessage = DefaultPreviewPrompt();
+    private bool _isDefaultPreviewPrompt = true;
     private string _previewStats = string.Empty;
     private bool _isLoadingPreview;
     private int _previewGeneration;
@@ -100,6 +103,23 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         }
 
         RefreshSummaryState();
+        PropertyChangedEventManager.AddHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
+    }
+
+    private static string DefaultPreviewPrompt() => Loc.Current.Language == Loc.Turkish
+        ? "Parça eklemek için + butonuna tıklayın veya STEP/IGES dosyalarını sürükleyin, ardından 3B önizleme için birini seçin."
+        : "Click + or drop STEP/IGES files to add parts, then select one to preview in 3D.";
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isDefaultPreviewPrompt)
+        {
+            _previewStatusMessage = DefaultPreviewPrompt();
+            OnPropertyChanged(nameof(PreviewStatusMessage));
+        }
+
+        OnPropertyChanged(nameof(SelectedPartTitle));
+        OnPropertyChanged(nameof(ConfirmHint));
     }
 
     /// <summary>Raised with <c>true</c> on OK and <c>false</c> on Cancel so the modal window can close.</summary>
@@ -198,7 +218,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     }
 
     public string SelectedPartTitle => _selectedRow is null
-        ? "3D part preview"
+        ? (Loc.Current.Language == Loc.Turkish ? "3B parça önizleme" : "3D part preview")
         : _selectedRow.Stem;
 
     public PreviewSceneView? PreviewScene
@@ -222,6 +242,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         get => _previewStatusMessage;
         private set
         {
+            _isDefaultPreviewPrompt = false;
             if (SetProperty(ref _previewStatusMessage, value))
             {
                 OnPropertyChanged(nameof(HasPreviewStatus));
@@ -258,24 +279,31 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
     {
         get
         {
+            bool tr = Loc.Current.Language == Loc.Turkish;
             if (Rows.Count == 0)
             {
-                return "Click +, Add folder…, or drop STEP/IGES files to add parts.";
+                return tr
+                    ? "Parça eklemek için +, Klasör Ekle… tıklayın veya STEP/IGES dosyalarını sürükleyin."
+                    : "Click +, Add folder…, or drop STEP/IGES files to add parts.";
             }
 
             if (IsMeasuring)
             {
-                return "Measuring selected parts…";
+                return tr ? "Seçilen parçalar ölçülüyor…" : "Measuring selected parts…";
             }
 
             if (Rows.All(row => row.IsFailed))
             {
-                return "No valid parts to nest — fix or remove failed parts.";
+                return tr
+                    ? "Yerleştirilecek geçerli parça yok — başarısız parçaları düzeltin veya kaldırın."
+                    : "No valid parts to nest — fix or remove failed parts.";
             }
 
             if (ActivePartCount == 0)
             {
-                return "Every part is skipped (quantity 0) — set at least one quantity above 0.";
+                return tr
+                    ? "Tüm parçalar atlandı (adet 0) — en az bir parçanın adedini 0'dan büyük yapın."
+                    : "Every part is skipped (quantity 0) — set at least one quantity above 0.";
             }
 
             int skipped = Rows.Count(row => row.IsSkipped);
@@ -283,22 +311,30 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
             string multiplierSuffix = AssemblyMultiplier > 1
                 ? string.Create(CultureInfo.InvariantCulture, $" (×{AssemblyMultiplier})")
                 : string.Empty;
-            string baseSummary = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{ActivePartCount} {(ActivePartCount == 1 ? "part" : "parts")} · {TotalActivePieces} {(TotalActivePieces == 1 ? "piece" : "pieces")}{multiplierSuffix}");
+            string baseSummary = tr
+                ? string.Create(CultureInfo.InvariantCulture, $"{ActivePartCount} parça · {TotalActivePieces} adet{multiplierSuffix}")
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{ActivePartCount} {(ActivePartCount == 1 ? "part" : "parts")} · {TotalActivePieces} {(TotalActivePieces == 1 ? "piece" : "pieces")}{multiplierSuffix}");
             if (skipped > 0 && failed > 0)
             {
-                return string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} skipped · {failed} failed");
+                return tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} atlandı · {failed} başarısız")
+                    : string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} skipped · {failed} failed");
             }
 
             if (skipped > 0)
             {
-                return string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} skipped");
+                return tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} atlandı")
+                    : string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {skipped} skipped");
             }
 
             if (failed > 0)
             {
-                return string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {failed} failed");
+                return tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {failed} başarısız")
+                    : string.Create(CultureInfo.InvariantCulture, $"{baseSummary} · {failed} failed");
             }
 
             return baseSummary;
@@ -969,6 +1005,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        PropertyChangedEventManager.RemoveHandler(Loc.Current, OnLanguageChanged, nameof(Loc.Language));
         foreach (PartImportRowViewModel row in Rows)
         {
             row.Changed -= OnRowChanged;

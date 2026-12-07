@@ -1,6 +1,7 @@
 <UserControl x:Class="Argent.Desktop.Views.RunView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:Argent.Desktop.Localization"
              Background="{DynamicResource SurfaceBrush}">
     <!-- DynamicResource, not Static: a StaticResource on the ROOT start tag cannot see
          <UserControl.Resources> below it - WPF parses the start tag first. DynamicResource
@@ -17,7 +18,7 @@
     </UserControl.Resources>
 
     <StackPanel Margin="32,28,32,32">
-        <TextBlock Text="Running job"
+        <TextBlock Text="{Binding [Run.Title], Source={x:Static loc:Loc.Current}}"
                    FontSize="26"
                    FontWeight="SemiBold"
                    Foreground="{StaticResource TextPrimaryBrush}" />
@@ -25,9 +26,9 @@
                    FontSize="13"
                    Margin="0,4,0,22">
             <Run Text="{Binding Options.StockLengthMm, Mode=OneWay, StringFormat={}{0:0.###}}" />
-            <Run Text=" mm stock · " />
+            <Run Text="{Binding [Run.StockSuffix], Source={x:Static loc:Loc.Current}, Mode=OneWay}" />
             <Run Text="{Binding Options.Strategy, Mode=OneWay}" />
-            <Run Text=" · kerf " />
+            <Run Text="{Binding [Run.KerfPrefix], Source={x:Static loc:Loc.Current}, Mode=OneWay}" />
             <Run Text="{Binding Options.KerfMm, Mode=OneWay, StringFormat={}{0:0.###}}" />
             <Run Text=" mm" />
         </TextBlock>
@@ -48,7 +49,7 @@
                              Background="{StaticResource PanelSunkenBrush}"
                              BorderThickness="0" />
                 <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
-                    <Button Content="Cancel"
+                    <Button Content="{Binding [Run.Cancel], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding CancelCommand}"
                             Padding="22,8"
                             FontSize="14"
@@ -57,14 +58,11 @@
                             BorderBrush="{StaticResource DangerBrush}"
                             Cursor="Hand"
                             Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
-                    <Button Content="Back to setup"
+                    <Button Content="{Binding [Run.BackToSetup], Source={x:Static loc:Loc.Current}}"
                             Command="{Binding BackCommand}"
+                            Style="{StaticResource SecondaryButton}"
                             Padding="22,8"
                             FontSize="14"
-                            Background="{StaticResource ControlBrush}"
-                            Foreground="{StaticResource TextSecondaryBrush}"
-                            BorderBrush="{StaticResource HairlineStrongBrush}"
-                            Cursor="Hand"
                             Visibility="{Binding IsFinished, Converter={StaticResource BoolToVis}}" />
                 </StackPanel>
             </StackPanel>
@@ -80,7 +78,7 @@
                 Margin="0,18,0,0"
                 Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
             <StackPanel>
-                <TextBlock Text="The run failed"
+                <TextBlock Text="{Binding [Run.FailedTitle], Source={x:Static loc:Loc.Current}}"
                            FontWeight="SemiBold"
                            FontSize="14"
                            Foreground="{StaticResource BlockedTextBrush}" />
@@ -101,7 +99,7 @@
                 Padding="16,12"
                 Margin="0,18,0,0"
                 Visibility="{Binding IsCancelled, Converter={StaticResource BoolToVis}}">
-            <TextBlock Text="The run was cancelled; the recognition worker tree was stopped."
+            <TextBlock Text="{Binding [Run.CancelledNotice], Source={x:Static loc:Loc.Current}}"
                        FontSize="13"
                        Foreground="{StaticResource NoticeTextBrush}" />
         </Border>

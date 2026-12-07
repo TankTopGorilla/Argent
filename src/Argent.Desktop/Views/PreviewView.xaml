@@ -15,49 +15,14 @@
                 <ResourceDictionary Source="/Argent.Desktop;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-            <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Style x:Key="PreviewPrimaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
                 <Setter Property="FontSize" Value="13" />
-                <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Padding" Value="18,8" />
-                <Setter Property="Cursor" Value="Hand" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsPressed" Value="True">
-                        <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                    </Trigger>
-                </Style.Triggers>
             </Style>
-            <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Background" Value="{StaticResource ControlBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
+            <Style x:Key="PreviewSecondaryButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="Padding" Value="10,6" />
-                <Setter Property="Cursor" Value="Hand" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{StaticResource RailRaisedBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource FocusRingBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                        <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource DisabledBorderBrush}" />
-                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                    </Trigger>
-                </Style.Triggers>
+                <Setter Property="MinHeight" Value="28" />
             </Style>
         </ResourceDictionary>
     </UserControl.Resources>
@@ -131,7 +96,7 @@
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
                                    Tag="preview-unavailable" />
-                        <TextBlock Text="Generate a 3D preview now, or export with &quot;3D preview&quot; on and press Reload."
+                        <TextBlock Text="{Binding [Preview.UnavailableHint], Source={x:Static loc:Loc.Current}}"
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    TextAlignment="Center"
@@ -139,7 +104,7 @@
                                    Margin="0,8,0,0" />
                         <Button Content="{Binding [Preview.Generate], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding GeneratePreviewCommand}"
-                                Style="{StaticResource PrimaryButton}"
+                                Style="{StaticResource PreviewPrimaryButton}"
                                 HorizontalAlignment="Center"
                                 Margin="0,16,0,0"
                                 Visibility="{Binding CanGeneratePreview, Converter={StaticResource BoolToVisibility}}" />
@@ -201,24 +166,24 @@
                         <Button Content="{Binding [Preview.WholeBar], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ResetViewCommand}"
                                 Margin="0,0,6,6"
-                                ToolTip="Frame the whole bar, remnant included."
-                                Style="{StaticResource SecondaryButton}" />
+                                ToolTip="{Binding [Preview.WholeBarTooltip], Source={x:Static loc:Loc.Current}}"
+                                Style="{StaticResource PreviewSecondaryButton}" />
                         <Button Content="{Binding [Preview.ZoomToParts], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ZoomToPartsCommand}"
                                 Margin="0,0,6,6"
-                                ToolTip="Frame the first part, where a cope or a bore is actually legible."
-                                Style="{StaticResource SecondaryButton}" />
+                                ToolTip="{Binding [Preview.ZoomToPartsTooltip], Source={x:Static loc:Loc.Current}}"
+                                Style="{StaticResource PreviewSecondaryButton}" />
                         <Button Content="{Binding [Preview.Reload], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding ReloadCommand}"
                                 Margin="0,0,6,6"
-                                ToolTip="Reload preview.json from the export folder."
-                                Style="{StaticResource SecondaryButton}" />
+                                ToolTip="{Binding [Preview.ReloadTooltip], Source={x:Static loc:Loc.Current}}"
+                                Style="{StaticResource PreviewSecondaryButton}" />
                         <Button Content="{Binding [Preview.Regenerate], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding GeneratePreviewCommand}"
                                 Margin="0,0,0,6"
-                                ToolTip="Regenerate the 3D preview mesh from the current nesting plan."
+                                ToolTip="{Binding [Preview.RegenerateTooltip], Source={x:Static loc:Loc.Current}}"
                                 Visibility="{Binding CanGeneratePreview, Converter={StaticResource BoolToVisibility}}"
-                                Style="{StaticResource SecondaryButton}" />
+                                Style="{StaticResource PreviewSecondaryButton}" />
                     </WrapPanel>
 
                     <TextBlock Text="{Binding [Preview.Generating], Source={x:Static loc:Loc.Current}}"
@@ -231,13 +196,13 @@
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                         <Button Content="{Binding [Preview.PrevPart], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding PreviousPartCommand}"
-                                ToolTip="Focus the previous placed part on this bar."
-                                Style="{StaticResource SecondaryButton}" />
+                                ToolTip="{Binding [Preview.PrevPartTooltip], Source={x:Static loc:Loc.Current}}"
+                                Style="{StaticResource PreviewSecondaryButton}" />
                         <Button Content="{Binding [Preview.NextPart], Source={x:Static loc:Loc.Current}}"
                                 Command="{Binding NextPartCommand}"
                                 Margin="6,0,0,0"
-                                ToolTip="Focus the next placed part on this bar."
-                                Style="{StaticResource SecondaryButton}" />
+                                ToolTip="{Binding [Preview.NextPartTooltip], Source={x:Static loc:Loc.Current}}"
+                                Style="{StaticResource PreviewSecondaryButton}" />
                     </StackPanel>
 
                     <CheckBox Content="{Binding [Preview.ColorByPart], Source={x:Static loc:Loc.Current}}"

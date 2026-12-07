@@ -18,17 +18,30 @@ public partial class PreviewView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        Loaded += OnLoaded;
         Unloaded += (_, _) => Detach();
     }
 
     /// <summary>The viewport, so a test can read what was actually built.</summary>
     public NestViewport Viewport3DControl => Viewport;
 
+    private void OnLoaded(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (_viewModel is null && DataContext is PreviewViewModel vm)
+        {
+            Attach(vm);
+        }
+    }
+
     private void OnDataContextChanged(object sender, System.Windows.DependencyPropertyChangedEventArgs e)
     {
-        Detach();
+        Attach(e.NewValue as PreviewViewModel);
+    }
 
-        _viewModel = e.NewValue as PreviewViewModel;
+    private void Attach(PreviewViewModel? vm)
+    {
+        Detach();
+        _viewModel = vm;
         if (_viewModel is null)
         {
             return;

@@ -5,6 +5,7 @@ using System.Linq;
 using Argent.Application;
 using Argent.Desktop.Localization;
 using Argent.Desktop.ViewModels;
+using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Desktop.Tests;
 
@@ -135,6 +136,62 @@ public sealed class LocalizationTests : IDisposable
         var restored = PartImportRowViewModel.FromSnapshot(row.ToSnapshot());
         Assert.True(restored.HasWarning);
         Assert.Equal(row.WarningMessage, restored.WarningMessage);
+    }
+
+    [Fact]
+    public void Live_language_switch_updates_active_view_models_and_preserves_selections()
+    {
+        try
+        {
+            Loc.Current.Language = Loc.English;
+            PrototypeResult result = ResultsFixture.Create();
+
+            var resultsVm = new ResultsViewModel(result);
+            var previewVm = new PreviewViewModel(
+                () => PreviewMeshLoad.Ok(PreviewMeshSynthetic.CreateMesh()),
+                PreviewMeshSynthetic.CreateResult);
+            previewVm.Refresh();
+            var setupVm = new SetupViewModel(
+                () => null,
+                new AppSettings(RightClampDeadzoneMm: 0, ClampTailRecovery: true),
+                remnantsStorePath: Path.Combine(_directory, "remnants.json"));
+            var exportVm = new ExportViewModel(
+                (_, _) => throw new InvalidOperationException("unused"),
+                @"C:\out",
+                result);
+            exportVm.SelectedFrameConvention = Argent.Recognition.Isolation.Export.ExportProtocol.FramePlusZStart;
+
+            Assert.Equal("Utilization", resultsVm.Summary.Single(c => c.Label == "Utilization").Label);
+            Assert.Contains("Stock 1", previewVm.Headline);
+            Assert.Equal("Minimize bars used", setupVm.ObjectiveOptions[0].DisplayName);
+            Assert.Contains("250 mm", setupVm.ClampTailHint);
+
+            // Switch live to Turkish.
+            Loc.Current.Language = Loc.Turkish;
+
+            Assert.Contains(resultsVm.Summary, c => c.Label == "Verimlilik");
+            Assert.Contains("stok boyuna", resultsVm.Headline);
+            Assert.Equal("Eksen normali (0° = düz)", resultsVm.AngleDisplayOptions[0].DisplayName);
+            Assert.Contains("Stok 1", previewVm.Headline);
+            Assert.Contains("üçgen", previewVm.Detail);
+            Assert.Equal("En az boy sayısı", setupVm.ObjectiveOptions[0].DisplayName);
+            Assert.Contains("klemp", setupVm.ClampTailHint, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("Dikey CAM (+Z ekseni, orijin başta)", exportVm.FrameConventionOptions[2].DisplayName);
+            Assert.Equal(Argent.Recognition.Isolation.Export.ExportProtocol.FramePlusZStart, exportVm.SelectedFrameConvention);
+            Assert.Contains("dışa aktarım", exportVm.IdleText, StringComparison.OrdinalIgnoreCase);
+
+            // Switch back to English and verify restoration.
+            Loc.Current.Language = Loc.English;
+
+            Assert.Contains(resultsVm.Summary, c => c.Label == "Utilization");
+            Assert.Contains("Stock 1", previewVm.Headline);
+            Assert.Equal("Minimize bars used", setupVm.ObjectiveOptions[0].DisplayName);
+            Assert.Equal(Argent.Recognition.Isolation.Export.ExportProtocol.FramePlusZStart, exportVm.SelectedFrameConvention);
+        }
+        finally
+        {
+            Loc.Current.Language = Loc.English;
+        }
     }
 
     public void Dispose()
