@@ -81,14 +81,14 @@ public sealed class ShellViewModel : ObservableObject
         ToggleLanguageCommand = new RelayCommand(ToggleLanguage);
     }
 
-    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.1").</summary>
+    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.2").</summary>
     public string AppVersionLabel { get; } = ResolveVersionLabel();
 
     private static string ResolveVersionLabel()
     {
         Version? version = typeof(ShellViewModel).Assembly.GetName().Version;
         return version is null
-            ? " · v0.7.1"
+            ? " · v0.7.2"
             : $" · v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
     }
 

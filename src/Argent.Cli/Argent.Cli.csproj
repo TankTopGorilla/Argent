@@ -10,9 +10,9 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Argent.Cli</RootNamespace>
     <AssemblyName>Argent.Cli</AssemblyName>
-    <Version>0.7.1</Version>
-    <AssemblyVersion>0.7.1.0</AssemblyVersion>
-    <FileVersion>0.7.1.0</FileVersion>
+    <Version>0.7.2</Version>
+    <AssemblyVersion>0.7.2.0</AssemblyVersion>
+    <FileVersion>0.7.2.0</FileVersion>
     <Product>Argent</Product>
     <Description>True-geometry tube and profile nesting</Description>
     <InvariantGlobalization>false</InvariantGlobalization>
