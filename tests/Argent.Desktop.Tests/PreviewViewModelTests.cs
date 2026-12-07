@@ -23,7 +23,7 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_loads_the_payload_file_into_the_scene()
     {
-        var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1, 2 }));
+        using var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1, 2 }));
         var viewModel = new PreviewViewModel(() => PreviewMeshJson.Read(payload.Path));
 
         viewModel.Refresh();
@@ -42,7 +42,7 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_reports_unavailable_rather_than_a_blank_scene()
     {
-        var payload = TempPayload.Empty();
+        using var payload = TempPayload.Empty();
         var viewModel = new PreviewViewModel(() => PreviewMeshJson.Read(payload.Path));
 
         viewModel.Refresh();
@@ -87,13 +87,13 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_selects_a_stock_and_rebuilds_the_scene()
     {
-        var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1 }), ("job-1", 2, new[] { 1, 1 }));
+        using var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1 }), ("job-1", 2, new[] { 1, 1 }));
         var viewModel = new PreviewViewModel(() => PreviewMeshJson.Read(payload.Path));
 
         viewModel.Refresh();
 
         Assert.Equal(2, viewModel.Stocks.Length);
-        Assert.Equal(1, viewModel.Scene!.Bodies.Length);
+        Assert.Single(viewModel.Scene!.Bodies);
 
         viewModel.SelectedStock = viewModel.Stocks[1];
 
@@ -104,7 +104,7 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_lists_one_legend_row_per_part_id()
     {
-        var payload = TempPayload.FromBodies(
+        using var payload = TempPayload.FromBodies(
             Tri("P1-40x40x4#1", "P1-40x40x4", 1),
             Tri("P2-40x40x4#1", "P2-40x40x4", 1),
             Tri("P1-40x40x4#2", "P1-40x40x4", 1));
@@ -121,7 +121,7 @@ public sealed class PreviewViewModelTests
     [Fact]
     public void Preview_view_model_keeps_the_old_state_out_of_a_failed_reload()
     {
-        var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1 }));
+        using var payload = TempPayload.FromStocks(("job-1", 1, new[] { 1 }));
         var viewModel = new PreviewViewModel(() => PreviewMeshJson.Read(payload.Path));
         viewModel.Refresh();
         Assert.True(viewModel.HasScene);
@@ -138,7 +138,7 @@ public sealed class PreviewViewModelTests
     public void Preview_view_model_refuses_a_payload_written_for_another_run()
     {
         // The fixture's result is job-1 stocks 1..4; this payload claims job-9.
-        var payload = TempPayload.FromStocks(("job-9", 1, new[] { 1 }));
+        using var payload = TempPayload.FromStocks(("job-9", 1, new[] { 1 }));
         var viewModel = new PreviewViewModel(
             () => PreviewMeshJson.Read(payload.Path),
             () => ResultsFixture.Create());

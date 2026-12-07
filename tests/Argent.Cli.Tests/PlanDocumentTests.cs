@@ -15,10 +15,28 @@ namespace Argent.Cli.Tests;
 /// Every test writes its own temp plan — nothing here depends on <c>out/</c>.
 /// </summary>
 [Collection("RecognitionCache")]
-public class PlanDocumentTests
+public class PlanDocumentTests : IDisposable
 {
     private static readonly string SourceA = Path.GetFullPath(Path.Combine("parts", "A.step"));
     private static readonly string SourceB = Path.GetFullPath(Path.Combine("parts", "B.step"));
+    private readonly List<string> _tempDirectories = new();
+
+    public void Dispose()
+    {
+        foreach (string directory in _tempDirectories)
+        {
+            if (Directory.Exists(directory))
+            {
+                try
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+    }
 
     [Fact]
     public void A_minimal_plan_loads_with_its_settings_definitions_and_placements()
@@ -992,10 +1010,11 @@ public class PlanDocumentTests
     }
     """;
 
-    private static string WritePlan(string json)
+    private string WritePlan(string json)
     {
         string directory = Path.Combine(Path.GetTempPath(), "argent-plan-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
+        _tempDirectories.Add(directory);
         string path = Path.Combine(directory, "plan.json");
         File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return path;

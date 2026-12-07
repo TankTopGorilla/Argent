@@ -680,14 +680,22 @@ public sealed class PreviewViewRenderTests
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         string path = Path.Combine(Path.GetTempPath(), "argent-preview-" + Guid.NewGuid().ToString("N") + ".png");
-        using (FileStream stream = File.Create(path))
+        try
         {
-            encoder.Save(stream);
-        }
+            using (FileStream stream = File.Create(path))
+            {
+                encoder.Save(stream);
+            }
 
-        int bytes = (int)new FileInfo(path).Length;
-        File.Delete(path);
-        return bytes;
+            return (int)new FileInfo(path).Length;
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root)

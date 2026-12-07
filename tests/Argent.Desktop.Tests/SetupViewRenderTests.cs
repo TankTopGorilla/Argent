@@ -82,13 +82,22 @@ public sealed class SetupViewRenderTests
                 encoder.Frames.Add(BitmapFrame.Create(bitmap));
                 string path = Path.Combine(
                     Path.GetTempPath(), "argent-setup-rack-" + Guid.NewGuid().ToString("N") + ".png");
-                using (FileStream fs = File.Create(path))
+                try
                 {
-                    encoder.Save(fs);
-                }
+                    using (FileStream fs = File.Create(path))
+                    {
+                        encoder.Save(fs);
+                    }
 
-                pngBytes = (int)new FileInfo(path).Length;
-                File.Delete(path);
+                    pngBytes = (int)new FileInfo(path).Length;
+                }
+                finally
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
             }
             catch (Exception ex)
             {
