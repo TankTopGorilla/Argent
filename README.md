@@ -8,9 +8,9 @@ Argent reads STEP and IGES CAD files directly via an isolated Open CASCADE (OCCT
 
 ## Download (Windows x64)
 
-Download the standalone release package from **[GitHub Releases (`v0.7.0`)](https://github.com/TankTopGorilla/Argent/releases/latest)**:
+Download the standalone release package from **[GitHub Releases (`v0.7.1`)](https://github.com/TankTopGorilla/Argent/releases/latest)**:
 
-1. Download `Argent-v0.7.0-win-x64.zip`.
+1. Download `Argent-v0.7.1-win-x64.zip`.
 2. Extract to any folder.
 3. Run `Argent.Desktop.exe` — no CAD software, license server, or internet connection required.
 

@@ -774,7 +774,8 @@ public sealed class ShellViewModelTests : IDisposable
             settingsPath: settingsPath);
         shellRef = shell;
 
-        Assert.Equal(" · v0.7.0", shell.AppVersionLabel);
+        Version expectedVersion = typeof(ShellViewModel).Assembly.GetName().Version!;
+        Assert.Equal($" · v{expectedVersion.Major}.{expectedVersion.Minor}.{Math.Max(0, expectedVersion.Build)}", shell.AppVersionLabel);
 
         shell.Setup.PartsDirectory = @"C:\parts";
         shell.Setup.OutputDirectory = outDir;
