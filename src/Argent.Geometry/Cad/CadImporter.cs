@@ -60,10 +60,10 @@ public sealed class ImportedSolid : IDisposable
 public static class CadImporter
 {
     /// <summary>Volume gate of the sewing ladder (mm3): below this the "solid" is degenerate.</summary>
-    private const double MinimumRecoveredVolumeMm3 = 1.0;
+    internal const double MinimumRecoveredVolumeMm3 = 1.0;
 
     /// <summary>The verified sewing ladder, in order. Do not add 1e-4/1e-6 here (see the type remarks).</summary>
-    private static readonly double[] SewTolerances = { 2e-4, 5e-4, 1e-3 };
+    internal static readonly double[] SewTolerances = { 2e-4, 5e-4, 1e-3 };
 
     /// <summary>
     /// Imports one STEP/IGES file to exactly one valid solid, or returns null with a

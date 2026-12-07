@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using OcctSharp;
+using OcctSharp.RepairWorkspaces;
 
 namespace Argent.Geometry.Cad;
 
@@ -91,15 +92,26 @@ public static class AssemblySplitter
             return Fail($"import threw {ex.GetType().Name}: {ex.Message}");
         }
 
-        Shape[] solids = Array.Empty<Shape>();
+        var solids = new List<Shape>();
+        var lifetimeOwners = new List<IDisposable>();
         try
         {
-            solids = imported.GetSubShapes(ShapeKind.Solid);
-            if (solids.Length == 0)
+            Shape[] directSolids = imported.GetSubShapes(ShapeKind.Solid);
+            if (directSolids.Length > 0)
+            {
+                solids.AddRange(directSolids);
+            }
+            else if (isIges)
+            {
+                if (!TryRecoverIgesSolids(sourcePath, imported, lifetimeOwners, solids, out string? igesFailure))
+                    return Fail(igesFailure ?? "no solids found in IGES assembly file");
+            }
+
+            if (solids.Count == 0)
                 return Fail("no solids found in assembly file");
 
-            var fingerprints = new List<SolidFingerprint>(solids.Length);
-            for (int i = 0; i < solids.Length; i++)
+            var fingerprints = new List<SolidFingerprint>(solids.Count);
+            for (int i = 0; i < solids.Count; i++)
             {
                 SolidFingerprint fp = MeasureFingerprint(solids[i], i);
                 if (!double.IsFinite(fp.VolumeMm3) || fp.VolumeMm3 <= 0 ||
@@ -163,7 +175,7 @@ public static class AssemblySplitter
 
             return new SplitAssemblyResult(
                 Succeeded: true,
-                TotalSolids: solids.Length,
+                TotalSolids: solids.Count,
                 Parts: parts.MoveToImmutable(),
                 FailureReason: null);
         }
@@ -184,8 +196,356 @@ public static class AssemblySplitter
         {
             foreach (Shape s in solids)
                 s.Dispose();
+            for (int i = lifetimeOwners.Count - 1; i >= 0; i--)
+                lifetimeOwners[i].Dispose();
             imported.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Recovers individual closed valid solids from a surface-only IGES assembly (e.g. SolidWorks
+    /// default Type 144 Trimmed Parametric Surfaces, which carry 0 direct B-Rep solids).
+    ///
+    /// <para><b>Why isolated per-component / per-layer sewing matters.</b> Sewing all free faces
+    /// of a weldment together fuses touching tubes along shared miter/T-joint edges into broken
+    /// non-manifold shells. SolidWorks and other CAD exporters place each body on its own IGES
+    /// layer (<c>Level 0..N</c>) or XDE assembly occurrence; reading through
+    /// <see cref="XdeDocument.ReadIges(string)"/> isolates each body's faces before sewing so
+    /// neighbouring tubes never interact. Fail-closed: every group must sew cleanly with zero
+    /// unsewn faces and every shell closed, valid, and positive-volume.</para>
+    /// </summary>
+    private static bool TryRecoverIgesSolids(
+        string sourcePath,
+        Shape imported,
+        List<IDisposable> lifetimeOwners,
+        List<Shape> solids,
+        out string? failure)
+    {
+        failure = null;
+        var faceGroups = new List<(string Label, List<Shape> Faces)>();
+        bool usedXde = false;
+
+        try
+        {
+            XdeDocument doc = XdeDocument.ReadIges(sourcePath);
+            lifetimeOwners.Add(doc);
+            usedXde = true;
+
+            XdeLabel[] freeShapes = doc.GetFreeShapes();
+            bool hasAssembly = freeShapes.Any(l => l.IsAssembly);
+
+            if (hasAssembly)
+            {
+                foreach (XdeLabel root in freeShapes)
+                {
+                    if (root.IsAssembly)
+                    {
+                        IReadOnlyList<XdeOccurrence> occurrences = root.GetOccurrences(recursive: true);
+                        try
+                        {
+                            for (int i = 0; i < occurrences.Count; i++)
+                            {
+                                if (occurrences[i].IsAssembly)
+                                    continue;
+
+                                Shape? located = occurrences[i].GetLocatedShape();
+                                if (located is null || located.IsNull)
+                                {
+                                    located?.Dispose();
+                                    continue;
+                                }
+
+                                lifetimeOwners.Add(located);
+                                string label = string.IsNullOrWhiteSpace(occurrences[i].ReferredLabel.Name)
+                                    ? $"occurrence #{i + 1}"
+                                    : occurrences[i].ReferredLabel.Name!;
+                                CollectSolidsOrFaces(located, label, solids, faceGroups, lifetimeOwners);
+                            }
+                        }
+                        finally
+                        {
+                            foreach (XdeOccurrence occ in occurrences)
+                                occ.Dispose();
+                        }
+                    }
+                    else
+                    {
+                        Shape? shape = root.Shape;
+                        if (shape is null || shape.IsNull)
+                        {
+                            shape?.Dispose();
+                            continue;
+                        }
+
+                        lifetimeOwners.Add(shape);
+                        string label = string.IsNullOrWhiteSpace(root.Name) ? root.Entry : root.Name!;
+                        CollectSolidsOrFaces(shape, label, solids, faceGroups, lifetimeOwners);
+                    }
+                }
+            }
+            else
+            {
+                // Preserve deterministic first-seen layer order (SolidWorks puts body 1 on Level 0
+                // = empty Layers, body 2 on Level 1 = "1", ..., body N on Level N-1).
+                var layerIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (XdeLabel label in freeShapes)
+                {
+                    Shape? shape = label.Shape;
+                    if (shape is null || shape.IsNull)
+                    {
+                        shape?.Dispose();
+                        continue;
+                    }
+
+                    lifetimeOwners.Add(shape);
+                    Shape[] shapeSolids = shape.GetSubShapes(ShapeKind.Solid);
+                    if (shapeSolids.Length > 0)
+                    {
+                        solids.AddRange(shapeSolids);
+                        continue;
+                    }
+
+                    Shape[] shapeFaces = shape.GetSubShapes(ShapeKind.Face);
+                    if (shapeFaces.Length == 0)
+                        continue;
+
+                    foreach (Shape f in shapeFaces)
+                        lifetimeOwners.Add(f);
+
+                    string layerKey = label.Layers.Count > 0
+                        ? string.Join("|", label.Layers.OrderBy(x => x, StringComparer.Ordinal))
+                        : string.Empty;
+
+                    if (!layerIndex.TryGetValue(layerKey, out int idx))
+                    {
+                        idx = faceGroups.Count;
+                        layerIndex[layerKey] = idx;
+                        faceGroups.Add((layerKey, new List<Shape>()));
+                    }
+
+                    faceGroups[idx].Faces.AddRange(shapeFaces);
+                }
+            }
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (CadImporter.IsNativeEnvironment(ex))
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Fall through to flat-face sewing on the ShapeExchange.ReadIges result below.
+            usedXde = false;
+            faceGroups.Clear();
+        }
+
+        if (!usedXde || (solids.Count == 0 && faceGroups.Count == 0))
+        {
+            Shape[] allFaces = imported.GetSubShapes(ShapeKind.Face);
+            if (allFaces.Length > 0)
+            {
+                foreach (Shape f in allFaces)
+                    lifetimeOwners.Add(f);
+                faceGroups.Add((string.Empty, new List<Shape>(allFaces)));
+            }
+        }
+
+        if (solids.Count == 0 && faceGroups.Count == 0)
+        {
+            failure = "no solids or surfaces found in IGES assembly file";
+            return false;
+        }
+
+        foreach ((string groupLabel, List<Shape> groupFaces) in faceGroups)
+        {
+            if (groupFaces.Count == 0)
+                continue;
+
+            if (!TryRecoverSolidsFromFaces(groupFaces, lifetimeOwners, out List<Shape> groupSolids, out string? groupError))
+            {
+                if (faceGroups.Count == 1 && string.IsNullOrEmpty(groupLabel))
+                {
+                    failure =
+                        $"IGES contains free surfaces with no per-body layer separation that could not be sewn into closed solids ({groupError}; touching bodies may have merged). Export as STEP, or export IGES as Manifold Solid (Type 186) / separate layers per body.";
+                }
+                else
+                {
+                    string displayLabel = string.IsNullOrEmpty(groupLabel) ? "0 (default)" : groupLabel;
+                    failure =
+                        $"IGES group/layer '{displayLabel}' ({groupFaces.Count} faces) could not be sewn into closed solid(s): {groupError}. Export as STEP or IGES Manifold Solid (Type 186).";
+                }
+
+                return false;
+            }
+
+            solids.AddRange(groupSolids);
+        }
+
+        if (solids.Count == 0)
+        {
+            failure = "no closed valid solids could be recovered from IGES assembly file";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void CollectSolidsOrFaces(
+        Shape shape,
+        string label,
+        List<Shape> solids,
+        List<(string Label, List<Shape> Faces)> faceGroups,
+        List<IDisposable> lifetimeOwners)
+    {
+        Shape[] shapeSolids = shape.GetSubShapes(ShapeKind.Solid);
+        if (shapeSolids.Length > 0)
+        {
+            solids.AddRange(shapeSolids);
+            return;
+        }
+
+        Shape[] shapeFaces = shape.GetSubShapes(ShapeKind.Face);
+        if (shapeFaces.Length == 0)
+            return;
+
+        foreach (Shape f in shapeFaces)
+            lifetimeOwners.Add(f);
+        faceGroups.Add((label, new List<Shape>(shapeFaces)));
+    }
+
+    /// <summary>
+    /// Fail-closed multi-shell sewing recovery over one isolated face group using the same
+    /// P0-verified tolerance ladder as <see cref="CadImporter"/>. Accepts a tolerance rung only
+    /// when every input face joins a shell (zero unsewn free faces) and every resulting shell
+    /// is closed, valid, and produces a closed valid solid with volume &gt; 1 mm³.
+    /// </summary>
+    private static bool TryRecoverSolidsFromFaces(
+        List<Shape> faces,
+        List<IDisposable> lifetimeOwners,
+        out List<Shape> solids,
+        out string? failure)
+    {
+        solids = new List<Shape>();
+        failure = null;
+        if (faces.Count == 0)
+        {
+            failure = "no faces to sew";
+            return false;
+        }
+
+        Shape[] faceArray = faces.ToArray();
+        string? lastError = null;
+
+        foreach (double tol in CadImporter.SewTolerances)
+        {
+            Shape sewed = ShapeFactory.Sew(faceArray, tol);
+            if (sewed.IsNull)
+            {
+                sewed.Dispose();
+                lastError = FormattableString.Invariant($"sew produced null shape at tol={tol:E1}");
+                continue;
+            }
+
+            Shape[] shells = sewed.GetSubShapes(ShapeKind.Shell);
+            if (shells.Length == 0)
+            {
+                sewed.Dispose();
+                lastError = FormattableString.Invariant($"sew produced 0 shells at tol={tol:E1}");
+                continue;
+            }
+
+            int facesInShells = 0;
+            foreach (Shape sh in shells)
+                facesInShells += sh.CountSubShapes(ShapeKind.Face);
+
+            if (facesInShells != faceArray.Length)
+            {
+                foreach (Shape sh in shells) sh.Dispose();
+                sewed.Dispose();
+                lastError = FormattableString.Invariant(
+                    $"only {facesInShells} of {faceArray.Length} faces joined shells at tol={tol:E1}");
+                continue;
+            }
+
+            var builtSolids = new List<Shape>(shells.Length);
+            var rungTempHandles = new List<Shape>();
+            bool allOk = true;
+
+            foreach (Shape shell in shells)
+            {
+                ShapeTopologySummary shellSummary = shell.GetTopologySummary();
+                if (!shellSummary.IsClosed || !shell.IsValid)
+                {
+                    allOk = false;
+                    lastError = FormattableString.Invariant(
+                        $"unclosed/invalid shell (closed={shellSummary.IsClosed}, valid={shell.IsValid}, faces={shell.CountSubShapes(ShapeKind.Face)}) at tol={tol:E1}");
+                    break;
+                }
+
+                Shape solid = RepairDiagnostics.SolidFromShell(shell);
+                if (solid.IsNull)
+                {
+                    allOk = false;
+                    lastError = FormattableString.Invariant($"SolidFromShell returned null at tol={tol:E1}");
+                    break;
+                }
+
+                ShapeTopologySummary solidSummary = solid.GetTopologySummary();
+                double volume = CadImporter.VolumeOf(solid);
+                if (!solidSummary.IsClosed || !solid.IsValid ||
+                    !double.IsFinite(volume) || Math.Abs(volume) <= CadImporter.MinimumRecoveredVolumeMm3)
+                {
+                    solid.Dispose();
+                    allOk = false;
+                    lastError = FormattableString.Invariant(
+                        $"solid failed closure/validity/volume check (closed={solidSummary.IsClosed}, valid={solid.IsValid}, vol={volume:F3} mm³) at tol={tol:E1}");
+                    break;
+                }
+
+                if (volume < 0)
+                {
+                    Shape reversed = solid.Reversed();
+                    double flippedVolume = CadImporter.VolumeOf(reversed);
+                    if (!double.IsFinite(flippedVolume) || flippedVolume <= CadImporter.MinimumRecoveredVolumeMm3)
+                    {
+                        reversed.Dispose();
+                        solid.Dispose();
+                        allOk = false;
+                        lastError = FormattableString.Invariant(
+                            $"solid had non-positive volume after orientation flip at tol={tol:E1}");
+                        break;
+                    }
+
+                    rungTempHandles.Add(solid);
+                    builtSolids.Add(reversed);
+                }
+                else
+                {
+                    builtSolids.Add(solid);
+                }
+            }
+
+            if (allOk)
+            {
+                // Keep sewn compound, shells, and any pre-flip handles alive until Split finishes.
+                lifetimeOwners.Add(sewed);
+                foreach (Shape sh in shells) lifetimeOwners.Add(sh);
+                foreach (Shape tmp in rungTempHandles) lifetimeOwners.Add(tmp);
+                solids = builtSolids;
+                return true;
+            }
+
+            foreach (Shape s in builtSolids) s.Dispose();
+            foreach (Shape tmp in rungTempHandles) tmp.Dispose();
+            foreach (Shape sh in shells) sh.Dispose();
+            sewed.Dispose();
+        }
+
+        failure = lastError ?? "conservative sewing recovery failed";
+        return false;
     }
 
     internal static bool Matches(

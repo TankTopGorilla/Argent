@@ -1,5 +1,8 @@
 using OcctSharp;
+using Argent.Domain;
+using Argent.Geometry;
 using Argent.Geometry.Cad;
+using Argent.Geometry.Mapping;
 using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Geometry.ImportTests;
@@ -136,6 +139,118 @@ public sealed class AssemblySplitterTests : IDisposable
         Assert.Equal(2, response.Parts[0].Quantity);
         Assert.Equal(1, response.Parts[1].Quantity);
         Assert.All(response.Parts, p => Assert.True(File.Exists(p.OutputPath)));
+    }
+
+    [Fact]
+    public void Splits_touching_layered_iges_weldment_without_fusing_adjacent_tubes()
+    {
+        string assemblyIges = files.At("layered_touching_weldment.igs");
+        string outputDir = files.At("layered_iges_split_out");
+
+        // Three square tubes where tube A and tube B TOUCH flush along X = +20 mm (0.000 mm gap)
+        // with shared edges, mimicking a SolidWorks weldment exported as default Type-144 IGES
+        // where each body carries its own IGES layer (Level 0, 1, 2).
+        using (Shape tube500A = BuildSquareTube(40.0, 4.0, 500.0))
+        using (Shape tube500BRaw = BuildSquareTube(40.0, 4.0, 500.0))
+        using (Shape tube500B = tube500BRaw.Transformed(ShapeTransform.CreateTranslation(40.0, 0.0, 0.0)))
+        using (Shape tube800Raw = BuildSquareTube(40.0, 4.0, 800.0))
+        using (Shape tube800 = tube800Raw.Transformed(ShapeTransform.CreateTranslation(80.0, 0.0, 0.0)))
+        using (XdeDocument doc = XdeDocument.Create())
+        {
+            using (XdeTransaction tx = doc.BeginTransaction("add-layered-tubes"))
+            {
+                AddFreeFacesOnLayer(doc, tube500A, layer: null);
+                AddFreeFacesOnLayer(doc, tube500B, layer: "1");
+                AddFreeFacesOnLayer(doc, tube800, layer: "2");
+                tx.Commit();
+            }
+
+            doc.WriteIges(assemblyIges);
+        }
+
+        SplitAssemblyResult result = AssemblySplitter.Split(assemblyIges, outputDir);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Null(result.FailureReason);
+        Assert.Equal(3, result.TotalSolids);
+        Assert.Equal(2, result.Parts.Length);
+        Assert.Equal(2, result.Parts[0].Quantity);
+        Assert.Equal(1, result.Parts[1].Quantity);
+
+        // Verify downstream recognition measures both exported STEP parts accurately.
+        RecognitionOutcome firstRec = PartRecognizer.Recognize(
+            new PartDefinitionId("IGES_P1"), result.Parts[0].Name, result.Parts[0].OutputPath);
+        RecognitionOutcome secondRec = PartRecognizer.Recognize(
+            new PartDefinitionId("IGES_P2"), result.Parts[1].Name, result.Parts[1].OutputPath);
+
+        Assert.Equal(RecognitionStatus.Observed, firstRec.Observation.Status);
+        Assert.Equal(RecognitionStatus.Observed, secondRec.Observation.Status);
+        Assert.NotNull(firstRec.Definition);
+        Assert.NotNull(secondRec.Definition);
+        Assert.Equal(SectionShape.RectangularTube, firstRec.Definition!.Profile.Measured.Shape);
+        Assert.Equal(SectionShape.RectangularTube, secondRec.Definition!.Profile.Measured.Shape);
+        Assert.Equal(500.0, firstRec.Observation.LengthMm!.Value, precision: 2);
+        Assert.Equal(800.0, secondRec.Observation.LengthMm!.Value, precision: 2);
+    }
+
+    [Fact]
+    public void Splits_disjoint_flat_iges_assembly_and_rejects_unclosed_surface_iges()
+    {
+        string disjointIges = files.At("disjoint_flat.igs");
+        string disjointOut = files.At("disjoint_flat_out");
+
+        using (Shape tubeA = BuildSquareTube(40.0, 4.0, 500.0))
+        using (Shape tubeBRaw = BuildSquareTube(40.0, 4.0, 500.0))
+        using (Shape tubeB = tubeBRaw.Transformed(ShapeTransform.CreateTranslation(200.0, 0.0, 0.0)))
+        using (Shape compound = ShapeFactory.CreateCompound(new[] { tubeA, tubeB }))
+        {
+            ShapeExchange.WriteIges(compound, disjointIges);
+        }
+
+        SplitAssemblyResult ok = AssemblySplitter.Split(disjointIges, disjointOut);
+        Assert.True(ok.Succeeded, ok.FailureReason);
+        Assert.Equal(2, ok.TotalSolids);
+        SplitAssemblyPart part = Assert.Single(ok.Parts);
+        Assert.Equal(2, part.Quantity);
+
+        // Open single planar face exported as IGES must fail closed with an actionable message.
+        string openIges = files.At("open_face.igs");
+        string openOut = files.At("open_face_out");
+        using (Shape wire = ShapeFactory.CreatePolygonWire(new[]
+        {
+            new GpPoint(0, 0, 0),
+            new GpPoint(40, 0, 0),
+            new GpPoint(40, 40, 0),
+            new GpPoint(0, 40, 0),
+        }, close: true))
+        using (Shape face = ShapeFactory.CreatePlanarFace(wire))
+        {
+            ShapeExchange.WriteIges(face, openIges);
+        }
+
+        SplitAssemblyResult bad = AssemblySplitter.Split(openIges, openOut);
+        Assert.False(bad.Succeeded);
+        Assert.Equal(0, bad.TotalSolids);
+        Assert.Empty(bad.Parts);
+        Assert.False(string.IsNullOrWhiteSpace(bad.FailureReason));
+    }
+
+    private static void AddFreeFacesOnLayer(XdeDocument doc, Shape solid, string? layer)
+    {
+        Shape[] faces = solid.GetSubShapes(ShapeKind.Face);
+        try
+        {
+            string[] layers = string.IsNullOrEmpty(layer) ? Array.Empty<string>() : new[] { layer };
+            foreach (Shape face in faces)
+            {
+                doc.AddPart(face, new XdePartMetadata("FACE", null, layers, null));
+            }
+        }
+        finally
+        {
+            foreach (Shape f in faces)
+                f.Dispose();
+        }
     }
 
     private static Shape BuildSquareTube(double size, double wall, double length)
