@@ -56,7 +56,8 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         IReadOnlyList<PartImportRowSnapshot>? initialRows = null,
         Func<string?>? pickFolder = null,
         Func<IReadOnlyDictionary<string, int>?>? importBomQuantities = null,
-        Func<CancellationToken, Task<AssemblySplitResponse?>>? splitAssembly = null)
+        Func<CancellationToken, Task<AssemblySplitResponse?>>? splitAssembly = null,
+        int initialAssemblyMultiplier = 1)
     {
         _pickFiles = pickFiles ?? throw new ArgumentNullException(nameof(pickFiles));
         _recognizeParts = recognizeParts ?? throw new ArgumentNullException(nameof(recognizeParts));
@@ -65,6 +66,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         _pickFolder = pickFolder;
         _importBomQuantities = importBomQuantities;
         _splitAssembly = splitAssembly;
+        _assemblyMultiplier = Math.Max(1, initialAssemblyMultiplier);
 
         Rows = new ObservableCollection<PartImportRowViewModel>();
         FilteredRows = new ObservableCollection<PartImportRowViewModel>();
@@ -658,6 +660,7 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        int filteredIndex = FilteredRows.IndexOf(target);
         bool wasSelected = ReferenceEquals(SelectedRow, target);
         target.Changed -= OnRowChanged;
         Rows.RemoveAt(index);
@@ -669,11 +672,13 @@ public sealed class ImportPartsViewModel : ObservableObject, IDisposable
         {
             if (FilteredRows.Count == 0)
             {
-                SelectedRow = Rows.Count == 0 ? null : Rows[Math.Min(index, Rows.Count - 1)];
+                // Never jump selection to a row hidden by the active filter/search.
+                SelectedRow = null;
             }
             else
             {
-                int nextIndex = Math.Min(index, FilteredRows.Count - 1);
+                int anchor = filteredIndex >= 0 ? filteredIndex : index;
+                int nextIndex = Math.Min(anchor, FilteredRows.Count - 1);
                 SelectedRow = FilteredRows[nextIndex];
             }
         }

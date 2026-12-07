@@ -77,6 +77,7 @@ public sealed class SetupViewModel : ObservableObject
     private string _currencySymbol;
     private string _language;
     private bool _allowUnlistedProfileFallback;
+    private bool _suppressJobDocumentApplied;
     private RecentJob[] _recentJobs;
     private RecentJob[] _recentJobItems;
     private ImmutableArray<RemnantStockItem> _savedRemnants = ImmutableArray<RemnantStockItem>.Empty;
@@ -203,6 +204,9 @@ public sealed class SetupViewModel : ObservableObject
     /// <summary>Raised when the operator loads an entry from the Recent jobs card.</summary>
     public event EventHandler<RecentJob>? RecentJobLoaded;
 
+    /// <summary>Raised after <see cref="ApplyJobDocument"/> replaces setup fields (e.g. Open job file).</summary>
+    public event EventHandler? JobDocumentApplied;
+
     public string PartsDirectory
     {
         get => _partsDirectory;
@@ -218,6 +222,9 @@ public sealed class SetupViewModel : ObservableObject
 
     /// <summary>True once the operator has confirmed a part selection through the Import dialog.</summary>
     public bool HasImportedParts => _importedParts is { SelectedParts.Count: > 0 };
+
+    /// <summary>Current assembly quantity multiplier carried by the imported part list (at least 1).</summary>
+    public int AssemblyMultiplier => _importedParts?.AssemblyMultiplier ?? 1;
 
     /// <summary>Read-only summary displayed beside the Import button on Setup.</summary>
     public string PartsSummary
@@ -411,6 +418,8 @@ public sealed class SetupViewModel : ObservableObject
         {
             if (SetProperty(ref _rightClampDeadzoneMm, value))
             {
+                OnPropertyChanged(nameof(HasClampTailHint));
+                OnPropertyChanged(nameof(ClampTailHint));
                 RaiseRunStateChanged();
             }
         }
@@ -456,8 +465,24 @@ public sealed class SetupViewModel : ObservableObject
     public bool AllowClampTailRecovery
     {
         get => _allowClampTailRecovery;
-        set => SetProperty(ref _allowClampTailRecovery, value);
+        set
+        {
+            if (SetProperty(ref _allowClampTailRecovery, value))
+            {
+                OnPropertyChanged(nameof(HasClampTailHint));
+                OnPropertyChanged(nameof(ClampTailHint));
+            }
+        }
     }
+
+    /// <summary>Non-blocking operator hint when clamp tail recovery is enabled with 0 mm clamp deadzone.</summary>
+    public bool HasClampTailHint => AllowClampTailRecovery && (!double.IsFinite(RightClampDeadzoneMm) || RightClampDeadzoneMm <= 0);
+
+    public string ClampTailHint => HasClampTailHint
+        ? (Loc.Current.Language == Loc.Turkish
+            ? "Sağ klemp bölgesi 0 mm olduğu için klemp payı geri kazanımı şu an etkili olmaz — klemp değerini girin (örn. 250 mm)."
+            : "Right clamp deadzone is 0 mm, so clamp tail recovery has no deadzone to reclaim yet — enter your chuck deadzone (e.g. 250 mm).")
+        : string.Empty;
 
     /// <summary>
     /// Persisted switch for the desktop's 3D preview: the export worker also writes the display mesh.
@@ -609,6 +634,7 @@ public sealed class SetupViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasImportedParts));
+        OnPropertyChanged(nameof(AssemblyMultiplier));
         OnPropertyChanged(nameof(PartsSummary));
         RaiseRunStateChanged();
     }
@@ -733,7 +759,13 @@ public sealed class SetupViewModel : ObservableObject
     /// </summary>
     private void OnStockRowsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        _subscribedRows.RemoveWhere(row => !_stockRows.Contains(row));
+        var current = new HashSet<StockRowViewModel>(_stockRows, ReferenceEqualityComparer.Instance);
+        var removed = _subscribedRows.Where(row => !current.Contains(row)).ToArray();
+        foreach (StockRowViewModel row in removed)
+        {
+            row.Changed -= OnStockRowChanged;
+            _subscribedRows.Remove(row);
+        }
 
         foreach (StockRowViewModel row in _stockRows)
         {
@@ -985,12 +1017,22 @@ public sealed class SetupViewModel : ObservableObject
 
         if (job.Job is not null)
         {
-            ApplyJobDocument(job.Job);
+            _suppressJobDocumentApplied = true;
+            try
+            {
+                ApplyJobDocument(job.Job);
+            }
+            finally
+            {
+                _suppressJobDocumentApplied = false;
+            }
+
             if (!HasImportedParts
                 && !string.IsNullOrWhiteSpace(PartsDirectory)
                 && TryPopulateImportedPartsFromDirectory(PartsDirectory))
             {
                 OnPropertyChanged(nameof(HasImportedParts));
+                OnPropertyChanged(nameof(AssemblyMultiplier));
                 OnPropertyChanged(nameof(PartsSummary));
                 RaiseRunStateChanged();
             }
@@ -1236,6 +1278,7 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(PartsDirectory));
         OnPropertyChanged(nameof(OutputDirectory));
         OnPropertyChanged(nameof(HasImportedParts));
+        OnPropertyChanged(nameof(AssemblyMultiplier));
         OnPropertyChanged(nameof(PartsSummary));
         OnPropertyChanged(nameof(StockLengthMm));
         OnPropertyChanged(nameof(StartGapMm));
@@ -1249,12 +1292,19 @@ public sealed class SetupViewModel : ObservableObject
         OnPropertyChanged(nameof(Objective));
         OnPropertyChanged(nameof(AllowCommonCuts));
         OnPropertyChanged(nameof(AllowClampTailRecovery));
+        OnPropertyChanged(nameof(HasClampTailHint));
+        OnPropertyChanged(nameof(ClampTailHint));
         OnPropertyChanged(nameof(PreviewMesh));
         OnPropertyChanged(nameof(DefaultMaterialKey));
         OnPropertyChanged(nameof(MaterialSpec));
         OnPropertyChanged(nameof(AllowUnlistedProfileFallback));
         OnPropertyChanged(nameof(HasProfileRackRows));
         RaiseRunStateChanged();
+
+        if (!_suppressJobDocumentApplied)
+        {
+            JobDocumentApplied?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     /// <summary>Notifies Save/Open commands after external event handlers subscribe.</summary>
@@ -1290,6 +1340,8 @@ public sealed class SetupViewModel : ObservableObject
         var snapshots = ImmutableArray.CreateBuilder<PartImportRowSnapshot>(savedParts.Length);
         var selected = new List<SelectedPart>(savedParts.Length);
 
+        string? cachedWorkerPath = TryResolveWorkerForCache();
+
         foreach (SavedPartEntry entry in savedParts)
         {
             if (string.IsNullOrWhiteSpace(entry.FilePath))
@@ -1299,12 +1351,22 @@ public sealed class SetupViewModel : ObservableObject
 
             string stem = Path.GetFileNameWithoutExtension(entry.FilePath);
             int qty = Math.Clamp(entry.Quantity, 0, PartImportRowViewModel.MaxQuantity);
+            string profileLabel = string.Empty;
+            double? lengthMm = null;
+            if (cachedWorkerPath is not null
+                && RecognitionCache.TryGet(cachedWorkerPath, entry.FilePath, out Argent.Geometry.Mapping.RecognitionOutcome? cached)
+                && cached.Definition is { } def)
+            {
+                profileLabel = PrototypeRunner.CrossSectionLabel(def.Profile.Measured.Shape, def.Profile.Measured.Dimensions);
+                lengthMm = def.LengthMm;
+            }
+
             snapshots.Add(new PartImportRowSnapshot(
                 entry.FilePath,
                 stem,
                 PartRowStatus.Ready,
-                string.Empty,
-                null,
+                profileLabel,
+                lengthMm,
                 null,
                 qty));
 
@@ -1317,6 +1379,18 @@ public sealed class SetupViewModel : ObservableObject
         return selected.Count > 0
             ? new ImportPartsResult(selected, snapshots.ToImmutable(), multiplier)
             : null;
+    }
+
+    private static string? TryResolveWorkerForCache()
+    {
+        try
+        {
+            return WorkerPathResolver.Resolve(null);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>The exact run configuration the fields describe.</summary>
@@ -1395,18 +1469,46 @@ public sealed class SetupViewModel : ObservableObject
 
     private static string InferDirectoryFormat(string partsDirectory, ImportPartsResult? importedParts)
     {
-        if (importedParts is not null
-            || string.IsNullOrWhiteSpace(partsDirectory)
-            || !Directory.Exists(partsDirectory))
+        ImmutableArray<string> stepExt = PartDirectory.ExtensionsFor("STEP");
+        ImmutableArray<string> igesExt = PartDirectory.ExtensionsFor("IGES");
+
+        if (importedParts is not null)
+        {
+            if (!importedParts.PartFiles.IsDefaultOrEmpty)
+            {
+                bool anyImportedStep = false;
+                bool anyImportedIges = false;
+                foreach (string path in importedParts.PartFiles)
+                {
+                    string ext = Path.GetExtension(path);
+                    if (stepExt.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                    {
+                        anyImportedStep = true;
+                        break;
+                    }
+
+                    if (igesExt.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                    {
+                        anyImportedIges = true;
+                    }
+                }
+
+                if (!anyImportedStep && anyImportedIges)
+                {
+                    return "IGES";
+                }
+            }
+
+            return "STEP";
+        }
+
+        if (string.IsNullOrWhiteSpace(partsDirectory) || !Directory.Exists(partsDirectory))
         {
             return "STEP";
         }
 
         try
         {
-            ImmutableArray<string> stepExt = PartDirectory.ExtensionsFor("STEP");
-            ImmutableArray<string> igesExt = PartDirectory.ExtensionsFor("IGES");
-
             bool anyStep = false;
             bool anyIges = false;
             foreach (string path in Directory.EnumerateFiles(partsDirectory, "*", SearchOption.AllDirectories))
@@ -1614,6 +1716,17 @@ public sealed class SetupViewModel : ObservableObject
                          row => ProfileStockRack.CanonicalGroupKey(row.Category, row.ProfileLabel),
                          StringComparer.OrdinalIgnoreCase))
         {
+            string[] distinctMaterials = profileGroup
+                .Select(row => string.IsNullOrWhiteSpace(row.MaterialKey) ? MaterialEstimator.DefaultMaterialKey : row.MaterialKey.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (distinctMaterials.Length > 1)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Stock profile '{profileGroup.Key}' assigns conflicting materials ({string.Join(", ", distinctMaterials)}); use one material per profile.");
+            }
+
             foreach (IGrouping<double, ProfileRackRowViewModel> duplicate in profileGroup.GroupBy(row => row.LengthMm))
             {
                 if (duplicate.Count() > 1)

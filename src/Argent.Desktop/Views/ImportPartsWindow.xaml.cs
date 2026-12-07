@@ -67,16 +67,24 @@ public partial class ImportPartsWindow : Window
         e.Handled = true;
     }
 
-    private void Window_OnDrop(object sender, DragEventArgs e)
+    private async void Window_OnDrop(object sender, DragEventArgs e)
     {
+        e.Handled = true;
         if (e.Data.GetDataPresent(DataFormats.FileDrop)
             && e.Data.GetData(DataFormats.FileDrop) is string[] paths
             && paths.Length > 0)
         {
-            _ = _viewModel.AddPathsAsync(paths);
+            try
+            {
+                await _viewModel.AddPathsAsync(paths);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning(
+                    "Argent: failed to process dropped files: {0}: {1}",
+                    ex.GetType().Name, ex.Message);
+            }
         }
-
-        e.Handled = true;
     }
 
     private void QuantityDisplay_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

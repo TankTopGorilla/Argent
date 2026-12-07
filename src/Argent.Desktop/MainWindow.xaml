@@ -96,7 +96,7 @@
                         <TextBlock Text="{Binding [App.Subtitle], Source={x:Static loc:Loc.Current}}"
                                    Foreground="{StaticResource RailMutedBrush}"
                                    FontSize="12" />
-                        <TextBlock Text=" · v0.6.0"
+                        <TextBlock Text="{Binding AppVersionLabel}"
                                    Foreground="{StaticResource RailMutedBrush}"
                                    FontSize="11"
                                    VerticalAlignment="Bottom" />

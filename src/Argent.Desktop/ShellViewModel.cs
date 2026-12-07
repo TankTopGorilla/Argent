@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Argent.Application;
@@ -8,6 +11,7 @@ using Argent.Desktop.Localization;
 using Argent.Desktop.Models;
 using Argent.Desktop.Mvvm;
 using Argent.Desktop.ViewModels;
+using Argent.Domain;
 using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Desktop;
@@ -40,14 +44,16 @@ public sealed class ShellViewModel : ObservableObject
         string? remnantsStorePath = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
-        _runner = runner ?? RunWithResolvedWorker;
+        _runner = runner ?? RunWithResolvedWorkerAsync;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
         _configuredExportRun = exportRun is null ? ExportWithOptionsAsync : null;
         _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
         _settingsPath = settingsPath;
         _remnantsStorePath = remnantsStorePath;
 
-        AppSettings settings = AppSettingsStore.LoadFrom(SettingsPath);
+        AppSettings settings = _settingsPath is null
+            ? AppSettingsStore.Load()
+            : AppSettingsStore.LoadFrom(_settingsPath);
         Loc.Current.Language = settings.Language;
         Setup = new SetupViewModel(
             pickFolder,
@@ -60,16 +66,30 @@ public sealed class ShellViewModel : ObservableObject
         _results.RemnantsSaved += OnRemnantsSaved;
         Preview = CreatePreview();
         _export = CreateExport(null);
+        _export.PropertyChanged += OnExportPropertyChanged;
         Setup.RunRequested += OnRunRequested;
         Setup.RunAndExportRequested += OnRunAndExportRequested;
         Setup.RecentJobLoaded += OnRecentJobLoaded;
+        Setup.JobDocumentApplied += OnJobDocumentApplied;
+        Setup.PropertyChanged += OnSetupPropertyChanged;
         _current = Setup;
 
         ShowSetupCommand = new RelayCommand(ShowSetup, CanNavigate);
-        ShowResultsCommand = new RelayCommand(() => Current = Results, CanNavigate);
+        ShowResultsCommand = new RelayCommand(ShowResults, CanNavigate);
         ShowPreviewCommand = new RelayCommand(ShowPreview, CanNavigate);
-        ShowExportCommand = new RelayCommand(() => Current = Export, CanNavigate);
+        ShowExportCommand = new RelayCommand(ShowExport, CanNavigate);
         ToggleLanguageCommand = new RelayCommand(ToggleLanguage);
+    }
+
+    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.0").</summary>
+    public string AppVersionLabel { get; } = ResolveVersionLabel();
+
+    private static string ResolveVersionLabel()
+    {
+        Version? version = typeof(ShellViewModel).Assembly.GetName().Version;
+        return version is null
+            ? " · v0.7.0"
+            : $" · v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
     }
 
     public SetupViewModel Setup { get; }
@@ -99,7 +119,19 @@ public sealed class ShellViewModel : ObservableObject
     public ExportViewModel Export
     {
         get => _export;
-        private set => SetProperty(ref _export, value);
+        private set
+        {
+            if (ReferenceEquals(_export, value))
+            {
+                return;
+            }
+
+            _export.PropertyChanged -= OnExportPropertyChanged;
+            _export = value;
+            _export.PropertyChanged += OnExportPropertyChanged;
+            OnPropertyChanged();
+            RefreshNavigation();
+        }
     }
 
     /// <summary>The active screen view model; the content control resolves its DataTemplate.</summary>
@@ -108,8 +140,17 @@ public sealed class ShellViewModel : ObservableObject
         get => _current;
         private set
         {
+            object? previous = _current;
             if (SetProperty(ref _current, value))
             {
+                if (previous is RunViewModel oldRun && !ReferenceEquals(oldRun, value))
+                {
+                    oldRun.Completed -= OnRunCompleted;
+                    oldRun.BackRequested -= OnBackRequested;
+                    oldRun.PropertyChanged -= OnRunPropertyChanged;
+                    oldRun.Dispose();
+                }
+
                 RefreshNavigation();
             }
         }
@@ -135,7 +176,43 @@ public sealed class ShellViewModel : ObservableObject
 
     public string Language => Setup.Language;
 
-    private bool CanNavigate() => !(Current is RunViewModel { IsRunning: true });
+    private bool CanNavigate() => !(Current is RunViewModel { IsRunning: true }) && !Export.IsExporting;
+
+    private void OnExportPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ExportViewModel.IsExporting) or null)
+        {
+            RefreshNavigation();
+        }
+    }
+
+    private void OnRunPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RunViewModel.IsRunning) or null)
+        {
+            RefreshNavigation();
+        }
+    }
+
+    private void OnSetupPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SetupViewModel.OutputDirectory))
+        {
+            _lastPreviewDirectory = null;
+            if (!Export.IsExporting && !string.Equals(Export.OutputDirectory, Setup.OutputDirectory, StringComparison.Ordinal))
+            {
+                Export.OutputDirectory = Setup.OutputDirectory;
+            }
+        }
+    }
+
+    private void OnJobDocumentApplied(object? sender, EventArgs e)
+    {
+        _lastPreviewDirectory = null;
+        Results = CreateResults(null, Setup.OutputDirectory);
+        Export = CreateExport(null);
+        Preview.Refresh();
+    }
 
     private void ToggleLanguage()
     {
@@ -147,12 +224,30 @@ public sealed class ShellViewModel : ObservableObject
 
     private async void OnRunRequested(object? sender, PrototypeOptions options)
     {
-        await StartRunAsync(options);
+        try
+        {
+            await StartRunAsync(options);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Argent: unhandled exception in OnRunRequested: {0}", ex);
+            Setup.IsRunning = false;
+            RefreshNavigation();
+        }
     }
 
     private async void OnRunAndExportRequested(object? sender, PrototypeOptions options)
     {
-        await StartRunAndExportAsync(options);
+        try
+        {
+            await StartRunAndExportAsync(options);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Argent: unhandled exception in OnRunAndExportRequested: {0}", ex);
+            Setup.IsRunning = false;
+            RefreshNavigation();
+        }
     }
 
     internal async Task StartRunAndExportAsync(PrototypeOptions options)
@@ -163,13 +258,13 @@ public sealed class ShellViewModel : ObservableObject
             return;
         }
 
-        await Export.ExportAsync().ConfigureAwait(true);
         Current = Export;
+        await Export.ExportAsync().ConfigureAwait(true);
     }
 
     private async Task<bool> StartRunAsync(PrototypeOptions options)
     {
-        if (Current is RunViewModel { IsRunning: true })
+        if (Current is RunViewModel { IsRunning: true } || Export.IsExporting)
         {
             return false;
         }
@@ -178,9 +273,18 @@ public sealed class ShellViewModel : ObservableObject
         var run = new RunViewModel(options, _runner);
         run.Completed += OnRunCompleted;
         run.BackRequested += OnBackRequested;
+        run.PropertyChanged += OnRunPropertyChanged;
         Current = run;
-        await run.RunAsync().ConfigureAwait(true);
-        return run.Result is not null && !run.HasError && !run.IsCancelled;
+        try
+        {
+            await run.RunAsync().ConfigureAwait(true);
+            return run.Result is not null && !run.HasError && !run.IsCancelled;
+        }
+        finally
+        {
+            Setup.IsRunning = false;
+            RefreshNavigation();
+        }
     }
 
     private void OnRunCompleted(object? sender, PrototypeResult result)
@@ -236,7 +340,11 @@ public sealed class ShellViewModel : ObservableObject
         }
 
         string outputDir = Setup.OutputDirectory;
-        SyncLoadedRunOutputs(loadedResult, outputDir);
+        SyncLoadedRunOutputs(
+            loadedResult,
+            outputDir,
+            Setup.CutAngleDisplay,
+            MaterialEstimator.Estimate(loadedResult, Setup.MaterialSpec));
         _lastPreviewDirectory = outputDir;
         Results = CreateResults(loadedResult, outputDir);
         Export = CreateExport(loadedResult);
@@ -244,7 +352,11 @@ public sealed class ShellViewModel : ObservableObject
         Current = Results;
     }
 
-    private static void SyncLoadedRunOutputs(PrototypeResult result, string? outputDirectory)
+    private static void SyncLoadedRunOutputs(
+        PrototypeResult result,
+        string? outputDirectory,
+        CutAngleDisplayMode angleMode = CutAngleDisplayMode.NormalVsAxis,
+        MaterialEstimate? estimate = null)
     {
         if (string.IsNullOrWhiteSpace(outputDirectory) || !Directory.Exists(outputDirectory))
         {
@@ -262,13 +374,13 @@ public sealed class ShellViewModel : ObservableObject
             if (keepPreview)
             {
                 ReportWriter.Write(result, outputDirectory);
-                HtmlReportWriter.Write(result, outputDirectory);
-                LabelsReportWriter.Write(result, outputDirectory);
-                CsvReportWriter.WriteAll(result, outputDirectory);
+                HtmlReportWriter.Write(result, outputDirectory, angleMode, estimate);
+                LabelsReportWriter.Write(result, outputDirectory, angleMode);
+                CsvReportWriter.WriteAll(result, outputDirectory, angleMode, estimate);
             }
             else
             {
-                WriteRunOutputs(result, outputDirectory);
+                WriteRunOutputs(result, outputDirectory, angleMode, estimate);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -294,6 +406,18 @@ public sealed class ShellViewModel : ObservableObject
         Current = Setup;
     }
 
+    private void ShowResults()
+    {
+        Setup.IsRunning = false;
+        Current = Results;
+    }
+
+    private void ShowExport()
+    {
+        Setup.IsRunning = false;
+        Current = Export;
+    }
+
     /// <summary>
     /// Shows the 3D preview, reloading the payload first: the operator may have exported from the
     /// Export screen since the last look, and a stale picture is worse than an honest "unavailable".
@@ -313,7 +437,14 @@ public sealed class ShellViewModel : ObservableObject
 
     private async void OnInspectStockIn3DRequested(object? sender, (string JobId, int StockIndex) target)
     {
-        await InspectStockIn3DAsync(target.JobId, target.StockIndex);
+        try
+        {
+            await InspectStockIn3DAsync(target.JobId, target.StockIndex);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Argent: unhandled exception in OnInspectStockIn3DRequested: {0}", ex);
+        }
     }
 
     internal async Task InspectStockIn3DAsync(string jobId, int stockIndex)
@@ -338,13 +469,15 @@ public sealed class ShellViewModel : ObservableObject
     /// <summary>
     /// Default runner: resolves the worker inside the run so a missing worker surfaces on the run
     /// screen instead of crashing the shell before a job even starts. Writes plan.json, report.md,
-    /// and report.html to the run's output folder so Export and the HTML report button see them.
+    /// report.html, labels.html, and cutlist/purchasing CSVs using the user's active display preferences.
     /// </summary>
-    private static async Task<PrototypeResult> RunWithResolvedWorker(
+    private async Task<PrototypeResult> RunWithResolvedWorkerAsync(
         PrototypeOptions options,
         CancellationToken cancellationToken,
         IProgress<RunProgress>? progress)
     {
+        CutAngleDisplayMode angleMode = Setup.CutAngleDisplay;
+        MaterialSpec materialSpec = Setup.MaterialSpec;
         PrototypeOptions resolved = options with
         {
             WorkerPath = string.IsNullOrWhiteSpace(options.WorkerPath)
@@ -352,17 +485,22 @@ public sealed class ShellViewModel : ObservableObject
                 : options.WorkerPath,
         };
         PrototypeResult result = await PrototypeRunner.RunAsync(resolved, cancellationToken, progress).ConfigureAwait(false);
-        WriteRunOutputs(result, options.OutputDirectory);
+        MaterialEstimate estimate = MaterialEstimator.Estimate(result, materialSpec);
+        WriteRunOutputs(result, options.OutputDirectory, angleMode, estimate);
         return result;
     }
 
     /// <summary>Writes the run's deliverables (plan.json, report.md, report.html, labels.html, cutlist.csv) to disk.</summary>
-    internal static void WriteRunOutputs(PrototypeResult result, string outputDirectory)
+    internal static void WriteRunOutputs(
+        PrototypeResult result,
+        string outputDirectory,
+        CutAngleDisplayMode angleMode = CutAngleDisplayMode.NormalVsAxis,
+        MaterialEstimate? estimate = null)
     {
         ReportWriter.Write(result, outputDirectory);
-        HtmlReportWriter.Write(result, outputDirectory);
-        LabelsReportWriter.Write(result, outputDirectory);
-        CsvReportWriter.WriteAll(result, outputDirectory);
+        HtmlReportWriter.Write(result, outputDirectory, angleMode, estimate);
+        LabelsReportWriter.Write(result, outputDirectory, angleMode);
+        CsvReportWriter.WriteAll(result, outputDirectory, angleMode, estimate);
 
         // Remove any preview.json left behind by an earlier nest in this output folder so the 3D
         // preview never displays geometry from a previous run.

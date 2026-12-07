@@ -17,13 +17,16 @@ public delegate Task<PrototypeResult> PrototypeRun(
     CancellationToken cancellationToken,
     IProgress<RunProgress>? progress);
 
-public sealed class RunViewModel : ObservableObject
+public sealed class RunViewModel : ObservableObject, IDisposable
 {
     private readonly PrototypeRun _runner;
     private readonly CancellationTokenSource _cancellation;
+    private readonly bool _ownsCancellation;
     private readonly Stopwatch _clock = new();
     private readonly DispatcherTimer _ticker;
+    private readonly EventHandler _tickHandler;
     private readonly IProgress<RunProgress> _progress;
+    private bool _disposed;
 
     private string _phaseText = "starting";
     private bool _isRunning;
@@ -40,11 +43,13 @@ public sealed class RunViewModel : ObservableObject
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
+        _ownsCancellation = cancellation is null;
         _cancellation = cancellation ?? new CancellationTokenSource();
         _progress = new ProgressRelay(this);
 
+        _tickHandler = (_, _) => OnPropertyChanged(nameof(StatusText));
         _ticker = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _ticker.Tick += (_, _) => OnPropertyChanged(nameof(StatusText));
+        _ticker.Tick += _tickHandler;
 
         CancelCommand = new RelayCommand(Cancel, () => IsRunning && !_cancellation.IsCancellationRequested);
         BackCommand = new RelayCommand(GoBack, () => IsFinished);
@@ -168,7 +173,7 @@ public sealed class RunViewModel : ObservableObject
 
     private void Cancel()
     {
-        if (!IsRunning || _cancellation.IsCancellationRequested)
+        if (_disposed || !IsRunning || _cancellation.IsCancellationRequested)
         {
             return;
         }
@@ -177,6 +182,23 @@ public sealed class RunViewModel : ObservableObject
         OnPropertyChanged(nameof(StatusText));
         _cancellation.Cancel();
         CancelCommand.RaiseCanExecuteChanged();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _ticker.Stop();
+        _ticker.Tick -= _tickHandler;
+        _clock.Stop();
+        if (_ownsCancellation)
+        {
+            _cancellation.Dispose();
+        }
     }
 
     private void GoBack() => BackRequested?.Invoke(this, EventArgs.Empty);

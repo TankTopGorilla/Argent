@@ -687,6 +687,37 @@ public sealed class ImportPartsViewModelTests
         Assert.False(vm.IsSplittingAssembly);
     }
 
+    [Fact]
+    public void Preserves_initial_assembly_multiplier_and_never_selects_hidden_row_on_filtered_remove()
+    {
+        var initial = new[]
+        {
+            new PartImportRowSnapshot(@"C:\parts\Alpha.step", "Alpha", PartRowStatus.Ready, "Square 40x40x4", 500, null, 2),
+            new PartImportRowSnapshot(@"C:\parts\Beta.step", "Beta", PartRowStatus.Ready, "Square 40x40x4", 800, null, 1),
+        };
+
+        using var vm = new ImportPartsViewModel(
+            () => null,
+            (_, _) => Task.FromResult<IReadOnlyList<PartRecognitionInfo>>(Array.Empty<PartRecognitionInfo>()),
+            (_, _) => Task.FromResult(PartPreviewOutcome.Unavailable("stub")),
+            initialRows: initial,
+            initialAssemblyMultiplier: 4);
+
+        Assert.Equal(4, vm.AssemblyMultiplier);
+        Assert.Equal(12, vm.TotalActivePieces);
+
+        // Filter down to Beta only, select Beta, and remove it -> FilteredRows becomes empty,
+        // so SelectedRow must become null instead of silently jumping to hidden Alpha.
+        vm.SearchText = "Beta";
+        Assert.Single(vm.FilteredRows);
+        vm.SelectedRow = vm.FilteredRows[0];
+        vm.RemoveRowCommand.Execute(null);
+
+        Assert.Empty(vm.FilteredRows);
+        Assert.Single(vm.Rows);
+        Assert.Null(vm.SelectedRow);
+    }
+
     private static void SetQuantity(PartImportRowViewModel row, string text)
     {
         row.BeginEditQuantity();

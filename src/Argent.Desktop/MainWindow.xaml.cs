@@ -19,6 +19,9 @@ namespace Argent.Desktop;
 /// </summary>
 public partial class MainWindow : Window
 {
+    private readonly ShellViewModel _shell;
+    private string? _initialJobLoadError;
+
     public MainWindow()
         : this(initialJobPath: null)
     {
@@ -27,23 +30,40 @@ public partial class MainWindow : Window
     public MainWindow(string? initialJobPath)
     {
         InitializeComponent();
-        var shell = new ShellViewModel(PickFolder, importParts: ShowImportDialog);
-        shell.Setup.SaveJobRequested += (_, _) => SaveJobFile(shell.Setup);
-        shell.Setup.OpenJobRequested += (_, _) => OpenJobFile(shell.Setup);
-        shell.Setup.RefreshJobFileCommands();
+        _shell = new ShellViewModel(PickFolder, importParts: ShowImportDialog);
+        _shell.Setup.SaveJobRequested += (_, _) => SaveJobFile(_shell.Setup);
+        _shell.Setup.OpenJobRequested += (_, _) => OpenJobFile(_shell.Setup);
+        _shell.Setup.RefreshJobFileCommands();
         if (!string.IsNullOrWhiteSpace(initialJobPath) && System.IO.File.Exists(initialJobPath))
         {
             try
             {
-                shell.Setup.ApplyJobDocument(JobFileStore.Load(initialJobPath));
+                _shell.Setup.ApplyJobDocument(JobFileStore.Load(initialJobPath));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Keep window usable even if a double-clicked job file is corrupt.
+                // Keep window usable even if a double-clicked job file is corrupt, and report it once Loaded.
+                _initialJobLoadError = $"Could not open job file '{Path.GetFileName(initialJobPath)}':\n{ex.Message}";
             }
         }
 
-        DataContext = shell;
+        Loaded += OnWindowLoaded;
+        DataContext = _shell;
+    }
+
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_initialJobLoadError))
+        {
+            string message = _initialJobLoadError;
+            _initialJobLoadError = null;
+            MessageBox.Show(
+                this,
+                message,
+                "Open job",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     private static string? PickFolder()
@@ -62,7 +82,8 @@ public partial class MainWindow : Window
             existingRows,
             pickFolder: PickFolder,
             importBomQuantities: PickBomQuantities,
-            splitAssembly: SplitAssemblyAsync);
+            splitAssembly: SplitAssemblyAsync,
+            initialAssemblyMultiplier: _shell.Setup.AssemblyMultiplier);
 
         var window = new ImportPartsWindow(viewModel)
         {

@@ -879,6 +879,46 @@ public sealed class SetupViewModelTests
         }
     }
 
+    [Fact]
+    public void Phase4_validation_detects_iges_imported_parts_conflicting_materials_and_clamp_tail_hint()
+    {
+        // 1. Imported .igs files infer IGES format even when PartsDirectory is empty or synthetic.
+        var igesSettings = new AppSettings(
+            PartsDirectory: "",
+            OutputDirectory: @"C:\out",
+            SavedParts: ImmutableArray.Create(new SavedPartEntry(@"C:\parts\Tube1.igs", 2)),
+            AssemblyMultiplier: 3);
+        var igesVm = Create(igesSettings);
+        Assert.Equal("IGES", igesVm.BuildOptions().Format);
+        Assert.Equal(3, igesVm.AssemblyMultiplier);
+
+        // 2. Non-blocking hint when clamp tail recovery is checked with 0 mm right clamp.
+        Assert.False(igesVm.HasClampTailHint);
+        igesVm.AllowClampTailRecovery = true;
+        igesVm.RightClampDeadzoneMm = 0;
+        Assert.True(igesVm.HasClampTailHint);
+        Assert.True(igesVm.IsValid);
+        igesVm.RightClampDeadzoneMm = 250;
+        Assert.False(igesVm.HasClampTailHint);
+
+        // 3. Conflicting materials for the same profile in categorized rack fail validation.
+        var rackVm = Create();
+        rackVm.ProfileRackRows.Add(new ProfileRackRowViewModel("40x40x4", 6000, 5, materialKey: "s235"));
+        rackVm.ProfileRackRows.Add(new ProfileRackRowViewModel("40x40x4", 3000, 2, materialKey: "ss304"));
+        Assert.False(rackVm.IsValid);
+        Assert.Contains("conflicting materials", rackVm.ValidationError, StringComparison.OrdinalIgnoreCase);
+
+        // 4. Removing a stock row unsubscribes it so mutating the detached row does not re-trigger Setup.
+        var rowVm = Create();
+        rowVm.AddStockRowCommand.Execute(null);
+        StockRowViewModel removed = rowVm.StockRows[1];
+        rowVm.RemoveStockRowCommand.Execute(removed);
+        int notifications = 0;
+        rowVm.PropertyChanged += (_, _) => notifications++;
+        removed.LengthMm = 1234;
+        Assert.Equal(0, notifications);
+    }
+
     private static SetupViewModel Create(AppSettings? settings = null) =>
         new(() => null, settings ?? new AppSettings(
             PartsDirectory: @"C:\parts",

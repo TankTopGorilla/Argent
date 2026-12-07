@@ -232,7 +232,7 @@ public sealed class ResultsViewModelTests
     }
 
     [Fact]
-    public void OpenHtmlReportCommand_is_enabled_only_when_report_html_exists_and_opens_it()
+    public void OpenHtmlReportCommand_writes_on_demand_and_opens_it_or_reports_shell_errors()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "argent-results-html-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -244,18 +244,28 @@ public sealed class ResultsViewModelTests
             var noDirVm = new ResultsViewModel(result, outputDirectory: null, openFile: opened.Add);
             Assert.False(noDirVm.OpenHtmlReportCommand.CanExecute(null));
 
-            var missingFileVm = new ResultsViewModel(result, outputDirectory: tempDir, openFile: opened.Add);
-            Assert.False(missingFileVm.OpenHtmlReportCommand.CanExecute(null));
-            missingFileVm.OpenHtmlReportCommand.Execute(null);
-            Assert.Empty(opened);
+            var noResultVm = new ResultsViewModel(null, outputDirectory: tempDir, openFile: opened.Add);
+            Assert.False(noResultVm.OpenHtmlReportCommand.CanExecute(null));
 
+            // Even when report.html does not exist yet on disk, having a Result + OutputDirectory
+            // enables OpenHtmlReportCommand, which regenerates report.html before opening it.
             string htmlPath = Path.Combine(tempDir, "report.html");
-            File.WriteAllText(htmlPath, "<html></html>");
-
             var readyVm = new ResultsViewModel(result, outputDirectory: tempDir, openFile: opened.Add);
             Assert.True(readyVm.OpenHtmlReportCommand.CanExecute(null));
             readyVm.OpenHtmlReportCommand.Execute(null);
+            Assert.True(File.Exists(htmlPath));
             Assert.Equal(htmlPath, Assert.Single(opened));
+            Assert.False(readyVm.IsShopOutputError);
+
+            // A failing shell launch or locked file must surface an error banner instead of throwing.
+            var throwingVm = new ResultsViewModel(
+                result,
+                outputDirectory: tempDir,
+                openFile: _ => throw new IOException("file locked by another process"));
+            throwingVm.OpenHtmlReportCommand.Execute(null);
+            Assert.True(throwingVm.IsShopOutputError);
+            Assert.True(throwingVm.HasShopOutputBanner);
+            Assert.Contains("file locked", throwingVm.ShopOutputBanner, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -264,6 +274,29 @@ public sealed class ResultsViewModelTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void OverallUtilization_and_stock_meta_account_for_negative_miter_overlap()
+    {
+        var rows = ImmutableArray.Create(
+            new PlacedRow("M#1", "M", 3015, 0),
+            new PlacedRow("M#2", "M", 3015, 2977.828, CommonCutPartnerId: "M#1", IsReversed: true, ProfileAdvanceMm: -40.0));
+        var stock = new StockRow(1, rows, WasteMm: 7.172, CommonCutCount: 1, RemnantMm: 0, StockLengthMm: 6000);
+        var job = new JobReport(
+            "J-MITER", "RectangularTube 40x40x4", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 5992.828 / 6000.0, CrossSectionAreaMm2: 576.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        var vm = new ResultsViewModel(result);
+        Assert.Contains("5990 / 6000 mm used", vm.Stocks[0].Meta, StringComparison.Ordinal);
+        Assert.DoesNotContain("100.5%", vm.Summary.Single(c => c.Label == "Utilization").Value, StringComparison.Ordinal);
+        Assert.Equal("99.8%", vm.Summary.Single(c => c.Label == "Utilization").Value);
     }
 
     [Fact]

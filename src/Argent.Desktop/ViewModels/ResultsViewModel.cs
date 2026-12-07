@@ -228,6 +228,7 @@ public sealed class ResultsViewModel : ObservableObject
     private readonly Action<CutAngleDisplayMode, MaterialSpec>? _onPreferencesChanged;
     private string _remnantsSavedMessage = string.Empty;
     private string _shopOutputBanner = string.Empty;
+    private bool _isShopOutputError;
     private CutAngleDisplayMode _angleDisplayMode;
     private string _selectedMaterialKey;
     private double _densityKgPerM3;
@@ -494,7 +495,7 @@ public sealed class ResultsViewModel : ObservableObject
 
     public bool HasRemnantsSavedMessage => !string.IsNullOrEmpty(_remnantsSavedMessage);
 
-    /// <summary>Confirmation banner text after exporting shop-floor CSV files.</summary>
+    /// <summary>Confirmation or error banner text after shop-floor output actions.</summary>
     public string ShopOutputBanner
     {
         get => _shopOutputBanner;
@@ -508,6 +509,13 @@ public sealed class ResultsViewModel : ObservableObject
     }
 
     public bool HasShopOutputBanner => !string.IsNullOrEmpty(_shopOutputBanner);
+
+    /// <summary>True when <see cref="ShopOutputBanner"/> reports a file-I/O or shell-launch error.</summary>
+    public bool IsShopOutputError
+    {
+        get => _isShopOutputError;
+        private set => SetProperty(ref _isShopOutputError, value);
+    }
 
     /// <summary>Summary tiles in reading order; empty before the first completed run.</summary>
     public ImmutableArray<SummaryCard> Summary { get; }
@@ -631,7 +639,7 @@ public sealed class ResultsViewModel : ObservableObject
     }
 
     private bool CanOpenHtmlReport() =>
-        !string.IsNullOrWhiteSpace(HtmlReportPath) && File.Exists(HtmlReportPath);
+        CanWriteShopOutputs() || (!string.IsNullOrWhiteSpace(HtmlReportPath) && File.Exists(HtmlReportPath));
 
     private void OpenHtmlReport()
     {
@@ -640,12 +648,25 @@ public sealed class ResultsViewModel : ObservableObject
             return;
         }
 
-        if (Result is not null && !string.IsNullOrWhiteSpace(_outputDirectory))
+        try
         {
-            HtmlReportWriter.Write(Result, _outputDirectory, AngleDisplayMode, Estimate);
-        }
+            if (Result is not null && !string.IsNullOrWhiteSpace(_outputDirectory))
+            {
+                HtmlReportWriter.Write(Result, _outputDirectory, AngleDisplayMode, Estimate);
+            }
 
-        _openFile(HtmlReportPath);
+            _openFile(HtmlReportPath);
+            if (IsShopOutputError)
+            {
+                IsShopOutputError = false;
+                ShopOutputBanner = string.Empty;
+            }
+        }
+        catch (Exception ex)
+        {
+            IsShopOutputError = true;
+            ShopOutputBanner = $"Could not open HTML report: {ex.Message}";
+        }
     }
 
     private bool CanWriteShopOutputs() =>
@@ -658,8 +679,21 @@ public sealed class ResultsViewModel : ObservableObject
             return;
         }
 
-        string labelsPath = LabelsReportWriter.Write(Result!, _outputDirectory, AngleDisplayMode);
-        _openFile(labelsPath);
+        try
+        {
+            string labelsPath = LabelsReportWriter.Write(Result!, _outputDirectory, AngleDisplayMode);
+            _openFile(labelsPath);
+            if (IsShopOutputError)
+            {
+                IsShopOutputError = false;
+                ShopOutputBanner = string.Empty;
+            }
+        }
+        catch (Exception ex)
+        {
+            IsShopOutputError = true;
+            ShopOutputBanner = $"Could not open printable labels: {ex.Message}";
+        }
     }
 
     private void ExportCsv()
@@ -669,12 +703,21 @@ public sealed class ResultsViewModel : ObservableObject
             return;
         }
 
-        (_, string? purchasingPath) = CsvReportWriter.WriteAll(
-            Result!, _outputDirectory, AngleDisplayMode, Estimate);
+        try
+        {
+            (_, string? purchasingPath) = CsvReportWriter.WriteAll(
+                Result!, _outputDirectory, AngleDisplayMode, Estimate);
 
-        ShopOutputBanner = purchasingPath is not null
-            ? $"Exported cutlist.csv and purchasing.csv to {_outputDirectory}"
-            : $"Exported cutlist.csv to {_outputDirectory}";
+            IsShopOutputError = false;
+            ShopOutputBanner = purchasingPath is not null
+                ? $"Exported cutlist.csv and purchasing.csv to {_outputDirectory}"
+                : $"Exported cutlist.csv to {_outputDirectory}";
+        }
+        catch (Exception ex)
+        {
+            IsShopOutputError = true;
+            ShopOutputBanner = $"Could not export CSV files: {ex.Message}";
+        }
     }
 
     private bool CanSaveRemnants() => Result?.TotalRemnants > 0;
@@ -686,23 +729,31 @@ public sealed class ResultsViewModel : ObservableObject
             return;
         }
 
-        ImmutableArray<RemnantStockItem> added = RemnantInventoryStore.AddFromResult(_remnantsPath, Result);
-        if (added.IsDefaultOrEmpty)
+        try
         {
-            return;
-        }
+            ImmutableArray<RemnantStockItem> added = RemnantInventoryStore.AddFromResult(_remnantsPath, Result);
+            if (added.IsDefaultOrEmpty)
+            {
+                return;
+            }
 
-        string ids = added.Length <= 3
-            ? string.Join(", ", added.Select(item => item.Id))
-            : string.Create(
+            string ids = added.Length <= 3
+                ? string.Join(", ", added.Select(item => item.Id))
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{string.Join(", ", added.Take(3).Select(item => item.Id))} +{added.Length - 3} more");
+
+            RemnantsSavedMessage = string.Create(
                 CultureInfo.InvariantCulture,
-                $"{string.Join(", ", added.Take(3).Select(item => item.Id))} +{added.Length - 3} more");
+                $"Saved {added.Length} reusable {Plural(added.Length, "remnant", "remnants")} to rack inventory ({ids})");
 
-        RemnantsSavedMessage = string.Create(
-            CultureInfo.InvariantCulture,
-            $"Saved {added.Length} reusable {Plural(added.Length, "remnant", "remnants")} to rack inventory ({ids})");
-
-        RemnantsSaved?.Invoke(this, EventArgs.Empty);
+            RemnantsSaved?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            IsShopOutputError = true;
+            ShopOutputBanner = $"Could not save remnants: {ex.Message}";
+        }
     }
 
     private static ImmutableArray<StrategyComparisonGroup> BuildStrategyComparisons(PrototypeResult? result)
@@ -807,7 +858,7 @@ public sealed class ResultsViewModel : ObservableObject
 
                 ImmutableArray<PlacementLine> placements = BuildPlacements(rows, angleDisplayMode);
 
-                double used = rows.Sum(p => p.LengthMm);
+                double used = Math.Max(0.0, rows.Sum(p => p.LengthMm + (p.ProfileAdvanceMm < 0 ? p.ProfileAdvanceMm : 0.0)));
                 string meta = string.Create(CultureInfo.InvariantCulture,
                     $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}") +
                     (stock.HasTailPiece
@@ -1097,8 +1148,9 @@ public sealed class ResultsViewModel : ObservableObject
             return 0;
         }
 
-        double used = result.Jobs.Sum(j => j.Stocks.Sum(s => s.Placements.Sum(p => p.LengthMm)));
-        return used / capacity;
+        double used = result.Jobs.Sum(j => j.Stocks.Sum(s =>
+            Math.Max(0.0, s.Placements.Sum(p => p.LengthMm + (p.ProfileAdvanceMm < 0 ? p.ProfileAdvanceMm : 0.0)))));
+        return Math.Min(1.0, used / capacity);
     }
 
     private static string Int(int value) => value.ToString(CultureInfo.InvariantCulture);

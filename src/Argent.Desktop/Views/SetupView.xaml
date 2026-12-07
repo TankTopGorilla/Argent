@@ -252,14 +252,20 @@
                              Width="160"
                              Style="{StaticResource FieldBox}" />
 
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="{Binding [Setup.ClampTailRecovery], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" />
-                    <CheckBox Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="2"
-                              Content="{Binding [Setup.ClampTailRecoveryCheck], Source={x:Static loc:Loc.Current}}"
-                              ToolTip="{Binding [Setup.ClampTailRecoveryTooltip], Source={x:Static loc:Loc.Current}}"
-                              IsChecked="{Binding AllowClampTailRecovery}"
-                              Foreground="{StaticResource TextPrimaryBrush}"
-                              VerticalAlignment="Center"
-                              Margin="0,0,12,14" />
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="{Binding [Setup.ClampTailRecovery], Source={x:Static loc:Loc.Current}}" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0,4,16,14" />
+                    <StackPanel Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,12,14">
+                        <CheckBox Content="{Binding [Setup.ClampTailRecoveryCheck], Source={x:Static loc:Loc.Current}}"
+                                  ToolTip="{Binding [Setup.ClampTailRecoveryTooltip], Source={x:Static loc:Loc.Current}}"
+                                  IsChecked="{Binding AllowClampTailRecovery}"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ClampTailHint}"
+                                   Visibility="{Binding HasClampTailHint, Converter={StaticResource BoolToVisibility}}"
+                                   Foreground="{StaticResource ReviewTextBrush}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="22,4,0,0" />
+                    </StackPanel>
 
                     <TextBlock Grid.Row="9" Grid.Column="0"
                                Text="{Binding [Setup.Strategy], Source={x:Static loc:Loc.Current}}"

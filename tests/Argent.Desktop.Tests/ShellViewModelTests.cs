@@ -754,6 +754,83 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.True(shell.Preview.HasScene);
     }
 
+    [Fact]
+    public async Task Shell_exposes_assembly_version_blocks_nav_during_export_and_resets_state_on_failure_or_open_job()
+    {
+        string settingsPath = Path.Combine(_directory, "settings-phase4.json");
+        string outDir = Path.Combine(_directory, "out-phase4");
+        var exportGate = new TaskCompletionSource<ExportRunResult>();
+        object? screenDuringExport = null;
+
+        ShellViewModel? shellRef = null;
+        var shell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => Task.FromResult(ResultsFixture.Create()),
+            exportRun: async (_, _) =>
+            {
+                screenDuringExport = shellRef?.Current;
+                return await exportGate.Task;
+            },
+            settingsPath: settingsPath);
+        shellRef = shell;
+
+        Assert.Equal(" · v0.7.0", shell.AppVersionLabel);
+
+        shell.Setup.PartsDirectory = @"C:\parts";
+        shell.Setup.OutputDirectory = outDir;
+        Assert.Equal(outDir, shell.Export.OutputDirectory);
+
+        // StartRunAndExportAsync navigates to Export BEFORE awaiting ExportAsync and disables nav while exporting.
+        Task runAndExport = shell.StartRunAndExportAsync(shell.Setup.BuildOptions());
+        await Task.Delay(50);
+        Assert.Same(shell.Export, shell.Current);
+        Assert.Same(shell.Export, screenDuringExport);
+        Assert.True(shell.Export.IsExporting);
+        Assert.False(shell.ShowSetupCommand.CanExecute(null));
+
+        exportGate.SetResult(new ExportRunResult(
+            new ExportResponse(ExportProtocol.ProtocolVersion, "corr", Array.Empty<ExportStockResultDto>()),
+            Path.Combine(outDir, "export.json")));
+        await runAndExport;
+
+        Assert.False(shell.Export.IsExporting);
+        Assert.True(shell.ShowSetupCommand.CanExecute(null));
+        Assert.True(shell.Results.HasResult);
+
+        // Opening another JobDocument clears stale Results and syncs Export.OutputDirectory.
+        string newOutDir = Path.Combine(_directory, "out-new-job");
+        shell.Setup.ApplyJobDocument(new JobDocument(
+            Version: JobDocument.CurrentVersion,
+            PartsDirectory: @"C:\other-parts",
+            OutputDirectory: newOutDir,
+            Parts: default,
+            AssemblyMultiplier: 1,
+            StockLengthMm: 6000,
+            StockBatches: default,
+            RemnantThresholdMm: 300,
+            StartGapMm: 0,
+            InterPartGapMm: 3,
+            RightClampDeadzoneMm: 0,
+            KerfMm: 0,
+            Strategy: "best-fit",
+            CommonCuts: false,
+            PreviewMesh: false));
+
+        Assert.False(shell.Results.HasResult);
+        Assert.Equal(newOutDir, shell.Export.OutputDirectory);
+
+        // A failed run resets Setup.IsRunning and re-enables navigation.
+        var failingShell = new ShellViewModel(
+            () => null,
+            runner: (_, _, _) => Task.FromException<PrototypeResult>(new InvalidOperationException("boom")),
+            settingsPath: settingsPath);
+        failingShell.Setup.PartsDirectory = @"C:\parts";
+        failingShell.Setup.OutputDirectory = outDir;
+        await failingShell.StartRunAndExportAsync(failingShell.Setup.BuildOptions());
+        Assert.False(failingShell.Setup.IsRunning);
+        Assert.True(failingShell.ShowSetupCommand.CanExecute(null));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

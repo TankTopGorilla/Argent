@@ -259,6 +259,7 @@ public sealed class ExportViewModel : ObservableObject
         finally
         {
             IsExporting = false;
+            OpenFolderCommand.RaiseCanExecuteChanged();
         }
     }
 

@@ -103,17 +103,37 @@
                            TextWrapping="Wrap" />
             </Border>
 
-            <Border Background="{StaticResource OkSurfaceBrush}"
-                    BorderBrush="{StaticResource OkBorderBrush}"
-                    BorderThickness="1"
+            <Border BorderThickness="1"
                     CornerRadius="6"
                     Padding="14,9"
                     Margin="0,10,0,0"
                     Visibility="{Binding HasShopOutputBanner, Converter={StaticResource BoolToVisibility}}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{StaticResource OkSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource OkBorderBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsShopOutputError}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource WarningSurfaceBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource WarningBorderBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <TextBlock Text="{Binding ShopOutputBanner}"
                            FontSize="13"
-                           Foreground="{StaticResource OkTextBrush}"
-                           TextWrapping="Wrap" />
+                           TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{StaticResource OkTextBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsShopOutputError}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource WarningTextBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </Border>
 
             <StackPanel Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}">
