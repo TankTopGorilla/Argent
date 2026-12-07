@@ -202,7 +202,7 @@ internal static class ClampTailOptimizer
 
             if (!shared)
             {
-                double requiredSeparate = profileAdvance + settings.SeparationMm;
+                double requiredSeparate = Math.Max(0, profileAdvance) + settings.SeparationMm;
                 if (!LengthMath.GreaterEquals(actualGap, requiredSeparate))
                     continue;
             }
@@ -244,7 +244,8 @@ internal static class ClampTailOptimizer
         double RecoveredClampMm) ComputeBarAccounting(
         IReadOnlyList<MergeSlot> orderedSlots,
         double stockLengthMm,
-        JobSettings settings)
+        JobSettings settings,
+        double profileAdvanceBeforeTailMm = 0)
     {
         if (orderedSlots.Count == 0)
         {
@@ -256,7 +257,8 @@ internal static class ClampTailOptimizer
         MergeSlot last = orderedSlots[^1];
         if (!last.IsTailPiece)
         {
-            double used = orderedSlots[0].LengthMm;
+            double leadingOffset = Math.Max(0, orderedSlots[0].StartMm - settings.EffectiveStartMm);
+            double used = leadingOffset + orderedSlots[0].LengthMm;
             for (int i = 1; i < orderedSlots.Count; i++)
                 used += orderedSlots[i].LengthMm + (orderedSlots[i].StartMm - (orderedSlots[i - 1].StartMm + orderedSlots[i - 1].LengthMm));
 
@@ -282,7 +284,9 @@ internal static class ClampTailOptimizer
             double prevEnd = prev.StartMm + prev.LengthMm;
             gapStartMm = prevEnd;
             rawGapMm = Math.Max(0, last.StartMm - prevEnd);
-            double tightSep = last.CommonCut is not null ? settings.KerfMm : settings.SeparationMm;
+            double tightSep = last.CommonCut is not null
+                ? settings.KerfMm
+                : Math.Max(0, profileAdvanceBeforeTailMm) + settings.SeparationMm;
             hasIsolatedGap = last.CommonCut is null && rawGapMm > tightSep + LengthMath.EpsilonMm;
         }
 

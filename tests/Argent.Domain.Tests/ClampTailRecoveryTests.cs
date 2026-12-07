@@ -337,12 +337,12 @@ public class ClampTailRecoveryTests
     }
 
     [Fact]
-    public void ClassifiesLargeIntermediateGap_AsReusableRemnant()
+    public void ClassifiesLargeIntermediateGap_AsReusableRemnant_WhenSavingDeadScrap()
     {
-        // Two 1000 mm parts on 6000 mm bar with 250 mm clamp:
-        // Classic remnant = 6000 - 250 - 2005 = 3745 mm (250 mm clamp scrapped).
-        // With tail recovery: P1 at [0, 1000], P2 at [5000, 6000] -> intermediate gap = 4000 mm reusable remnant (+255 mm)!
-        var p = MakePart("P", 1000, leftCleanSpanMm: 1000, rightCleanSpanMm: 1000);
+        // Two 2750 mm parts on 6000 mm bar with 250 mm clamp and 300 mm remnant threshold:
+        // Classic leftover = 6000 - 250 - 5505 = 245 mm (< 300 mm threshold => 245 mm dead scrap + 250 mm clamp).
+        // With tail recovery: P1 at [0, 2750], P2 at [3250, 6000] -> intermediate gap = 500 mm reusable remnant, 0 waste!
+        var p = MakePart("P", 2750, leftCleanSpanMm: 2750, rightCleanSpanMm: 2750);
         var settings = new JobSettings(
             stockLengthMm: 6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 250,
             allowCommonCuts: false, kerfMm: 2, remnantThresholdMm: 300, allowClampTailRecovery: true);
@@ -353,11 +353,50 @@ public class ClampTailRecoveryTests
         Assert.True(outcome.IsSuccess);
         StockResult stock = Assert.Single(outcome.Result!.Stocks);
         Assert.True(stock.HasTailPiece);
-        Assert.Equal(1000, stock.IntermediateGapStartMm, 3);
-        Assert.Equal(4000, stock.IntermediateGapMm, 3);
-        Assert.Equal(4000, stock.RemnantMm, 3);
+        Assert.Equal(2750, stock.IntermediateGapStartMm, 3);
+        Assert.Equal(500, stock.IntermediateGapMm, 3);
+        Assert.Equal(500, stock.RemnantMm, 3);
         Assert.Equal(0, stock.WasteMm, 3);
         Assert.Equal(250, stock.RecoveredClampMm, 3);
+    }
+
+    [Fact]
+    public void PassD_LeavesLightlyLoadedBarContiguous_WhenAlreadyZeroWaste()
+    {
+        // Two 1000 mm parts on 6000 mm bar already leave a contiguous 3745 mm reusable remnant (WasteMm == 0).
+        // Shop-floor policy: keep parts grouped at start rather than cutting a 4000 mm floating drop.
+        var p = MakePart("P", 1000, leftCleanSpanMm: 1000, rightCleanSpanMm: 1000);
+        var settings = new JobSettings(
+            stockLengthMm: 6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 250,
+            allowCommonCuts: false, kerfMm: 2, remnantThresholdMm: 300, allowClampTailRecovery: true);
+
+        var job = Job.Create(new JobId("J1"), Square40, settings, new[] { new PartRequest(p, 2) });
+        NestOutcome outcome = Nester.Nest(job);
+
+        Assert.True(outcome.IsSuccess);
+        StockResult stock = Assert.Single(outcome.Result!.Stocks);
+        Assert.False(stock.HasTailPiece);
+        Assert.Equal(3745, stock.RemnantMm, 3);
+        Assert.Equal(0, stock.WasteMm, 3);
+    }
+
+    [Fact]
+    public void PassD_DoesNotBreakExistingSharedCut()
+    {
+        // With common cuts on, two 2750 mm square parts share a cut (2750 + 2 + 2750 = 5502; 248 mm scrap).
+        // Pulling P2 to the tail would destroy the shared cut, so Pass D must keep the shared cut intact.
+        var p = MakePart("P", 2750, leftCleanSpanMm: 2750, rightCleanSpanMm: 2750);
+        var settings = new JobSettings(
+            stockLengthMm: 6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 250,
+            allowCommonCuts: true, kerfMm: 2, remnantThresholdMm: 300, allowClampTailRecovery: true);
+
+        var job = Job.Create(new JobId("J1"), Square40, settings, new[] { new PartRequest(p, 2) });
+        NestOutcome outcome = Nester.Nest(job);
+
+        Assert.True(outcome.IsSuccess);
+        StockResult stock = Assert.Single(outcome.Result!.Stocks);
+        Assert.False(stock.HasTailPiece);
+        Assert.Equal(1, stock.Placements.Count(pl => pl.CommonCut is not null));
     }
 
     [Fact]
@@ -423,6 +462,119 @@ public class ClampTailRecoveryTests
             }, stockLengthMm: 6000),
         });
         Assert.Contains(NestPlanValidator.Validate(jobHoled, badRes3), v => v.Contains("clean rear span", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ComputeBarAccounting_AccountsForLeadingOffsetOnNonTailBars()
+    {
+        var settings = new JobSettings(6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 250, remnantThresholdMm: 300);
+        var slots = new[]
+        {
+            new MergeSlot(new PartInstanceId("A#1"), StartMm: 25, LengthMm: 1000),
+        };
+
+        var acc = ClampTailOptimizer.ComputeBarAccounting(slots, 6000, settings);
+        // Physical end is 1025, right clamp starts at 5750 -> leftover must be 4725, never 4750.
+        Assert.Equal(4725, acc.LeftoverMm, 6);
+        Assert.Equal(4725, acc.RemnantMm, 6);
+        Assert.Equal(0, acc.WasteMm, 6);
+    }
+
+    [Fact]
+    public void Validator_RejectsMiterSharedCutWithInsufficientAxialKerf()
+    {
+        // Two mating 45° miters with 2 mm normal kerf require axial kerf = 2 / cos(45°) ≈ 2.828 mm.
+        // Placing them with only 2.0 mm axial separation (profileAdvance + 2.0) must be rejected.
+        var p = MakePart(
+            "M", 1000,
+            leftEnd: new SimpleEndCut(45),
+            rightEnd: new SimpleEndCut(45),
+            leftProfile: MiterLeftProfile45(40),
+            rightProfile: MiterRightProfile45(40));
+
+        var settings = new JobSettings(
+            stockLengthMm: 6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 0,
+            allowCommonCuts: true, kerfMm: 2.0);
+        var job = Job.Create(new JobId("J-MITER"), Square40, settings, new[] { new PartRequest(p, 2) });
+
+        // Flipping M#2 by 180° aligns the two 45° miter planes into a true parallel shared cut
+        // (profileAdvance = -40 mm, axial kerf = 2 / cos(45°) ≈ 2.828 mm).
+        (_, _, EndProfile reversedLeftProfile, _) = EndProfileMath.TransformEnds(
+            p.LeftEnd, p.RightEnd, p.LeftProfile, p.RightProfile, isReversed: true, rollDegrees: 0);
+        MiterMatingResult mating = EndProfileMath.TryCheckSharedCutMating(
+            p.RightEnd, p.RightProfile, p.RightEnd, reversedLeftProfile, settings.KerfMm);
+        Assert.True(mating.CanMate);
+
+        double insufficientStart = 1000.0 + mating.ProfileAdvanceMm + 2.0; // 2.0 < 2.828 axial kerf!
+        var badRes = new NestResult(job.Id, new[]
+        {
+            new StockResult(1, new[]
+            {
+                new Placement(job.Instances[0].Id, PlacementTransform.StockFrame(0, 1000, false), startXMm: 0),
+                new Placement(
+                    job.Instances[1].Id,
+                    PlacementTransform.StockFrame(insufficientStart, 1000, isReversed: true),
+                    commonCut: new CommonCutPair(job.Instances[0].Id, PartEnd.Left, PartEnd.Right),
+                    startXMm: insufficientStart,
+                    isReversed: true),
+            }, stockLengthMm: 6000),
+        });
+
+        Assert.Contains(NestPlanValidator.Validate(job, badRes), v => v.Contains("gap violation", StringComparison.OrdinalIgnoreCase));
+
+        double validStart = 1000.0 + mating.ProfileAdvanceMm + mating.AxialKerfMm;
+        var goodRes = new NestResult(job.Id, new[]
+        {
+            new StockResult(1, new[]
+            {
+                new Placement(job.Instances[0].Id, PlacementTransform.StockFrame(0, 1000, false), startXMm: 0),
+                new Placement(
+                    job.Instances[1].Id,
+                    PlacementTransform.StockFrame(validStart, 1000, isReversed: true),
+                    commonCut: new CommonCutPair(job.Instances[0].Id, PartEnd.Left, PartEnd.Right),
+                    startXMm: validStart,
+                    isReversed: true),
+            }, stockLengthMm: 6000),
+        });
+        Assert.Empty(NestPlanValidator.Validate(job, goodRes));
+    }
+
+    [Fact]
+    public void NonSharedMiterTailPiece_NeverOverlapsPreviousPartBoundingBox()
+    {
+        // Common cuts OFF: a 45° miter body part followed by a complementary 45° miter-front tail piece
+        // must never overlap bounding boxes (which PlanDocument/ExportValidator reject when CommonCut is null).
+        var body = MakePart(
+            "A", 5010,
+            leftEnd: new SquareEndCut(),
+            rightEnd: new SimpleEndCut(45),
+            leftProfile: EndProfile.Constant,
+            rightProfile: MiterRightProfile45(40),
+            leftCleanSpanMm: 100,
+            rightCleanSpanMm: 0);
+        var tail = MakePart(
+            "B", 1000,
+            leftEnd: new SimpleEndCut(45),
+            rightEnd: new SquareEndCut(),
+            leftProfile: MiterLeftProfile45(40),
+            rightProfile: EndProfile.Constant,
+            leftCleanSpanMm: 0,
+            rightCleanSpanMm: 950);
+
+        var settings = new JobSettings(
+            stockLengthMm: 6000, startGapMm: 0, interPartGapMm: 3, rightClampDeadzoneMm: 250,
+            allowCommonCuts: false, kerfMm: 2, allowClampTailRecovery: true);
+        var job = Job.Create(new JobId("J-NO-OVERLAP"), Square40, settings, new[]
+        {
+            new PartRequest(body, 1),
+            new PartRequest(tail, 1),
+        });
+
+        // 5010 + 5 + 1000 = 6015 > 6000 -> cannot fit without illegal bounding-box overlap; must use 2 bars!
+        NestOutcome outcome = Nester.Nest(job);
+        Assert.True(outcome.IsSuccess);
+        Assert.Equal(2, outcome.Result!.Stocks.Length);
+        Assert.Empty(NestPlanValidator.Validate(job, outcome.Result!));
     }
 
     private static decimal DomainValueFromMm(double mm) => decimal.Round((decimal)mm, 6, MidpointRounding.AwayFromZero);

@@ -436,8 +436,14 @@ public static class Nester
 
             double barLength = bars[b].Tube.StockLengthMm;
             var currentAcc = ClampTailOptimizer.ComputeBarAccounting(bars[b].Slots, barLength, job.Settings);
-            double currentEffectiveWaste = currentAcc.WasteMm + job.Settings.RightClampDeadzoneMm;
 
+            // Shop-floor policy: if the bar already has zero dead scrap (e.g. a contiguous
+            // reusable remnant in the chuck or a 100% packed bar), keep the parts grouped at
+            // the start rather than pulling a piece to the tail and creating a floating drop.
+            if (currentAcc.WasteMm <= LengthMath.EpsilonMm)
+                continue;
+
+            int currentSharedCuts = bars[b].Slots.Count(s => s.CommonCut is not null);
             var parts = bars[b].Slots.Select(s => (s.InstanceId, s.LengthMm)).ToList();
             if (!TryLayoutBarWithTail(
                     parts, barLength, job, ends, sequencerEnds, tailEndInfos,
@@ -446,15 +452,14 @@ public static class Nester
                 continue;
             }
 
-            var newAcc = ClampTailOptimizer.ComputeBarAccounting(tailLayout, barLength, job.Settings);
-            double newEffectiveWaste = newAcc.WasteMm; // clamp deadzone is 100% reclaimed
+            int newSharedCuts = tailLayout.Count(s => s.CommonCut is not null);
+            if (newSharedCuts < currentSharedCuts)
+                continue;
 
-            bool strictlyLessWaste = newEffectiveWaste < currentEffectiveWaste - LengthMath.EpsilonMm;
-            bool sameWasteLongerRemnant =
-                Math.Abs(newEffectiveWaste - currentEffectiveWaste) <= LengthMath.EpsilonMm
-                && newAcc.RemnantMm > currentAcc.RemnantMm + LengthMath.EpsilonMm;
+            double profileAdvBeforeTail = ComputeProfileAdvanceBeforeTail(tailLayout, ends);
+            var newAcc = ClampTailOptimizer.ComputeBarAccounting(tailLayout, barLength, job.Settings, profileAdvBeforeTail);
 
-            if (strictlyLessWaste || sameWasteLongerRemnant)
+            if (newAcc.WasteMm < currentAcc.WasteMm - LengthMath.EpsilonMm)
             {
                 bars[b].Slots = tailLayout;
             }
@@ -503,7 +508,8 @@ public static class Nester
                     }
 
                     double deltaUsed = Math.Round(usedSpan - bars[b].UsedSpanMm, 6);
-                    var acc = ClampTailOptimizer.ComputeBarAccounting(merged, bars[b].Tube.StockLengthMm, job.Settings);
+                    var acc = ClampTailOptimizer.ComputeBarAccounting(
+                        merged, bars[b].Tube.StockLengthMm, job.Settings, ComputeProfileAdvanceBeforeTail(merged, ends));
                     double leftover = Math.Round(acc.LeftoverMm, 6);
                     var score = (deltaUsed, leftover, b);
 
@@ -592,7 +598,8 @@ public static class Nester
 
                         double oldUsed = ComputeUsedSpan(targetSlots);
                         double deltaUsed = Math.Round(usedSpan - oldUsed, 6);
-                        var acc = ClampTailOptimizer.ComputeBarAccounting(merged, bars[t].Tube.StockLengthMm, job.Settings);
+                        var acc = ClampTailOptimizer.ComputeBarAccounting(
+                            merged, bars[t].Tube.StockLengthMm, job.Settings, ComputeProfileAdvanceBeforeTail(merged, ends));
                         double leftover = Math.Round(acc.LeftoverMm, 6);
                         var score = (deltaUsed, leftover, t);
 
@@ -829,7 +836,8 @@ public static class Nester
             }
 
             ImmutableArray<MergeSlot> combined = bodySlots.Add(tailSlot);
-            var acc = ClampTailOptimizer.ComputeBarAccounting(combined, stockLengthMm, job.Settings);
+            var acc = ClampTailOptimizer.ComputeBarAccounting(
+                combined, stockLengthMm, job.Settings, ComputeProfileAdvanceBeforeTail(combined, ends));
             int sharedCuts = combined.Count(s => s.CommonCut is not null);
             var key = (
                 WasteMm: Math.Round(acc.WasteMm, 6),
@@ -956,7 +964,33 @@ public static class Nester
             {
                 double actual = slot.StartMm - previousEnd;
                 double profileAdvance = EndProfileMath.RequiredProfileAdvance(previousRightProfile, effectiveLeftProfile);
-                double required = profileAdvance + (slot.CommonCut is not null ? settings.KerfMm : settings.SeparationMm);
+                double required;
+                if (slot.CommonCut is not null)
+                {
+                    if (previousRightCut is SquareEndCut && effectiveLeftCut is SquareEndCut)
+                    {
+                        required = profileAdvance + settings.KerfMm;
+                    }
+                    else if (previousRightCut is not null)
+                    {
+                        MiterMatingResult mating = EndProfileMath.TryCheckSharedCutMating(
+                            previousRightCut, previousRightProfile,
+                            effectiveLeftCut, effectiveLeftProfile,
+                            settings.KerfMm);
+                        if (!mating.CanMate)
+                            return false;
+                        required = mating.ProfileAdvanceMm + mating.AxialKerfMm;
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    required = profileAdvance + settings.SeparationMm;
+                }
+
                 if (!LengthMath.GreaterEquals(actual, required))
                     return false;
             }
@@ -997,8 +1031,68 @@ public static class Nester
 
         double used = slots[0].LengthMm;
         for (int i = 1; i < slots.Length; i++)
-            used += slots[i].LengthMm + (slots[i].StartMm - (slots[i - 1].StartMm + slots[i - 1].LengthMm));
+        {
+            double gap = slots[i].StartMm - (slots[i - 1].StartMm + slots[i - 1].LengthMm);
+            if (i == slots.Length - 1 && slots[i].IsTailPiece && slots[i].CommonCut is null)
+            {
+                // Exclude the empty intermediate drop before a flush tail piece so bar scoring
+                // reflects actual steel consumed, not the empty space up to the chuck.
+                used += slots[i].LengthMm + Math.Min(0, gap);
+            }
+            else
+            {
+                used += slots[i].LengthMm + gap;
+            }
+        }
+
         return used;
+    }
+
+    private static double ComputeProfileAdvanceBeforeTail(
+        IReadOnlyList<MergeSlot> slots,
+        IReadOnlyDictionary<PartInstanceId, (EndCut Left, EndCut Right, EndProfile LeftProfile, EndProfile RightProfile, IReadOnlyList<PartAxialOrientation> AllowedOrientations)> ends)
+    {
+        if (slots.Count < 2 || !slots[^1].IsTailPiece)
+            return 0;
+
+        MergeSlot prev = slots[^2];
+        MergeSlot tail = slots[^1];
+        if (!ends.TryGetValue(prev.InstanceId, out var prevInfo) || !ends.TryGetValue(tail.InstanceId, out var tailInfo))
+            return 0;
+
+        (_, _, _, EndProfile prevRight) = EndProfileMath.TransformEnds(
+            prevInfo.Left, prevInfo.Right, prevInfo.LeftProfile, prevInfo.RightProfile,
+            prev.IsReversed, prev.RollDegrees);
+        (_, _, EndProfile tailLeft, _) = EndProfileMath.TransformEnds(
+            tailInfo.Left, tailInfo.Right, tailInfo.LeftProfile, tailInfo.RightProfile,
+            tail.IsReversed, tail.RollDegrees);
+
+        return EndProfileMath.RequiredProfileAdvance(prevRight, tailLeft);
+    }
+
+    private static double ComputeProfileAdvanceBeforeTail(
+        IReadOnlyList<MergeSlot> slots,
+        IReadOnlyDictionary<PartInstanceId, ImportedPartDefinition> definitionsByInstance)
+    {
+        if (slots.Count < 2 || !slots[^1].IsTailPiece)
+            return 0;
+
+        MergeSlot prev = slots[^2];
+        MergeSlot tail = slots[^1];
+        if (!definitionsByInstance.TryGetValue(prev.InstanceId, out ImportedPartDefinition? prevDef)
+            || !definitionsByInstance.TryGetValue(tail.InstanceId, out ImportedPartDefinition? tailDef))
+        {
+            return 0;
+        }
+
+        (_, _, _, EndProfile prevRight) = EndProfileMath.TransformEnds(
+            prevDef.LeftEnd, prevDef.RightEnd, prevDef.LeftProfile, prevDef.RightProfile,
+            prev.IsReversed, prev.RollDegrees);
+        (_, _, EndProfile tailLeft, _) = EndProfileMath.TransformEnds(
+            tailDef.LeftEnd, tailDef.RightEnd, tailDef.LeftProfile, tailDef.RightProfile,
+            tail.IsReversed, tail.RollDegrees);
+
+        return EndProfileMath.RequiredProfileAdvance(prevRight, tailLeft);
     }
 
     /// <summary>
@@ -1256,6 +1350,8 @@ public static class Nester
         ImmutableArray<UnplacedPart> unplaced)
     {
         JobSettings settings = job.Settings;
+        var definitions = job.Requests.ToDictionary(r => r.Definition.Id, r => r.Definition);
+        var definitionsByInstance = job.Instances.ToDictionary(inst => inst.Id, inst => definitions[inst.DefinitionId]);
         var stocks = new List<StockResult>(tubes.Count);
         for (int t = 0; t < tubes.Count; t++)
         {
@@ -1280,7 +1376,8 @@ public static class Nester
                 .Select(s => new MergeSlot(s.InstanceId, s.StartMm, s.LengthMm, s.CommonCut, s.IsReversed, 0, s.RollDegrees, s.IsTailPiece))
                 .ToArray();
 
-            var accounting = ClampTailOptimizer.ComputeBarAccounting(mergeSlots, stockLengthMm, settings);
+            double tailProfileAdv = ComputeProfileAdvanceBeforeTail(mergeSlots, definitionsByInstance);
+            var accounting = ClampTailOptimizer.ComputeBarAccounting(mergeSlots, stockLengthMm, settings, tailProfileAdv);
 
             stocks.Add(new StockResult(
                 stocks.Count + 1,

@@ -208,9 +208,32 @@ public static class NestPlanValidator
                     }
                     else
                     {
-                        double required = profileAdvance + (placement.CommonCut is not null
-                            ? job.Settings.KerfMm
-                            : job.Settings.SeparationMm);
+                        double required;
+                        if (placement.CommonCut is not null)
+                        {
+                            if (previousRightCut is SquareEndCut && effectiveLeftCut is SquareEndCut)
+                            {
+                                required = profileAdvance + job.Settings.KerfMm;
+                            }
+                            else if (previousRightCut is not null)
+                            {
+                                MiterMatingResult mating = EndProfileMath.TryCheckSharedCutMating(
+                                    previousRightCut, previousRightProfile,
+                                    effectiveLeftCut, effectiveLeftProfile,
+                                    job.Settings.KerfMm);
+                                required = mating.CanMate
+                                    ? mating.ProfileAdvanceMm + mating.AxialKerfMm
+                                    : profileAdvance + job.Settings.KerfMm;
+                            }
+                            else
+                            {
+                                required = profileAdvance + job.Settings.KerfMm;
+                            }
+                        }
+                        else
+                        {
+                            required = profileAdvance + job.Settings.SeparationMm;
+                        }
 
                         if (!LengthMath.GreaterEquals(actual, required))
                         {
