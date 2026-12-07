@@ -161,21 +161,67 @@ public static class LabelsReportWriter
         El(sb, "</article>");
     }
 
+    internal static string NormalizeCode39Payload(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "PART";
+
+        var sb = new StringBuilder(value.Length);
+        bool lastWasDash = false;
+        foreach (char raw in value)
+        {
+            char mapped = raw switch
+            {
+                'İ' or 'ı' or 'I' or 'i' => 'I',
+                'Ş' or 'ş' => 'S',
+                'Ğ' or 'ğ' => 'G',
+                'Ü' or 'ü' => 'U',
+                'Ö' or 'ö' => 'O',
+                'Ç' or 'ç' => 'C',
+                _ => char.ToUpperInvariant(raw),
+            };
+
+            if (Code39Lookup.ContainsKey(mapped))
+            {
+                sb.Append(mapped);
+                lastWasDash = mapped == '-';
+                continue;
+            }
+
+            bool decomposedMatch = false;
+            foreach (char ch in mapped.ToString().Normalize(NormalizationForm.FormD))
+            {
+                if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+                    continue;
+                char up = char.ToUpperInvariant(ch);
+                if (Code39Lookup.ContainsKey(up))
+                {
+                    sb.Append(up);
+                    lastWasDash = up == '-';
+                    decomposedMatch = true;
+                }
+            }
+
+            if (!decomposedMatch && !lastWasDash && sb.Length > 0)
+            {
+                sb.Append('-');
+                lastWasDash = true;
+            }
+        }
+
+        string normalized = sb.ToString().Trim('-');
+        return normalized.Length > 0 ? normalized : "PART";
+    }
+
     private static void AppendBarcodeSvg(StringBuilder sb, string value)
     {
-        string payload = string.IsNullOrEmpty(value) ? "PART" : value;
-        var patterns = new List<string>(payload.Length + 2) { StartStopPattern };
-        foreach (char raw in payload)
+        string displayLabel = string.IsNullOrEmpty(value) ? "PART" : value;
+        string encoded = NormalizeCode39Payload(value);
+        var patterns = new List<string>(encoded.Length + 2) { StartStopPattern };
+        foreach (char c in encoded)
         {
-            char upper = char.ToUpperInvariant(raw);
-            if (Code39Lookup.TryGetValue(upper, out string? pattern))
-            {
+            if (Code39Lookup.TryGetValue(c, out string? pattern))
                 patterns.Add(pattern);
-            }
-            else
-            {
-                patterns.Add(Code39Table[(uint)raw % (uint)Code39Table.Length].Pattern);
-            }
         }
 
         patterns.Add(StartStopPattern);
@@ -211,7 +257,7 @@ public static class LabelsReportWriter
         int totalWidth = Math.Max(1, x);
         El(sb,
             $"<div class=\"barcode-wrap\"><svg class=\"barcode\" viewBox=\"0 0 {Int(totalWidth)} {Int(BarcodeHeight)}\" " +
-            $"preserveAspectRatio=\"none\" role=\"img\" aria-label=\"Barcode for {Escape(payload)}\">" +
+            $"preserveAspectRatio=\"none\" role=\"img\" aria-label=\"Barcode for {Escape(displayLabel)}\">" +
             rects +
             "</svg></div>");
     }

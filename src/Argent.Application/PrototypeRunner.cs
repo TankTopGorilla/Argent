@@ -585,7 +585,8 @@ public static class PrototypeRunner
         Job job,
         NestingOptions nestingOptions)
     {
-        ImmutableArray<StrategyBenchmark> benchmarks = Nester.CompareAll(job, nestingOptions);
+        bool includeRandomized = nestingOptions.Strategy is NestStrategy.AutoBest or NestStrategy.RandomizedBestFit;
+        ImmutableArray<StrategyBenchmark> benchmarks = Nester.CompareAll(job, nestingOptions, includeRandomized);
         NestStrategy selectedStrategy = nestingOptions.Strategy == NestStrategy.AutoBest
             ? PickWinningStrategy(benchmarks, nestingOptions.Objective)
             : nestingOptions.Strategy;

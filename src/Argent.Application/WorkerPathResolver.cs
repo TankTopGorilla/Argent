@@ -37,7 +37,12 @@ public static class WorkerPathResolver
                 $"recognition worker not found beside the application ('{Path.Combine(Path.GetFullPath(baseDirectory), "worker")}') " +
                 "and Argent.sln not found above it; pass --worker <path>");
 
-        foreach (string configuration in new[] { "Release", "Debug" })
+#if DEBUG
+        string[] configurations = ["Debug", "Release"];
+#else
+        string[] configurations = ["Release", "Debug"];
+#endif
+        foreach (string configuration in configurations)
         {
             string candidate = Path.Combine(
                 dir.FullName, "src", "Argent.Recognition.Worker", "bin", configuration,

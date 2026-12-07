@@ -124,7 +124,7 @@ public sealed class RemnantInventoryStoreTests
     }
 
     [Fact]
-    public void ToStockBatches_filters_by_profile_rounds_groups_and_sorts_ascending()
+    public void ToStockBatches_filters_by_profile_floors_conservatively_groups_and_sorts_ascending()
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
         var items = new[]
@@ -136,16 +136,19 @@ public sealed class RemnantInventoryStoreTests
             new RemnantStockItem("REM-5", "Square 50x50x3", 800.52, now),
         };
 
+        // 1499.96 floors to 1499.9 (never rounds up to 1500.0 longer than physical offcut!).
         ImmutableArray<StockBatch> squareBatches = RemnantInventoryStore.ToStockBatches(items, "SQUARE 50X50X3");
-        Assert.Equal(2, squareBatches.Length);
+        Assert.Equal(3, squareBatches.Length);
         Assert.Equal(new StockBatch(800.5, 2), squareBatches[0]);
-        Assert.Equal(new StockBatch(1500.0, 2), squareBatches[1]);
+        Assert.Equal(new StockBatch(1499.9, 1), squareBatches[1]);
+        Assert.Equal(new StockBatch(1500.0, 1), squareBatches[2]);
 
         ImmutableArray<StockBatch> allBatches = RemnantInventoryStore.ToStockBatches(items);
-        Assert.Equal(3, allBatches.Length);
+        Assert.Equal(4, allBatches.Length);
         Assert.Equal(new StockBatch(800.5, 2), allBatches[0]);
-        Assert.Equal(new StockBatch(1500.0, 2), allBatches[1]);
-        Assert.Equal(new StockBatch(2200.0, 1), allBatches[2]);
+        Assert.Equal(new StockBatch(1499.9, 1), allBatches[1]);
+        Assert.Equal(new StockBatch(1500.0, 1), allBatches[2]);
+        Assert.Equal(new StockBatch(2200.0, 1), allBatches[3]);
 
         // Resulting batches must always form a valid StockInventory.
         var inventory = new StockInventory(allBatches);

@@ -95,6 +95,28 @@ public class RecognitionCacheTests : IDisposable
         Assert.False(RecognitionCache.TryGet(workerA, part, out _));
     }
 
+    [Fact]
+    public void TryGet_misses_when_sibling_geometry_or_worker_dll_changes()
+    {
+        string workerDir = Path.Combine(_dir, "worker-bin");
+        Directory.CreateDirectory(workerDir);
+        string workerExe = Path.Combine(workerDir, "Argent.Recognition.Worker.exe");
+        string geomDll = Path.Combine(workerDir, "Argent.Geometry.dll");
+        File.WriteAllText(workerExe, "exe-host");
+        File.WriteAllText(geomDll, "geom-v1");
+
+        string part = CreateFile("PartGeom.step", "ISO-10303-21;geom");
+        RecognitionOutcome outcome = MakeSuccessOutcome(part, "PartGeom", "PartGeom", 1200);
+
+        RecognitionCache.Set(workerExe, part, outcome);
+        Assert.True(RecognitionCache.TryGet(workerExe, part, out _));
+
+        // Rebuilding Argent.Geometry.dll without touching the apphost exe must invalidate the cache.
+        File.WriteAllText(geomDll, "geom-v2-longer");
+        File.SetLastWriteTimeUtc(geomDll, File.GetLastWriteTimeUtc(geomDll).AddSeconds(10));
+        Assert.False(RecognitionCache.TryGet(workerExe, part, out _));
+    }
+
     [Theory]
     [InlineData(RecognitionStatus.WorkerCrashed)]
     [InlineData(RecognitionStatus.WorkerTimeout)]

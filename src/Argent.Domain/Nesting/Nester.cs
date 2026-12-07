@@ -86,10 +86,14 @@ public static class Nester
     }
 
     /// <summary>
-    /// Evaluates First Fit Decreasing, Best Fit Decreasing, and Randomised Best Fit on the same job
-    /// and options, returning one <see cref="StrategyBenchmark"/> per constructive strategy.
+    /// Evaluates constructive strategies on the same job and options, returning one
+    /// <see cref="StrategyBenchmark"/> per strategy. Set <paramref name="includeRandomized"/> to
+    /// <c>false</c> to evaluate only the fast deterministic strategies (FFD + BFD).
     /// </summary>
-    public static ImmutableArray<StrategyBenchmark> CompareAll(Job job, NestingOptions? options = null)
+    public static ImmutableArray<StrategyBenchmark> CompareAll(
+        Job job,
+        NestingOptions? options = null,
+        bool includeRandomized = true)
     {
         ArgumentNullException.ThrowIfNull(job);
         options ??= new NestingOptions();
@@ -97,12 +101,18 @@ public static class Nester
             throw new ArgumentOutOfRangeException(nameof(options), "RandomAttempts must be at least 1.");
         ValidateObjective(options.Objective);
 
-        var strategies = new[]
-        {
-            NestStrategy.FirstFitDecreasing,
-            NestStrategy.BestFitDecreasing,
-            NestStrategy.RandomizedBestFit,
-        };
+        NestStrategy[] strategies = includeRandomized
+            ? new[]
+            {
+                NestStrategy.FirstFitDecreasing,
+                NestStrategy.BestFitDecreasing,
+                NestStrategy.RandomizedBestFit,
+            }
+            : new[]
+            {
+                NestStrategy.FirstFitDecreasing,
+                NestStrategy.BestFitDecreasing,
+            };
 
         var builder = ImmutableArray.CreateBuilder<StrategyBenchmark>(strategies.Length);
         foreach (NestStrategy strategy in strategies)

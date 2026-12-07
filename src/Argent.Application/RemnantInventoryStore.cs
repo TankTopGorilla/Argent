@@ -231,7 +231,9 @@ public static class RemnantInventoryStore
         }
 
         return filtered
-            .Select(i => Math.Round(i.LengthMm, 1, MidpointRounding.AwayFromZero))
+            // Floor conservatively to 0.1 mm (with tiny fp-representation tolerance) so a stored
+            // offcut never rounds up longer than the physical piece of steel.
+            .Select(i => Math.Floor((i.LengthMm * 10.0) + 1e-9) / 10.0)
             .Where(length => length > 0)
             .GroupBy(length => length)
             .OrderBy(group => group.Key)

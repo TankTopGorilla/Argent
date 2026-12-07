@@ -241,7 +241,11 @@ public static partial class MaterialEstimator
                 {
                     if (double.IsFinite(placement.LengthMm) && placement.LengthMm > 0)
                         partsLengthMm += placement.LengthMm;
+                    if (double.IsFinite(placement.ProfileAdvanceMm) && placement.ProfileAdvanceMm < 0)
+                        partsLengthMm += placement.ProfileAdvanceMm;
                 }
+
+                partsLengthMm = Math.Clamp(partsLengthMm, 0.0, stockLengthMm);
 
                 double remnantMm = Math.Clamp(stock.ReusableMm, 0.0, Math.Max(0.0, stockLengthMm - partsLengthMm));
                 double scrapMm = Math.Max(0.0, stockLengthMm - partsLengthMm - remnantMm);

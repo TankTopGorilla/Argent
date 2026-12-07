@@ -429,11 +429,18 @@ public class AppSettingsStoreTests
             Assert.Equal(6500, loaded.StockLengthMm);
             Assert.True(loaded.ClampTailRecovery);
 
-            // Second call must never overwrite already-existing Argent settings.
+            // Second call must never overwrite already-existing Argent settings, yet must still
+            // copy any missing legacy remnants or recent snapshots left behind by a partial upgrade.
             var updatedSettings = loaded with { StockLengthMm = 9000 };
             AppSettingsStore.SaveTo(Path.Combine(targetDir, "settings.json"), updatedSettings);
+            File.Delete(Path.Combine(targetDir, "remnants.json"));
+            File.WriteAllText(Path.Combine(legacyDir, "recent", "snap-2.json"), """{"id":"snap-2"}""");
+
             AppSettingsStore.EnsureMigratedFromLegacy(targetDir, legacyDir);
+
             Assert.Equal(9000, AppSettingsStore.LoadFrom(Path.Combine(targetDir, "settings.json")).StockLengthMm);
+            Assert.True(File.Exists(Path.Combine(targetDir, "remnants.json")));
+            Assert.True(File.Exists(Path.Combine(targetDir, "recent", "snap-2.json")));
         }
         finally
         {

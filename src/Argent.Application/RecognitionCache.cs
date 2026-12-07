@@ -23,6 +23,7 @@ namespace Argent.Application;
 public static class RecognitionCache
 {
     internal const int MaxEntries = 256;
+    internal const int CacheSchemaVersion = 2;
 
     private static readonly ConcurrentDictionary<CacheKey, CacheEntry> Entries = new();
     private static long _sequence;
@@ -155,10 +156,21 @@ public static class RecognitionCache
 
             var workerInfo = new FileInfo(fullWorker);
             long workerTicks = workerInfo.Exists ? workerInfo.LastWriteTimeUtc.Ticks : 0L;
+            long workerLength = workerInfo.Exists ? workerInfo.Length : 0L;
+
+            string? workerDir = workerInfo.DirectoryName;
+            (long geomTicks, long geomLength) = ReadSiblingStamp(workerDir, "Argent.Geometry.dll");
+            (long workerDllTicks, long workerDllLength) = ReadSiblingStamp(workerDir, "Argent.Recognition.Worker.dll");
 
             key = new CacheKey(
+                CacheSchemaVersion,
                 fullWorker,
                 workerTicks,
+                workerLength,
+                geomTicks,
+                geomLength,
+                workerDllTicks,
+                workerDllLength,
                 fullPart,
                 partInfo.Length,
                 partInfo.LastWriteTimeUtc.Ticks);
@@ -167,6 +179,22 @@ public static class RecognitionCache
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    private static (long LastWriteUtcTicks, long LengthBytes) ReadSiblingStamp(string? directory, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+            return (0L, 0L);
+
+        try
+        {
+            var info = new FileInfo(Path.Combine(directory, fileName));
+            return info.Exists ? (info.LastWriteTimeUtc.Ticks, info.Length) : (0L, 0L);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (0L, 0L);
         }
     }
 
@@ -191,28 +219,52 @@ public static class RecognitionCache
 
     private readonly struct CacheKey : IEquatable<CacheKey>
     {
+        public int SchemaVersion { get; }
         public string WorkerPath { get; }
         public long WorkerLastWriteUtcTicks { get; }
+        public long WorkerLengthBytes { get; }
+        public long GeometryDllTicks { get; }
+        public long GeometryDllLengthBytes { get; }
+        public long WorkerDllTicks { get; }
+        public long WorkerDllLengthBytes { get; }
         public string PartPath { get; }
         public long PartLengthBytes { get; }
         public long PartLastWriteUtcTicks { get; }
 
         public CacheKey(
+            int schemaVersion,
             string workerPath,
             long workerLastWriteUtcTicks,
+            long workerLengthBytes,
+            long geometryDllTicks,
+            long geometryDllLengthBytes,
+            long workerDllTicks,
+            long workerDllLengthBytes,
             string partPath,
             long partLengthBytes,
             long partLastWriteUtcTicks)
         {
+            SchemaVersion = schemaVersion;
             WorkerPath = workerPath;
             WorkerLastWriteUtcTicks = workerLastWriteUtcTicks;
+            WorkerLengthBytes = workerLengthBytes;
+            GeometryDllTicks = geometryDllTicks;
+            GeometryDllLengthBytes = geometryDllLengthBytes;
+            WorkerDllTicks = workerDllTicks;
+            WorkerDllLengthBytes = workerDllLengthBytes;
             PartPath = partPath;
             PartLengthBytes = partLengthBytes;
             PartLastWriteUtcTicks = partLastWriteUtcTicks;
         }
 
         public bool Equals(CacheKey other) =>
+            SchemaVersion == other.SchemaVersion &&
             WorkerLastWriteUtcTicks == other.WorkerLastWriteUtcTicks &&
+            WorkerLengthBytes == other.WorkerLengthBytes &&
+            GeometryDllTicks == other.GeometryDllTicks &&
+            GeometryDllLengthBytes == other.GeometryDllLengthBytes &&
+            WorkerDllTicks == other.WorkerDllTicks &&
+            WorkerDllLengthBytes == other.WorkerDllLengthBytes &&
             PartLengthBytes == other.PartLengthBytes &&
             PartLastWriteUtcTicks == other.PartLastWriteUtcTicks &&
             StringComparer.OrdinalIgnoreCase.Equals(WorkerPath, other.WorkerPath) &&
@@ -223,8 +275,14 @@ public static class RecognitionCache
         public override int GetHashCode()
         {
             var hash = new HashCode();
+            hash.Add(SchemaVersion);
             hash.Add(WorkerPath, StringComparer.OrdinalIgnoreCase);
             hash.Add(WorkerLastWriteUtcTicks);
+            hash.Add(WorkerLengthBytes);
+            hash.Add(GeometryDllTicks);
+            hash.Add(GeometryDllLengthBytes);
+            hash.Add(WorkerDllTicks);
+            hash.Add(WorkerDllLengthBytes);
             hash.Add(PartPath, StringComparer.OrdinalIgnoreCase);
             hash.Add(PartLengthBytes);
             hash.Add(PartLastWriteUtcTicks);

@@ -598,4 +598,25 @@ public class PrototypeRunnerTests
         PartObservation assigned = ContourEvidence.Assign(new[] { raw })[0];
         return DomainMapper.ToOutcome(assigned, new PartDefinitionId(definitionId), name);
     }
+
+    [Fact]
+    public void BuildStrategyComparisons_skips_randomized_grasp_for_deterministic_strategies()
+    {
+        var part = MakeTubeOutcome("A.step", "A", "A", "SQUARE", 40, 40, 4, 1000).Definition!;
+        var job = Job.Create(
+            new JobId("J-STRAT"),
+            new CrossSectionIdentity(part.Profile.Measured.Shape, part.Profile.Measured.Dimensions, part.Contour!),
+            new JobSettings(6000, 0, 3, 0),
+            new[] { new PartRequest(part, 3) });
+
+        ImmutableArray<StrategySummary> bfd = PrototypeRunner.BuildStrategyComparisons(
+            job, new NestingOptions { Strategy = NestStrategy.BestFitDecreasing });
+        Assert.Equal(new[] { "ffd", "best-fit" }, bfd.Select(s => s.StrategyKey).ToArray());
+        Assert.True(bfd.Single(s => s.StrategyKey == "best-fit").IsSelected);
+
+        ImmutableArray<StrategySummary> auto = PrototypeRunner.BuildStrategyComparisons(
+            job, new NestingOptions { Strategy = NestStrategy.AutoBest });
+        Assert.Equal(new[] { "ffd", "best-fit", "random" }, auto.Select(s => s.StrategyKey).ToArray());
+        Assert.Equal(1, auto.Count(s => s.IsSelected));
+    }
 }

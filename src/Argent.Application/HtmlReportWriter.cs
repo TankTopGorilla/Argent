@@ -142,8 +142,8 @@ public static class HtmlReportWriter
         // A mixed rack draws each bar to its own length; a single-length plan is unchanged.
         double stockLength = stock.StockLengthMm > 0 ? stock.StockLengthMm : settings.StockLengthMm;
         PlacedRow[] rows = stock.Placements.OrderBy(p => p.StartMm).ToArray();
-        double used = rows.Sum(p => p.LengthMm);
-        double utilization = stockLength <= 0 ? 0 : used / stockLength;
+        double used = Math.Max(0.0, rows.Sum(p => p.LengthMm + (p.ProfileAdvanceMm < 0 ? p.ProfileAdvanceMm : 0.0)));
+        double utilization = stockLength <= 0 ? 0 : Math.Min(1.0, used / stockLength);
         double lastEnd = rows.Length == 0 ? 0 : rows[^1].StartMm + rows[^1].LengthMm;
 
         string aria = $"Stock {stock.Index}: {rows.Length} parts, {Mm(stock.WasteMm)} mm waste";
@@ -543,8 +543,9 @@ public static class HtmlReportWriter
         if (capacity <= 0)
             return 0;
 
-        double used = result.Jobs.Sum(j => j.Stocks.Sum(s => s.Placements.Sum(p => p.LengthMm)));
-        return used / capacity;
+        double used = result.Jobs.Sum(j => j.Stocks.Sum(s =>
+            Math.Max(0.0, s.Placements.Sum(p => p.LengthMm + (p.ProfileAdvanceMm < 0 ? p.ProfileAdvanceMm : 0.0)))));
+        return Math.Min(1.0, used / capacity);
     }
 
     private static string? OrientationBadgeText(PlacedRow row)

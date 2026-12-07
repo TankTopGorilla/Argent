@@ -327,7 +327,7 @@ public static class ReportWriter
                 Units = "mm",
                 Axis = "+X",
                 Strategy = result.Settings.Strategy,
-                StockLengthMm = Round(result.Settings.StockLengthMm),
+                StockLengthMm = Round9(result.Settings.StockLengthMm),
                 StartGapMm = Round(result.Settings.StartGapMm),
                 InterPartGapMm = Round(result.Settings.InterPartGapMm),
                 RightClampDeadzoneMm = Round(result.Settings.RightClampDeadzoneMm),
@@ -339,7 +339,7 @@ public static class ReportWriter
                 // meaning unlimited. `argent export` ignores both keys (it reads placements only).
                 StockInventory = result.Settings.EffectiveInventory.ByLength.Select(b => new StockInventoryJsonItem
                 {
-                    LengthMm = Round(b.LengthMm),
+                    LengthMm = Round9(b.LengthMm),
                     Count = b.IsUnlimited ? null : b.Count,
                 }).ToArray(),
                 RemnantThresholdMm = Round(result.Settings.RemnantThresholdMm),
@@ -393,7 +393,7 @@ public static class ReportWriter
                 {
                     Index = s.Index,
                     // The bar this stock was cut from, so a mixed rack plan is readable.
-                    StockLengthMm = s.StockLengthMm > 0 ? Round(s.StockLengthMm) : (double?)null,
+                    StockLengthMm = s.StockLengthMm > 0 ? Round9(s.StockLengthMm) : (double?)null,
                     // Leftover at the right-hand end (or isolated intermediate gap on a tail bar),
                     // split into what is reusable and what is not.
                     LeftoverMm = Round(s.WasteMm),

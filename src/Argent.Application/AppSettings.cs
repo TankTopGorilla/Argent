@@ -205,9 +205,11 @@ public static class AppSettingsStore
     public static void Save(AppSettings settings) => SaveTo(AppSettings.FilePath, settings);
 
     /// <summary>
-    /// One-time non-destructive copy of legacy TPNA_V2 AppData files (<c>settings.json</c>,
-    /// <c>remnants.json</c>, and <c>recent/*.json</c>) into the Argent AppData directory when
-    /// Argent has no settings file yet. Any I/O error is swallowed so startup never fails.
+    /// Non-destructive migration of legacy TPNA_V2 AppData files (<c>settings.json</c>,
+    /// <c>remnants.json</c>, and <c>recent/*.json</c>) into the Argent AppData directory.
+    /// Missing files are copied with <c>overwrite: false</c> even if <c>settings.json</c> already
+    /// exists, so partial upgrades never leave legacy remnants or recent snapshots stranded.
+    /// Any I/O error is swallowed so startup never fails.
     /// </summary>
     internal static void EnsureMigratedFromLegacy(string targetDirectory, string legacyDirectory)
     {
@@ -215,13 +217,8 @@ public static class AppSettingsStore
         {
             if (string.IsNullOrWhiteSpace(targetDirectory)
                 || string.IsNullOrWhiteSpace(legacyDirectory)
-                || string.Equals(targetDirectory, legacyDirectory, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            string targetSettings = Path.Combine(targetDirectory, "settings.json");
-            if (File.Exists(targetSettings) || !Directory.Exists(legacyDirectory))
+                || string.Equals(targetDirectory, legacyDirectory, StringComparison.OrdinalIgnoreCase)
+                || !Directory.Exists(legacyDirectory))
             {
                 return;
             }
@@ -237,6 +234,7 @@ public static class AppSettingsStore
 
             Directory.CreateDirectory(targetDirectory);
 
+            string targetSettings = Path.Combine(targetDirectory, "settings.json");
             if (File.Exists(legacySettings) && !File.Exists(targetSettings))
             {
                 File.Copy(legacySettings, targetSettings, overwrite: false);
@@ -272,6 +270,12 @@ public static class AppSettingsStore
     {
         try
         {
+            if (!string.IsNullOrWhiteSpace(path)
+                && string.Equals(Path.GetFullPath(path), Path.GetFullPath(AppSettings.FilePath), StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureMigratedFromLegacy(AppSettings.DirectoryPath, AppSettings.LegacyDirectoryPath);
+            }
+
             if (!File.Exists(path))
                 return new AppSettings();
 
@@ -312,9 +316,13 @@ public static class AppSettingsStore
             File.WriteAllText(path, JsonSerializer.Serialize(settings, WriteOptions));
             RecentJobSnapshotStore.Prune(path, settings.RecentJobs ?? Array.Empty<RecentJob>());
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Losing the remembered settings must never fail the run that produced them.
+            // Losing the remembered settings must never fail the run that produced them,
+            // but emit a trace warning so diagnostics can see ACL/lock issues.
+            System.Diagnostics.Trace.TraceWarning(
+                "Argent: failed to save settings to '{0}': {1}: {2}",
+                path, ex.GetType().Name, ex.Message);
         }
     }
 }

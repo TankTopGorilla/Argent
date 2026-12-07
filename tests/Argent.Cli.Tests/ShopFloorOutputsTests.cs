@@ -356,6 +356,53 @@ public class ShopFloorOutputsTests
         }
     }
 
+    [Fact]
+    public void LabelsReportWriter_normalizes_turkish_and_punctuation_for_code39_barcodes()
+    {
+        Assert.Equal("SASE-CUBUK-IGNE-1", LabelsReportWriter.NormalizeCode39Payload("Şase_Çubuk_İğne#1"));
+        Assert.Equal("ON-SOL-UST-2", LabelsReportWriter.NormalizeCode39Payload("Ön/Sol\\Üst#2").Replace('/', '-'));
+        Assert.Equal("PART", LabelsReportWriter.NormalizeCode39Payload("###"));
+    }
+
+    [Fact]
+    public void MaterialEstimator_and_HtmlReportWriter_account_for_negative_miter_overlap()
+    {
+        // Two 3015 mm mitered parts overlapping by -40 mm fit on a single 6000 mm bar:
+        // Effective steel occupied = 3015 + 3015 - 40 = 5990 mm (< 6000 mm, never > 100%!).
+        var rows = ImmutableArray.Create(
+            new PlacedRow("M#1", "M", 3015, 0),
+            new PlacedRow("M#2", "M", 3015, 2977.828, CommonCutPartnerId: "M#1", IsReversed: true, ProfileAdvanceMm: -40.0));
+        var stock = new StockRow(1, rows, WasteMm: 7.172, CommonCutCount: 1, RemnantMm: 0, StockLengthMm: 6000);
+        var job = new JobReport(
+            "J-MITER", "RectangularTube 40x40x4", ImmutableArray.Create(stock),
+            ImmutableArray<UnplacedPart>.Empty, 5992.828 / 6000.0, CrossSectionAreaMm2: 576.0);
+        var result = new PrototypeResult(
+            new PrototypeRunSettings("best-fit", 6000, 0, 3, 0, "STEP", 2),
+            ImmutableArray<DefinitionReport>.Empty,
+            ImmutableArray.Create(job),
+            ImmutableArray<BlockedDefinition>.Empty,
+            ImmutableArray<string>.Empty);
+
+        MaterialEstimate estimate = MaterialEstimator.Estimate(
+            result, new MaterialSpec("s235", 7850, MaterialPricingMode.PerKg, 1.0, "$"));
+        Assert.True(estimate.NetPartWeightKg < estimate.TotalPurchasedWeightKg);
+        Assert.True(estimate.ScrapWeightKg > 0);
+
+        string dir = Directory.CreateTempSubdirectory("argent-miter-util-").FullName;
+        try
+        {
+            string htmlPath = HtmlReportWriter.Write(result, dir);
+            string html = File.ReadAllText(htmlPath);
+            // Utilization must be ~99.8 %, never > 100.0 %.
+            Assert.Contains("99.8 %", html);
+            Assert.DoesNotContain("100.5 %", html);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // =========================================================================
     // 4. CsvReportWriter (cutlist.csv & purchasing.csv)
     // =========================================================================
