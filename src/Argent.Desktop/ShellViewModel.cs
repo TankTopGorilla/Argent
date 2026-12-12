@@ -85,17 +85,17 @@ public sealed class ShellViewModel : ObservableObject
         ShowAboutCommand = new RelayCommand(ShowAbout);
     }
 
-    /// <summary>Assembly version string (e.g. "v0.7.2") shared by the rail and the About dialog.</summary>
+    /// <summary>Assembly version string (e.g. "v0.7.3") shared by the rail and the About dialog.</summary>
     public string AppVersion { get; } = ResolveVersion();
 
-    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.2").</summary>
+    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.3").</summary>
     public string AppVersionLabel => $" · {AppVersion}";
 
     internal static string ResolveVersion()
     {
         Version? version = typeof(ShellViewModel).Assembly.GetName().Version;
         return version is null
-            ? "v0.7.2"
+            ? "v0.7.3"
             : $"v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
     }
 

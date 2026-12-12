@@ -4,7 +4,7 @@
 ;   2. Compile with Inno Setup 6: iscc tools\Argent.iss
 
 #define MyAppName "Argent"
-#define MyAppVersion "0.7.2"
+#define MyAppVersion "0.7.3"
 #define MyAppPublisher "Berke Altay"
 #define MyAppURL "https://github.com/TankTopGorilla/Argent"
 #define MyAppContact "alltayberke@gmail.com"
