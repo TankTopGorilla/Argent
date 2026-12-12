@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     public MainWindow(string? initialJobPath)
     {
         InitializeComponent();
-        _shell = new ShellViewModel(PickFolder, importParts: ShowImportDialog);
+        _shell = new ShellViewModel(PickFolder, importParts: ShowImportDialog, showAbout: ShowAboutDialog);
         _shell.Setup.SaveJobRequested += (_, _) => SaveJobFile(_shell.Setup);
         _shell.Setup.OpenJobRequested += (_, _) => OpenJobFile(_shell.Setup);
         _shell.Setup.RefreshJobFileCommands();
@@ -91,6 +91,16 @@ public partial class MainWindow : Window
         };
 
         return window.ShowDialog() == true ? viewModel.Result : null;
+    }
+
+    private void ShowAboutDialog()
+    {
+        var window = new AboutWindow(new AboutViewModel(_shell.AppVersion))
+        {
+            Owner = IsLoaded ? this : null,
+        };
+
+        window.ShowDialog();
     }
 
     private IReadOnlyDictionary<string, int>? PickBomQuantities()

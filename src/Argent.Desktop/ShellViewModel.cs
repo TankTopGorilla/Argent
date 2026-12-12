@@ -27,6 +27,7 @@ public sealed class ShellViewModel : ObservableObject
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
     private readonly Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, CancellationToken, Task<ExportRunResult>>? _configuredExportRun;
     private readonly Func<CancellationToken, Task> _generatePreview;
+    private readonly Action? _showAbout;
     private readonly string? _settingsPath;
     private readonly string? _remnantsStorePath;
     private object _current;
@@ -41,13 +42,15 @@ public sealed class ShellViewModel : ObservableObject
         string? settingsPath = null,
         Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
         Func<CancellationToken, Task>? generatePreview = null,
-        string? remnantsStorePath = null)
+        string? remnantsStorePath = null,
+        Action? showAbout = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _runner = runner ?? RunWithResolvedWorkerAsync;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
         _configuredExportRun = exportRun is null ? ExportWithOptionsAsync : null;
         _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
+        _showAbout = showAbout;
         _settingsPath = settingsPath;
         _remnantsStorePath = remnantsStorePath;
 
@@ -79,17 +82,21 @@ public sealed class ShellViewModel : ObservableObject
         ShowPreviewCommand = new RelayCommand(ShowPreview, CanNavigate);
         ShowExportCommand = new RelayCommand(ShowExport, CanNavigate);
         ToggleLanguageCommand = new RelayCommand(ToggleLanguage);
+        ShowAboutCommand = new RelayCommand(ShowAbout);
     }
 
-    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.2").</summary>
-    public string AppVersionLabel { get; } = ResolveVersionLabel();
+    /// <summary>Assembly version string (e.g. "v0.7.2") shared by the rail and the About dialog.</summary>
+    public string AppVersion { get; } = ResolveVersion();
 
-    private static string ResolveVersionLabel()
+    /// <summary>Assembly version string rendered in the navigation rail (e.g. " · v0.7.2").</summary>
+    public string AppVersionLabel => $" · {AppVersion}";
+
+    internal static string ResolveVersion()
     {
         Version? version = typeof(ShellViewModel).Assembly.GetName().Version;
         return version is null
-            ? " · v0.7.2"
-            : $" · v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+            ? "v0.7.2"
+            : $"v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
     }
 
     public SetupViewModel Setup { get; }
@@ -174,6 +181,8 @@ public sealed class ShellViewModel : ObservableObject
 
     public RelayCommand ToggleLanguageCommand { get; }
 
+    public RelayCommand ShowAboutCommand { get; }
+
     public string Language => Setup.Language;
 
     private bool CanNavigate() => !(Current is RunViewModel { IsRunning: true }) && !Export.IsExporting;
@@ -221,6 +230,8 @@ public sealed class ShellViewModel : ObservableObject
         Loc.Current.Language = next;
         OnPropertyChanged(nameof(Language));
     }
+
+    private void ShowAbout() => _showAbout?.Invoke();
 
     private async void OnRunRequested(object? sender, PrototypeOptions options)
     {

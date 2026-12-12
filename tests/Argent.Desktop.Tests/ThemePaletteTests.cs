@@ -45,6 +45,7 @@ public sealed class ThemePaletteTests
         "src/Argent.Desktop/Views/PreviewView.xaml",
         "src/Argent.Desktop/Views/ExportView.xaml",
         "src/Argent.Desktop/Views/ImportPartsWindow.xaml",
+        "src/Argent.Desktop/Views/AboutWindow.xaml",
         "src/Argent.Desktop/Controls/StockBar.xaml",
         ControlsRelativePath,
     };
@@ -362,6 +363,7 @@ public sealed class ThemePaletteTests
                     () => null,
                     (_, _) => System.Threading.Tasks.Task.FromResult<IReadOnlyList<Argent.Application.PartRecognitionInfo>>(Array.Empty<Argent.Application.PartRecognitionInfo>()),
                     (_, _) => System.Threading.Tasks.Task.FromResult(PartPreviewOutcome.Unavailable("no preview")))));
+                screens["AboutWindow"] = Probe(() => new AboutWindow(new AboutViewModel("v0.7.2")));
                 screens["MainWindow"] = Probe(() => new MainWindow());
                 // StockBar is a component, not a screen: it has no surface of its own, so it is only
                 // required to LOAD (its keys include the part fill and the cut mark).
@@ -404,7 +406,7 @@ public sealed class ThemePaletteTests
         }
 
         // The list must be complete: a new screen nobody added here would otherwise escape in silence.
-        Assert.Equal(8, screens.Count);
+        Assert.Equal(9, screens.Count);
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 

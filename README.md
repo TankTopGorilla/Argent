@@ -117,6 +117,16 @@ tests/                              Domain, Isolation, CLI, Desktop, Import, Int
 
 ---
 
+## Author & Contact
+
+Developed by **Berke Altay** — Mechanical Engineer (İzmir, Türkiye).
+
+- **LinkedIn:** [linkedin.com/in/berke-altay](https://www.linkedin.com/in/berke-altay/)
+- **Email:** [alltayberke@gmail.com](mailto:alltayberke@gmail.com)
+- **GitHub:** [github.com/TankTopGorilla/Argent](https://github.com/TankTopGorilla/Argent)
+
+---
+
 ## License & Third-Party Notices
 
 Argent is licensed under the **MIT License** — see [`LICENSE`](LICENSE).  

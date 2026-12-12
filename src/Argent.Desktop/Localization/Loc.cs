@@ -26,6 +26,8 @@ public sealed class Loc : ObservableObject
             ["Nav.Export"] = "Export",
             ["Nav.LangToggle"] = "EN / TR",
             ["Nav.LangToggleTooltip"] = "Switch UI language between English and Turkish",
+            ["Nav.About"] = "About",
+            ["Nav.AboutTooltip"] = "About Argent, developer contact, and license notices",
 
             // Setup screen
             ["Setup.Title"] = "Job setup",
@@ -218,6 +220,22 @@ public sealed class Loc : ObservableObject
             ["Import.AssembliesTooltip"] = "Multiply every active part quantity by this number of assemblies",
             ["Import.Cancel"] = "Cancel",
             ["Import.Ok"] = "OK",
+
+            // About dialog
+            ["About.Title"] = "About Argent",
+            ["About.Tagline"] = "Offline true-geometry 3D tube and profile nesting for laser cutting.",
+            ["About.DeveloperHeading"] = "DEVELOPER",
+            ["About.AuthorRole"] = "Mechanical Engineer · İzmir, Türkiye",
+            ["About.LinkedIn"] = "LinkedIn",
+            ["About.Email"] = "Email",
+            ["About.GitHub"] = "GitHub",
+            ["About.Copy"] = "Copy",
+            ["About.CopyEmailTooltip"] = "Copy email address to clipboard",
+            ["About.EmailCopied"] = "Email address copied to clipboard.",
+            ["About.OpenFailed"] = "Could not open link:",
+            ["About.LicenseHeading"] = "LICENSE & THIRD-PARTY NOTICES",
+            ["About.ThirdPartySummary"] = "Includes Open CASCADE Technology (OCCT 8.0.1, LGPL-2.1 with Open CASCADE Exception) and OcctSharp (MIT). Full notices are bundled under worker/licenses/.",
+            ["About.Close"] = "Close",
         });
 
     private static readonly IReadOnlyDictionary<string, string> Tr = new ReadOnlyDictionary<string, string>(
@@ -231,6 +249,8 @@ public sealed class Loc : ObservableObject
             ["Nav.Export"] = "Dışa Aktar",
             ["Nav.LangToggle"] = "TR / EN",
             ["Nav.LangToggleTooltip"] = "Arayüz dilini İngilizce ve Türkçe arasında değiştir",
+            ["Nav.About"] = "Hakkında",
+            ["Nav.AboutTooltip"] = "Argent hakkında, geliştirici iletişim bilgileri ve lisans bildirimleri",
 
             // Setup screen
             ["Setup.Title"] = "İş Kurulumu",
@@ -423,6 +443,22 @@ public sealed class Loc : ObservableObject
             ["Import.AssembliesTooltip"] = "Her aktif parça adedini bu montaj sayısıyla çarp",
             ["Import.Cancel"] = "İptal",
             ["Import.Ok"] = "Tamam",
+
+            // About dialog
+            ["About.Title"] = "Argent Hakkında",
+            ["About.Tagline"] = "Lazer kesim için çevrimdışı, gerçek geometrili 3B boru ve profil yerleştirme.",
+            ["About.DeveloperHeading"] = "GELİŞTİRİCİ",
+            ["About.AuthorRole"] = "Makine Mühendisi · İzmir, Türkiye",
+            ["About.LinkedIn"] = "LinkedIn",
+            ["About.Email"] = "E-posta",
+            ["About.GitHub"] = "GitHub",
+            ["About.Copy"] = "Kopyala",
+            ["About.CopyEmailTooltip"] = "E-posta adresini panoya kopyala",
+            ["About.EmailCopied"] = "E-posta adresi panoya kopyalandı.",
+            ["About.OpenFailed"] = "Bağlantı açılamadı:",
+            ["About.LicenseHeading"] = "LİSANS VE ÜÇÜNCÜ TARAF BİLDİRİMLERİ",
+            ["About.ThirdPartySummary"] = "Open CASCADE Technology (OCCT 8.0.1, Open CASCADE İstisnası ile LGPL-2.1) ve OcctSharp (MIT) içerir. Tam bildirimler worker/licenses/ klasöründe yer alır.",
+            ["About.Close"] = "Kapat",
         });
 
     private string _language = English;

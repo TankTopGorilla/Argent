@@ -14,7 +14,13 @@
     <AssemblyVersion>0.7.2.0</AssemblyVersion>
     <FileVersion>0.7.2.0</FileVersion>
     <Product>Argent</Product>
+    <AssemblyTitle>Argent — True-geometry tube and profile nesting</AssemblyTitle>
     <Description>True-geometry tube and profile nesting</Description>
+    <Authors>Berke Altay</Authors>
+    <Company>Berke Altay</Company>
+    <Copyright>Copyright (c) 2026 Berke Altay</Copyright>
+    <PackageProjectUrl>https://github.com/TankTopGorilla/Argent</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/TankTopGorilla/Argent</RepositoryUrl>
     <ApplicationIcon>Assets\argent.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>Argent.Desktop.Program</StartupObject>

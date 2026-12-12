@@ -4,8 +4,10 @@
 ;   2. Compile with Inno Setup 6: iscc tools\Argent.iss
 
 #define MyAppName "Argent"
-#define MyAppVersion "0.7.0"
-#define MyAppPublisher "Argent"
+#define MyAppVersion "0.7.2"
+#define MyAppPublisher "Berke Altay"
+#define MyAppURL "https://github.com/TankTopGorilla/Argent"
+#define MyAppContact "alltayberke@gmail.com"
 #define MyAppExeName "Argent.Desktop.exe"
 #define MyAppAssocName "Argent Job File"
 #define MyAppAssocExt ".argent"
@@ -19,6 +21,12 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+AppContact={#MyAppContact}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoCopyright=Copyright (c) 2026 Berke Altay
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
