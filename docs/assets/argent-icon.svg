@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Argent logo">
+  <defs>
+    <linearGradient id="argent-cobalt" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1B3FD8" />
+    </linearGradient>
+  </defs>
+  <!-- Exact hollow rounded-square tube cross-section matching src/Argent.Desktop/Assets/argent.ico -->
+  <path fill="url(#argent-cobalt)" fill-rule="evenodd" d="
+    M 46 18 H 210 A 28 28 0 0 1 238 46 V 210 A 28 28 0 0 1 210 238 H 46 A 28 28 0 0 1 18 210 V 46 A 28 28 0 0 1 46 18 Z
+    M 81 67 H 175 A 14 14 0 0 1 189 81 V 175 A 14 14 0 0 1 175 189 H 81 A 14 14 0 0 1 67 175 V 81 A 14 14 0 0 1 81 67 Z
+  " />
+</svg>
