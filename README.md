@@ -8,7 +8,7 @@
 
   <p>
     <strong>Offline true-geometry 3D tube &amp; profile nesting for laser cutting</strong><br />
-    Read STEP &amp; IGES directly · Measure true 3D miters &amp; copes · Pack with common cuts · Export CAM-ready STEP
+    Read STEP &amp; IGES directly · Measure true 3D miters &amp; copes · Pack with common cuts · Export CAM-ready STEP &amp; 4/5-axis Laser G-Code (.nc)
   </p>
 
   <p>
@@ -27,7 +27,7 @@
   </p>
 
   <p>
-    <a href="#download-windows-x64"><strong>Download v0.7.3</strong></a>
+    <a href="#download-windows-x64"><strong>Download v0.8.0</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="#ui-showcase">UI Showcase</a>
     &nbsp;&middot;&nbsp;
@@ -59,7 +59,7 @@ Argent reads **STEP** and **IGES** CAD files directly inside an isolated **Open 
 > [!TIP]
 > **100% offline &amp; portable.** No CAD software, license server, cloud account, or internet connection required. Includes live **English / Turkish** UI switching.
 
-1. Download **`Argent-v0.7.3-win-x64.zip`** from **[GitHub Releases (`v0.7.3`)](https://github.com/TankTopGorilla/Argent/releases/latest)**.
+1. Download **`Argent-v0.8.0-win-x64.zip`** from **[GitHub Releases (`v0.8.0`)](https://github.com/TankTopGorilla/Argent/releases/latest)**.
 2. Extract to any folder.
 3. Run **`Argent.Desktop.exe`**.
 
