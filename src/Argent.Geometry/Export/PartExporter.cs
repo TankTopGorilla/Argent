@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using OcctSharp;
 using Argent.Domain;
+using Argent.Domain.Toolpath;
 using Argent.Geometry.Cad;
 using Argent.Geometry.Mapping;
 using Argent.Geometry.Recognition;
@@ -8,7 +9,7 @@ using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Geometry.Export;
 
-/// <summary>One placement to export: the source solid, its stock station, planned length, reversal flag, allowed miter overlap, and axial roll angle.</summary>
+/// <summary>One placement to export: the source solid, its stock station, planned length, reversal flag, allowed miter overlap, axial roll angle, optional common-cut left partner, and optional tail-piece flag.</summary>
 public sealed record ExportPartInput(
     string InstanceId,
     string SourcePath,
@@ -16,7 +17,9 @@ public sealed record ExportPartInput(
     double ExpectedLengthMm,
     bool IsReversed = false,
     double AllowedOverlapBeforeMm = 0,
-    double RollDegrees = 0);
+    double RollDegrees = 0,
+    string? CommonCutPartnerId = null,
+    bool IsTailPiece = false);
 
 /// <summary>
 /// One transformed placement. <see cref="Shape"/> is null exactly when <see cref="Failure"/>
@@ -39,7 +42,7 @@ public sealed record ExportPartOutcome(
     }
 }
 
-/// <summary>One stock file. <see cref="Status"/> is "Written" or "Failed".</summary>
+/// <summary>One stock file (STEP and/or laser G-code). <see cref="Status"/> is "Written" or "Failed".</summary>
 public sealed record ExportStockOutcome(
     int Index,
     string JobId,
@@ -52,7 +55,10 @@ public sealed record ExportStockOutcome(
     double BBoxYMin, double BBoxYMax,
     double BBoxZMin, double BBoxZMax,
     ImmutableArray<string> Warnings,
-    ImmutableArray<PreviewBodyMesh> MeshBodies)
+    ImmutableArray<PreviewBodyMesh> MeshBodies,
+    string? GCodePath = null,
+    string? ToolpathJsonPath = null,
+    ExportToolpathSummaryDto? ToolpathSummary = null)
 {
     public const string Written = "Written";
     public const string Failed = "Failed";
@@ -153,12 +159,36 @@ public static class PartExporter
     /// </summary>
     public static ExportStockOutcome WriteStock(
         int index, string jobId, string path, IReadOnlyList<ExportPartInput> items, double stockLengthMm,
-        bool emitMesh = false, string? frameConvention = null)
+        bool emitMesh = false, string? frameConvention = null,
+        string? exportFormat = null,
+        LaserExportOptions? laserOptions = null,
+        string? gcodePath = null,
+        string? toolpathJsonPath = null,
+        double startGapMm = 0,
+        double headTrimMm = 0,
+        double kerfMm = 0,
+        double rightClampDeadzoneMm = 0,
+        bool allowClampTailRecovery = false)
     {
         ArgumentNullException.ThrowIfNull(items);
         if (items.Count == 0)
             return Fail(index, jobId, "stock has no placements", ImmutableArray<string>.Empty);
-        if (string.IsNullOrWhiteSpace(path))
+        if (!ExportProtocol.IsKnownFormat(exportFormat))
+        {
+            return Fail(index, jobId,
+                $"unknown export format '{exportFormat}' (expected '{ExportProtocol.FormatStep}', '{ExportProtocol.FormatGCode}', or '{ExportProtocol.FormatBoth}')",
+                ImmutableArray<string>.Empty);
+        }
+
+        bool includesStep = ExportProtocol.IncludesStep(exportFormat);
+        bool includesGCode = ExportProtocol.IncludesGCode(exportFormat);
+        // Track all provided target paths for fail-closed cleanup (including unrequested sibling
+        // extensions from earlier runs in the same output folder when switching formats).
+        string? stepTarget = string.IsNullOrWhiteSpace(path) ? null : path;
+        string? gcodeTarget = string.IsNullOrWhiteSpace(gcodePath) ? null : gcodePath;
+        string? jsonTarget = string.IsNullOrWhiteSpace(toolpathJsonPath) ? null : toolpathJsonPath;
+
+        if (includesStep && string.IsNullOrWhiteSpace(path))
             return Fail(index, jobId, "stock output path is empty", ImmutableArray<string>.Empty);
         if (!double.IsFinite(stockLengthMm) || stockLengthMm <= 0)
         {
@@ -172,6 +202,34 @@ public static class PartExporter
             return Fail(index, jobId,
                 $"unknown frame convention '{frameConvention}' (expected '{ExportProtocol.FramePlusXStart}', '{ExportProtocol.FramePlusXEnd}', or '{ExportProtocol.FramePlusZStart}')",
                 ImmutableArray<string>.Empty);
+        }
+
+        LaserExportOptions effectiveLaserOptions = laserOptions ?? LaserExportOptions.Default;
+        if (includesGCode)
+        {
+            if (string.IsNullOrWhiteSpace(gcodePath))
+            {
+                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                return Fail(index, jobId, "G-code output path is empty", ImmutableArray<string>.Empty);
+            }
+
+            if (effectiveLaserOptions.KerfMm == 0.0 && kerfMm > 0.0)
+                effectiveLaserOptions = effectiveLaserOptions with { KerfMm = kerfMm };
+
+            ImmutableArray<string> optionErrors = effectiveLaserOptions.Validate();
+            if (!optionErrors.IsEmpty)
+            {
+                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                return Fail(index, jobId,
+                    "invalid laser export options: " + string.Join("; ", optionErrors),
+                    ImmutableArray<string>.Empty);
+            }
+
+            if (effectiveLaserOptions.EmitToolpathJson && string.IsNullOrWhiteSpace(toolpathJsonPath))
+            {
+                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                return Fail(index, jobId, "toolpath JSON output path is empty", ImmutableArray<string>.Empty);
+            }
         }
 
         var measured = new Dictionary<string, MeasuredPart>(StringComparer.OrdinalIgnoreCase);
@@ -196,7 +254,7 @@ public static class PartExporter
                 .ToArray();
             if (failures.Length > 0)
             {
-                DeleteArtifacts(path);
+                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
                 return Fail(index, jobId, string.Join("; ", failures), MergeWarnings(outcomes));
             }
 
@@ -208,7 +266,7 @@ public static class PartExporter
             string[] stationErrors = ExportStationCheck.Validate(spans, stockLengthMm);
             if (stationErrors.Length > 0)
             {
-                DeleteArtifacts(path);
+                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
                 return Fail(index, jobId, string.Join("; ", stationErrors), MergeWarnings(outcomes));
             }
 
@@ -235,7 +293,7 @@ public static class PartExporter
                     ShapeTransform zTransform = ToShapeTransform(zFrame);
                     if (!TransformMatchesFrame(zTransform, zFrame, out string frameFailure))
                     {
-                        DeleteArtifacts(path);
+                        DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
                         return Fail(index, jobId, frameFailure, MergeWarnings(outcomes));
                     }
 
@@ -251,66 +309,207 @@ public static class PartExporter
                 int solids = exportCompound.GetSubShapes(ShapeKind.Solid).Length;
                 if (solids != items.Count)
                 {
-                    DeleteArtifacts(path);
+                    DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
                     return Fail(index, jobId,
                         $"{items.Count} placements produced {solids} solids - refusing to report a partial stock",
                         MergeWarnings(outcomes));
                 }
 
-                // ---- Atomic write: the final name only ever appears via File.Move, so a native
-                // fault or an out-of-space write can never leave a truncated deliverable.
-                string tempPath = path + ".tmp";
-                try
+                string? writtenStepPath = null;
+                if (includesStep)
                 {
-                    DeleteArtifacts(path);
-                    // OcctSharp returns the PATH (and creates missing directories); it does not
-                    // report a status, so existence is the only proof of a write.
-                    ShapeExchange.WriteStep(exportCompound, tempPath);
-                    if (!File.Exists(tempPath))
+                    // ---- Atomic write: the final name only ever appears via File.Move, so a native
+                    // fault or an out-of-space write can never leave a truncated deliverable.
+                    string tempPath = path + ".tmp";
+                    try
                     {
                         DeleteArtifacts(path);
+                        // OcctSharp returns the PATH (and creates missing directories); it does not
+                        // report a status, so existence is the only proof of a write.
+                        ShapeExchange.WriteStep(exportCompound, tempPath);
+                        if (!File.Exists(tempPath))
+                        {
+                            DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                            return Fail(index, jobId,
+                                "STEP write produced no file at the staging path",
+                                MergeWarnings(outcomes));
+                        }
+
+                        File.Move(tempPath, path, overwrite: true);
+                        if (!File.Exists(path))
+                        {
+                            DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                            return Fail(index, jobId, "STEP file disappeared after the atomic move",
+                                MergeWarnings(outcomes));
+                        }
+
+                        // ---- Solid proof: re-open the bytes on disk and count their solids. The
+                        // in-memory count proved the compound, never the file that will be shipped.
+                        if (!TryReadBackSolidCount(path, out int readBack, out string readFailure))
+                        {
+                            DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                            return Fail(index, jobId, readFailure, MergeWarnings(outcomes));
+                        }
+
+                        if (readBack != items.Count)
+                        {
+                            DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                            return Fail(index, jobId,
+                                $"{items.Count} placements were written but the STEP file re-reads as {readBack} solids - refusing to report a partial stock",
+                                MergeWarnings(outcomes));
+                        }
+
+                        solids = readBack;
+                        writtenStepPath = path;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
                         return Fail(index, jobId,
-                            "STEP write produced no file at the staging path",
+                            $"STEP file could not be written: {ex.GetType().Name}: {ex.Message}",
                             MergeWarnings(outcomes));
                     }
-
-                    File.Move(tempPath, path, overwrite: true);
-                    if (!File.Exists(path))
-                    {
-                        DeleteArtifacts(path);
-                        return Fail(index, jobId, "STEP file disappeared after the atomic move",
-                            MergeWarnings(outcomes));
-                    }
-
-                    // ---- Solid proof: re-open the bytes on disk and count their solids. The
-                    // in-memory count proved the compound, never the file that will be shipped.
-                    if (!TryReadBackSolidCount(path, out int readBack, out string readFailure))
-                    {
-                        DeleteArtifacts(path);
-                        return Fail(index, jobId, readFailure, MergeWarnings(outcomes));
-                    }
-
-                    if (readBack != items.Count)
-                    {
-                        DeleteArtifacts(path);
-                        return Fail(index, jobId,
-                            $"{items.Count} placements were written but the STEP file re-reads as {readBack} solids - refusing to report a partial stock",
-                            MergeWarnings(outcomes));
-                    }
-
-                    solids = readBack;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                else if (stepTarget is not null)
                 {
-                    DeleteArtifacts(path);
-                    return Fail(index, jobId,
-                        $"STEP file could not be written: {ex.GetType().Name}: {ex.Message}",
-                        MergeWarnings(outcomes));
+                    // Switching from STEP/Both to G-Code-only must not leave a stale .step under the same stem.
+                    DeleteArtifacts(stepTarget);
+                }
+
+                string? writtenGCodePath = null;
+                string? writtenToolpathJsonPath = null;
+                ExportToolpathSummaryDto? toolpathSummary = null;
+                ImmutableArray<string> toolpathWarnings = ImmutableArray<string>.Empty;
+
+                if (includesGCode)
+                {
+                    var extractedParts = ImmutableArray.CreateBuilder<ExtractedPartContours>(items.Count);
+                    try
+                    {
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            ExportPartInput item = items[i];
+                            MeasuredPart part = measured[item.SourcePath];
+                            SectionObservation sec = part.Section!;
+
+                            string canonicalFamily = CanonicalToolpathFamily(sec.Family);
+                            double secWidth = Math.Max(sec.D1Mm, sec.D2Mm);
+                            double secHeight = Math.Min(sec.D1Mm, sec.D2Mm);
+                            double secWall = sec.Wall1Mm > 0 && sec.Wall2Mm > 0
+                                ? 0.5 * (sec.Wall1Mm + sec.Wall2Mm)
+                                : Math.Max(sec.Wall1Mm, sec.Wall2Mm);
+
+                            ExtractedPartContours partContours = LaserContourExtractor.ExtractPartContours(
+                                outcomes[i].Shape!,
+                                item,
+                                canonicalFamily,
+                                secWidth,
+                                secHeight,
+                                secWall) with
+                            {
+                                CommonCutPartnerId = item.CommonCutPartnerId,
+                                IsTailPiece = item.IsTailPiece,
+                            };
+
+                            extractedParts.Add(partContours);
+                        }
+
+                        var stockContourInput = new StockContourInput(
+                            StockIndex: index,
+                            JobId: jobId,
+                            StockLengthMm: stockLengthMm,
+                            StartGapMm: startGapMm,
+                            HeadTrimMm: headTrimMm,
+                            KerfMm: kerfMm > 0.0 ? kerfMm : effectiveLaserOptions.KerfMm,
+                            RightClampDeadzoneMm: rightClampDeadzoneMm,
+                            AllowClampTailRecovery: allowClampTailRecovery,
+                            FrameConvention: frameConvention,
+                            Parts: extractedParts.MoveToImmutable());
+
+                        ToolpathGenerationResult genResult = LaserToolpathPipeline.Generate(
+                            stockContourInput, effectiveLaserOptions);
+                        toolpathWarnings = genResult.Warnings;
+
+                        if (!genResult.IsSuccess || genResult.Toolpath is null)
+                        {
+                            DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                            string reason = genResult.Errors.IsDefaultOrEmpty
+                                ? "laser toolpath generation failed"
+                                : string.Join("; ", genResult.Errors);
+                            return Fail(index, jobId, reason, MergeAllWarnings(outcomes, toolpathWarnings));
+                        }
+
+                        string gcodeText = GCodePostProcessor.Emit(genResult.Toolpath, effectiveLaserOptions);
+                        DeleteArtifacts(gcodePath!);
+                        ToolpathJsonSerializer.WriteAtomicUtf8(gcodePath!, gcodeText);
+                        if (!IsNonEmptyFile(gcodePath!))
+                        {
+                            DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                            return Fail(index, jobId,
+                                "G-code write produced no non-empty file",
+                                MergeAllWarnings(outcomes, toolpathWarnings));
+                        }
+
+                        writtenGCodePath = gcodePath;
+
+                        if (effectiveLaserOptions.EmitToolpathJson)
+                        {
+                            string toolpathJson = ToolpathJsonSerializer.Serialize(genResult.Toolpath);
+                            DeleteArtifacts(toolpathJsonPath!);
+                            ToolpathJsonSerializer.WriteAtomicUtf8(toolpathJsonPath!, toolpathJson);
+                            if (!IsNonEmptyFile(toolpathJsonPath!))
+                            {
+                                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                                return Fail(index, jobId,
+                                    "toolpath JSON write produced no non-empty file",
+                                    MergeAllWarnings(outcomes, toolpathWarnings));
+                            }
+
+                            writtenToolpathJsonPath = toolpathJsonPath;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(toolpathJsonPath))
+                        {
+                            DeleteArtifacts(toolpathJsonPath);
+                        }
+
+                        ToolpathStatistics stats = genResult.Toolpath.Statistics;
+                        toolpathSummary = new ExportToolpathSummaryDto(
+                            ContourCount: stats.ContourCount,
+                            PierceCount: stats.PierceCount,
+                            CutLengthMm: stats.CutLengthMm,
+                            RapidLengthMm: stats.RapidLengthMm,
+                            EstimatedTimeSec: stats.EstimatedTimeSec,
+                            CommonCutSavedCount: stats.CommonCutSavedCount,
+                            MaxBevelAngleDeg: stats.MaxBevelAngleDeg,
+                            PostProcessor: LaserExportOptions.ToKey(effectiveLaserOptions.PostProcessor),
+                            Kinematics: LaserExportOptions.ToKey(effectiveLaserOptions.Kinematics),
+                            RotaryAxis: LaserExportOptions.ToKey(effectiveLaserOptions.RotaryAxis));
+                    }
+                    catch (NativeEnvironmentException)
+                    {
+                        DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                        return Fail(index, jobId,
+                            $"laser G-code export failed: {ex.GetType().Name}: {ex.Message}",
+                            MergeAllWarnings(outcomes, toolpathWarnings));
+                    }
+                }
+                else
+                {
+                    // Switching from G-Code/Both to STEP-only must not leave stale .nc / .toolpath.json under the same stem.
+                    if (gcodeTarget is not null)
+                        DeleteArtifacts(gcodeTarget);
+                    if (jsonTarget is not null)
+                        DeleteArtifacts(jsonTarget);
                 }
 
                 // ---- Display mesh for the desktop's 3D preview, built from the canonical stock-frame
                 // placed solids (`outcomes`) so the 3D viewport always draws in canonical bar coordinates.
-                // A mesh failure is a warning, never a failed stock: the STEP deliverable is already on
+                // A mesh failure is a warning, never a failed stock: the deliverable is already on
                 // disk and correct.
                 ImmutableArray<PreviewBodyMesh> meshBodies = ImmutableArray<PreviewBodyMesh>.Empty;
                 string? meshFailure = null;
@@ -319,9 +518,12 @@ public static class PartExporter
                     meshBodies = BuildMeshBodies(outcomes, items, out meshFailure);
                 }
 
-                return new ExportStockOutcome(index, jobId, path, ExportStockOutcome.Written, null,
-                    items.Count, solids, x0, x1, y0, y1, z0, z1, WithMeshWarning(MergeWarnings(outcomes), meshFailure),
-                    meshBodies);
+                ImmutableArray<string> allWarnings = WithMeshWarning(
+                    MergeAllWarnings(outcomes, toolpathWarnings), meshFailure);
+
+                return new ExportStockOutcome(index, jobId, writtenStepPath, ExportStockOutcome.Written, null,
+                    items.Count, solids, x0, x1, y0, y1, z0, z1, allWarnings,
+                    meshBodies, writtenGCodePath, writtenToolpathJsonPath, toolpathSummary);
             }
             finally
             {
@@ -978,6 +1180,54 @@ public static class PartExporter
         return builder.ToImmutable();
     }
 
+    private static ImmutableArray<string> MergeAllWarnings(
+        IEnumerable<ExportPartOutcome> outcomes,
+        ImmutableArray<string> extraWarnings)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var builder = ImmutableArray.CreateBuilder<string>();
+        foreach (ExportPartOutcome outcome in outcomes)
+        {
+            if (outcome.Warnings.IsDefaultOrEmpty) continue;
+            foreach (string warning in outcome.Warnings)
+                if (!string.IsNullOrWhiteSpace(warning) && seen.Add(warning))
+                    builder.Add(warning);
+        }
+
+        if (!extraWarnings.IsDefaultOrEmpty)
+        {
+            foreach (string warning in extraWarnings)
+                if (!string.IsNullOrWhiteSpace(warning) && seen.Add(warning))
+                    builder.Add(warning);
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static string CanonicalToolpathFamily(string family) => family?.Trim().ToUpperInvariant() switch
+    {
+        "ROUND" or "ROUNDPIPE" => "RoundPipe",
+        "SQUARE" => "Square",
+        "RECT" or "RECTANGULARTUBE" => "RectangularTube",
+        "CHANNEL" => "Channel",
+        "ANGLE" => "Angle",
+        "IBEAM" => "IBeam",
+        _ => string.IsNullOrWhiteSpace(family) ? "Unknown" : family.Trim(),
+    };
+
+    private static bool IsNonEmptyFile(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Linear deflection of the display mesh, in millimetres. 0.5 mm keeps a 40x40x4 cope readable at
     /// roughly 350 triangles per body (measured: 320-392 on the SQ fixtures) while staying far below
@@ -1123,6 +1373,16 @@ public static class PartExporter
             failure = $"written STEP could not be re-read: {ex.GetType().Name}: {ex.Message}";
             return false;
         }
+    }
+
+    private static void DeleteAllArtifacts(string? stepPath, string? gcodePath, string? toolpathJsonPath)
+    {
+        if (!string.IsNullOrWhiteSpace(stepPath))
+            DeleteArtifacts(stepPath);
+        if (!string.IsNullOrWhiteSpace(gcodePath))
+            DeleteArtifacts(gcodePath);
+        if (!string.IsNullOrWhiteSpace(toolpathJsonPath))
+            DeleteArtifacts(toolpathJsonPath);
     }
 
     /// <summary>

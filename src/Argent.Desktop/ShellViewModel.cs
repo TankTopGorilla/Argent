@@ -12,6 +12,7 @@ using Argent.Desktop.Models;
 using Argent.Desktop.Mvvm;
 using Argent.Desktop.ViewModels;
 using Argent.Domain;
+using Argent.Domain.Toolpath;
 using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Desktop;
@@ -26,6 +27,7 @@ public sealed class ShellViewModel : ObservableObject
     private readonly PrototypeRun _runner;
     private readonly Func<string, CancellationToken, Task<ExportRunResult>> _exportRun;
     private readonly Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, CancellationToken, Task<ExportRunResult>>? _configuredExportRun;
+    private readonly Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, string, LaserExportOptions?, CancellationToken, Task<ExportRunResult>>? _laserConfiguredExportRun;
     private readonly Func<CancellationToken, Task> _generatePreview;
     private readonly Action? _showAbout;
     private readonly string? _settingsPath;
@@ -34,6 +36,8 @@ public sealed class ShellViewModel : ObservableObject
     private ResultsViewModel _results;
     private ExportViewModel _export;
     private string? _lastPreviewDirectory;
+    private string _exportFormat;
+    private LaserExportOptions _laserExportOptions;
 
     public ShellViewModel(
         Func<string?> pickFolder,
@@ -43,12 +47,14 @@ public sealed class ShellViewModel : ObservableObject
         Func<IReadOnlyList<PartImportRowSnapshot>, ImportPartsResult?>? importParts = null,
         Func<CancellationToken, Task>? generatePreview = null,
         string? remnantsStorePath = null,
-        Action? showAbout = null)
+        Action? showAbout = null,
+        Func<string, string, IReadOnlySet<(string JobId, int StockIndex)>?, string, LaserExportOptions?, CancellationToken, Task<ExportRunResult>>? laserExportRun = null)
     {
         _pickFolder = pickFolder ?? throw new ArgumentNullException(nameof(pickFolder));
         _runner = runner ?? RunWithResolvedWorkerAsync;
         _exportRun = exportRun ?? ExportWithPreviewFlag;
-        _configuredExportRun = exportRun is null ? ExportWithOptionsAsync : null;
+        _configuredExportRun = exportRun is null && laserExportRun is null ? ExportWithOptionsAsync : null;
+        _laserConfiguredExportRun = laserExportRun ?? (exportRun is null ? ExportWithLaserOptionsAsync : null);
         _generatePreview = generatePreview ?? GeneratePreviewOnDemandAsync;
         _showAbout = showAbout;
         _settingsPath = settingsPath;
@@ -57,6 +63,8 @@ public sealed class ShellViewModel : ObservableObject
         AppSettings settings = _settingsPath is null
             ? AppSettingsStore.Load()
             : AppSettingsStore.LoadFrom(_settingsPath);
+        _exportFormat = NormalizeExportFormat(settings.ExportFormat);
+        _laserExportOptions = LaserOptionsFromSettings(settings);
         Loc.Current.Language = settings.Language;
         Setup = new SetupViewModel(
             pickFolder,
@@ -539,10 +547,25 @@ public sealed class ShellViewModel : ObservableObject
         CancellationToken cancellationToken) =>
         ExportWithOptionsAsync(outputDirectory, ExportProtocol.FramePlusXStart, selectedStocks: null, cancellationToken);
 
-    private async Task<ExportRunResult> ExportWithOptionsAsync(
+    private Task<ExportRunResult> ExportWithOptionsAsync(
         string outputDirectory,
         string frameConvention,
         IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks,
+        CancellationToken cancellationToken) =>
+        ExportWithLaserOptionsAsync(
+            outputDirectory,
+            frameConvention,
+            selectedStocks,
+            ExportProtocol.FormatStep,
+            laserOptions: null,
+            cancellationToken);
+
+    private async Task<ExportRunResult> ExportWithLaserOptionsAsync(
+        string outputDirectory,
+        string frameConvention,
+        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks,
+        string exportFormat,
+        LaserExportOptions? laserOptions,
         CancellationToken cancellationToken)
     {
         string planPath = ResolveExportPlanPath(outputDirectory, Results.Result, Setup.OutputDirectory);
@@ -554,7 +577,9 @@ public sealed class ShellViewModel : ObservableObject
             cancellationToken,
             emitPreviewMesh: Setup.PreviewMesh,
             frameConvention: frameConvention,
-            selectedStocks: selectedStocks).ConfigureAwait(false);
+            selectedStocks: selectedStocks,
+            exportFormat: exportFormat,
+            laserOptions: laserOptions).ConfigureAwait(false);
 
         if (Setup.PreviewMesh)
         {
@@ -665,7 +690,10 @@ public sealed class ShellViewModel : ObservableObject
             Setup.OutputDirectory,
             result,
             pickFolder: _pickFolder,
-            configuredExporter: _configuredExportRun);
+            configuredExporter: _configuredExportRun,
+            laserConfiguredExporter: _laserConfiguredExportRun,
+            initialSettings: WithExportPreferences(new AppSettings()),
+            onExportPreferencesChanged: OnExportPreferencesChanged);
         if (!string.IsNullOrWhiteSpace(previousFrame))
         {
             export.SelectedFrameConvention = previousFrame;
@@ -675,10 +703,77 @@ public sealed class ShellViewModel : ObservableObject
         return export;
     }
 
+    private void OnExportPreferencesChanged(string exportFormat, LaserExportOptions laserOptions)
+    {
+        _exportFormat = NormalizeExportFormat(exportFormat);
+        _laserExportOptions = laserOptions;
+        SaveSettings(Setup.CurrentSettingsSnapshot());
+    }
+
+    private AppSettings WithExportPreferences(AppSettings settings) => settings with
+    {
+        ExportFormat = _exportFormat,
+        LaserPostProcessor = LaserExportOptions.ToKey(_laserExportOptions.PostProcessor),
+        LaserKinematics = LaserExportOptions.ToKey(_laserExportOptions.Kinematics),
+        LaserRotaryAxis = LaserExportOptions.ToKey(_laserExportOptions.RotaryAxis),
+        LaserFeedRateMmPerMin = _laserExportOptions.FeedRateMmPerMin,
+        LaserLeadInLengthMm = _laserExportOptions.LeadInLengthMm,
+        LaserLeadOutLengthMm = _laserExportOptions.LeadOutLengthMm,
+        LaserPierceDelayMs = _laserExportOptions.PierceDelayMs,
+        LaserZSafeMm = _laserExportOptions.ZSafeMm,
+        LaserMaxBevelAngleDeg = _laserExportOptions.MaxBevelAngleDeg,
+        LaserEmitToolpathJson = _laserExportOptions.EmitToolpathJson,
+    };
+
+    private static string NormalizeExportFormat(string? format)
+    {
+        if (string.IsNullOrWhiteSpace(format))
+        {
+            return ExportProtocol.FormatStep;
+        }
+
+        string normalized = format.Trim().ToLowerInvariant();
+        return ExportProtocol.IsKnownFormat(normalized) ? normalized : ExportProtocol.FormatStep;
+    }
+
+    private static LaserExportOptions LaserOptionsFromSettings(AppSettings settings)
+    {
+        LaserExportOptions.TryParsePostProcessor(settings.LaserPostProcessor, out PostProcessorKind post);
+        LaserExportOptions.TryParseKinematics(settings.LaserKinematics, out LaserKinematicsMode kin);
+        LaserExportOptions.TryParseRotaryAxis(settings.LaserRotaryAxis, out LaserRotaryAxis rotary);
+
+        return new LaserExportOptions(
+            PostProcessor: post,
+            Kinematics: kin,
+            RotaryAxis: rotary,
+            FeedRateMmPerMin: double.IsFinite(settings.LaserFeedRateMmPerMin) && settings.LaserFeedRateMmPerMin > 0
+                ? settings.LaserFeedRateMmPerMin
+                : LaserExportOptions.Default.FeedRateMmPerMin,
+            LeadInLengthMm: double.IsFinite(settings.LaserLeadInLengthMm) && settings.LaserLeadInLengthMm >= 0
+                ? settings.LaserLeadInLengthMm
+                : LaserExportOptions.Default.LeadInLengthMm,
+            LeadOutLengthMm: double.IsFinite(settings.LaserLeadOutLengthMm) && settings.LaserLeadOutLengthMm >= 0
+                ? settings.LaserLeadOutLengthMm
+                : LaserExportOptions.Default.LeadOutLengthMm,
+            PierceDelayMs: settings.LaserPierceDelayMs >= 0
+                ? settings.LaserPierceDelayMs
+                : LaserExportOptions.Default.PierceDelayMs,
+            ZSafeMm: double.IsFinite(settings.LaserZSafeMm) && settings.LaserZSafeMm > 0
+                ? settings.LaserZSafeMm
+                : LaserExportOptions.Default.ZSafeMm,
+            MaxBevelAngleDeg: double.IsFinite(settings.LaserMaxBevelAngleDeg)
+                && settings.LaserMaxBevelAngleDeg >= 0
+                && settings.LaserMaxBevelAngleDeg <= 89.0
+                    ? settings.LaserMaxBevelAngleDeg
+                    : LaserExportOptions.Default.MaxBevelAngleDeg,
+            EmitToolpathJson: settings.LaserEmitToolpathJson);
+    }
+
     /// <summary>The settings file this shell remembers through; null means the machine default.</summary>
     private string SettingsPath => _settingsPath ?? AppSettings.FilePath;
 
-    private void SaveSettings(AppSettings settings) => AppSettingsStore.SaveTo(SettingsPath, settings);
+    private void SaveSettings(AppSettings settings) =>
+        AppSettingsStore.SaveTo(SettingsPath, WithExportPreferences(settings));
 
     private void RefreshNavigation()
     {

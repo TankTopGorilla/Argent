@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Argent.Domain.Toolpath;
 using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Application;
@@ -44,7 +45,9 @@ public static class ExportService
         CancellationToken cancellationToken = default,
         bool emitPreviewMesh = false,
         string? frameConvention = null,
-        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = null)
+        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = null,
+        string? exportFormat = null,
+        LaserExportOptions? laserOptions = null)
     {
         // A record from an earlier run must never be mistaken for this run's output: if the
         // exchange below dies, no export.json may be left behind claiming a result set.
@@ -56,7 +59,7 @@ public static class ExportService
 
         ExportPlan plan = PlanDocument.Load(planPath);
         ExportRequest request = BuildRequest(
-            plan, outputDirectory, emitPreviewMesh, frameConvention, selectedStocks);
+            plan, outputDirectory, emitPreviewMesh, frameConvention, selectedStocks, exportFormat, laserOptions);
 
         var exporter = new IsolatedExporter(new ExportOptions
         {
@@ -84,8 +87,42 @@ public static class ExportService
         string outputDirectory,
         bool emitPreviewMesh = false,
         string? frameConvention = null,
-        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = null)
+        IReadOnlySet<(string JobId, int StockIndex)>? selectedStocks = null,
+        string? exportFormat = null,
+        LaserExportOptions? laserOptions = null)
     {
+        string? normalizedFormat = null;
+        if (exportFormat is not null)
+        {
+            string candidate = exportFormat.Trim().ToLowerInvariant();
+            if (!ExportProtocol.IsKnownFormat(candidate))
+            {
+                throw new ArgumentException(
+                    $"unknown export format '{exportFormat}' (expected '{ExportProtocol.FormatStep}', '{ExportProtocol.FormatGCode}', or '{ExportProtocol.FormatBoth}')",
+                    nameof(exportFormat));
+            }
+
+            normalizedFormat = candidate;
+        }
+
+        LaserExportConfigDto? laserConfig = null;
+        if (ExportProtocol.IncludesGCode(normalizedFormat) || laserOptions is not null)
+        {
+            LaserExportOptions effectiveLaser = laserOptions ?? LaserExportOptions.Default;
+            if (effectiveLaser.KerfMm == 0 && plan.KerfMm > 0)
+                effectiveLaser = effectiveLaser with { KerfMm = plan.KerfMm };
+
+            var laserErrors = effectiveLaser.Validate();
+            if (!laserErrors.IsEmpty)
+            {
+                throw new ArgumentException(
+                    "invalid laser export options: " + string.Join("; ", laserErrors),
+                    nameof(laserOptions));
+            }
+
+            laserConfig = LaserExportConfigDto.FromDomain(effectiveLaser);
+        }
+
         var byDefinition = plan.Definitions.ToDictionary(d => d.Id, StringComparer.Ordinal);
 
         IEnumerable<ExportStockDto> query = plan.Jobs
@@ -102,7 +139,14 @@ public static class ExportService
                         p.LengthMm,
                         p.IsReversed,
                         p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0,
-                        p.RollDegrees)).ToArray())));
+                        p.RollDegrees,
+                        CommonCutPartnerId: p.CommonCutPartnerId,
+                        IsTailPiece: p.IsTailPiece)).ToArray(),
+                    StartGapMm: plan.StartGapMm,
+                    HeadTrimMm: plan.HeadTrimMm,
+                    KerfMm: plan.KerfMm,
+                    RightClampDeadzoneMm: plan.RightClampDeadzoneMm,
+                    AllowClampTailRecovery: plan.AllowClampTailRecovery)));
 
         ExportStockDto[] stocks = query.ToArray();
         if (selectedStocks is not null && stocks.Length == 0)
@@ -114,7 +158,9 @@ public static class ExportService
             outputDirectory,
             stocks,
             emitPreviewMesh,
-            frameConvention);
+            frameConvention,
+            Format: normalizedFormat,
+            Laser: laserConfig);
     }
 
     /// <summary>
@@ -150,25 +196,58 @@ public static class ExportService
     }
 
     /// <summary>
-    /// Writes the record beside the stock files. The record is a convenience; failing to write
-    /// it is a warning, never a failed batch, so it must not fail the export.
+    /// Writes the record atomically beside the stock files via a temp file rename. The record is a
+    /// convenience; failing to write it is a warning, never a failed batch, so it must not fail
+    /// the export.
     /// </summary>
     private static void WriteRecordBestEffort(string recordPath, ExportResponse response)
     {
+        string? tempPath = null;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(recordPath)!);
+            string directory = Path.GetDirectoryName(recordPath)!;
+            Directory.CreateDirectory(directory);
+
+            tempPath = Path.Combine(
+                directory,
+                $"{Path.GetFileName(recordPath)}.{Guid.NewGuid():N}.tmp");
 
             File.WriteAllText(
-                recordPath,
+                tempPath,
                 BuildRecordJson(response),
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            File.Move(tempPath, recordPath, overwrite: true);
+            tempPath = null;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("warning: could not write export.json: " + ex.Message);
+            if (tempPath is not null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch
+                {
+                    // Best-effort temp cleanup.
+                }
+            }
         }
     }
+
+    private sealed record RecordToolpathSummary(
+        int ContourCount,
+        int PierceCount,
+        double? CutLengthMm,
+        double? RapidLengthMm,
+        double? EstimatedTimeSec,
+        int CommonCutSavedCount,
+        double? MaxBevelAngleDeg,
+        string PostProcessor,
+        string Kinematics,
+        string RotaryAxis);
 
     /// <summary>
     /// The record projection of one stock. Bounds are nullable because a failed stock carries
@@ -180,7 +259,12 @@ public static class ExportService
         int PlacedCount, int SolidCount,
         double? BBoxXMin, double? BBoxXMax, double? BBoxYMin,
         double? BBoxYMax, double? BBoxZMin, double? BBoxZMax,
-        string[] Warnings);
+        string[] Warnings,
+        string? GCodePath,
+        string? ToolpathJsonPath,
+        RecordToolpathSummary? ToolpathSummary);
+
+    private static double? FiniteOrNull(double value) => double.IsFinite(value) ? value : null;
 
     /// <summary>
     /// Serializes the record with the same top-level shape as the wire response, but with
@@ -191,13 +275,28 @@ public static class ExportService
         RecordStock[] stocks = response.Results.Select(r => new RecordStock(
             r.Index, r.JobId, r.Status, r.FailureReason, r.Path,
             r.PlacedCount, r.SolidCount,
-            r.Status == ExportProtocol.WrittenStatus ? r.BBoxXMin : null,
-            r.Status == ExportProtocol.WrittenStatus ? r.BBoxXMax : null,
-            r.Status == ExportProtocol.WrittenStatus ? r.BBoxYMin : null,
-            r.Status == ExportProtocol.WrittenStatus ? r.BBoxYMax : null,
-            r.Status == ExportProtocol.WrittenStatus ? r.BBoxZMin : null,
-            r.Status == ExportProtocol.WrittenStatus ? r.BBoxZMax : null,
-            r.Warnings)).ToArray();
+            r.Status == ExportProtocol.WrittenStatus ? FiniteOrNull(r.BBoxXMin) : null,
+            r.Status == ExportProtocol.WrittenStatus ? FiniteOrNull(r.BBoxXMax) : null,
+            r.Status == ExportProtocol.WrittenStatus ? FiniteOrNull(r.BBoxYMin) : null,
+            r.Status == ExportProtocol.WrittenStatus ? FiniteOrNull(r.BBoxYMax) : null,
+            r.Status == ExportProtocol.WrittenStatus ? FiniteOrNull(r.BBoxZMin) : null,
+            r.Status == ExportProtocol.WrittenStatus ? FiniteOrNull(r.BBoxZMax) : null,
+            r.Warnings,
+            r.GCodePath,
+            r.ToolpathJsonPath,
+            r.ToolpathSummary is { } summary
+                ? new RecordToolpathSummary(
+                    summary.ContourCount,
+                    summary.PierceCount,
+                    FiniteOrNull(summary.CutLengthMm),
+                    FiniteOrNull(summary.RapidLengthMm),
+                    FiniteOrNull(summary.EstimatedTimeSec),
+                    summary.CommonCutSavedCount,
+                    FiniteOrNull(summary.MaxBevelAngleDeg),
+                    summary.PostProcessor,
+                    summary.Kinematics,
+                    summary.RotaryAxis)
+                : null)).ToArray();
 
         return JsonSerializer.Serialize(
             new

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Argent.Domain;
+using Argent.Domain.Toolpath;
 
 namespace Argent.Application;
 
@@ -64,7 +65,18 @@ public sealed record AppSettings(
     string Language = "en",
     bool AllowUnlistedProfileFallback = true,
     double HeadTrimMm = 0,
-    bool ClampTailRecovery = false)
+    bool ClampTailRecovery = false,
+    string ExportFormat = LaserExportOptions.FormatStepKey,
+    string LaserPostProcessor = LaserExportOptions.PostGenericIsoKey,
+    string LaserKinematics = LaserExportOptions.Kinematics4AxisKey,
+    string LaserRotaryAxis = LaserExportOptions.RotaryAxisCKey,
+    double LaserFeedRateMmPerMin = 3000.0,
+    double LaserLeadInLengthMm = 2.0,
+    double LaserLeadOutLengthMm = 1.0,
+    int LaserPierceDelayMs = 200,
+    double LaserZSafeMm = 30.0,
+    double LaserMaxBevelAngleDeg = 45.0,
+    bool LaserEmitToolpathJson = true)
 {
     /// <summary>How many runs the history keeps; the oldest entries are the ones dropped.</summary>
     public const int MaxRecentJobs = 5;
@@ -126,6 +138,17 @@ public sealed record AppSettings(
         && AllowUnlistedProfileFallback == other.AllowUnlistedProfileFallback
         && HeadTrimMm.Equals(other.HeadTrimMm)
         && ClampTailRecovery == other.ClampTailRecovery
+        && ExportFormat == other.ExportFormat
+        && LaserPostProcessor == other.LaserPostProcessor
+        && LaserKinematics == other.LaserKinematics
+        && LaserRotaryAxis == other.LaserRotaryAxis
+        && LaserFeedRateMmPerMin.Equals(other.LaserFeedRateMmPerMin)
+        && LaserLeadInLengthMm.Equals(other.LaserLeadInLengthMm)
+        && LaserLeadOutLengthMm.Equals(other.LaserLeadOutLengthMm)
+        && LaserPierceDelayMs == other.LaserPierceDelayMs
+        && LaserZSafeMm.Equals(other.LaserZSafeMm)
+        && LaserMaxBevelAngleDeg.Equals(other.LaserMaxBevelAngleDeg)
+        && LaserEmitToolpathJson == other.LaserEmitToolpathJson
         && StockBatches.AsSpan().SequenceEqual(other.StockBatches.AsSpan())
         && SavedParts.AsSpan().SequenceEqual(other.SavedParts.AsSpan())
         && ProfileStockRacks.AsSpan().SequenceEqual(other.ProfileStockRacks.AsSpan())
@@ -140,6 +163,11 @@ public sealed record AppSettings(
         hash = unchecked((hash * 31) + ClampTailRecovery.GetHashCode());
         hash = unchecked((hash * 31) + HashCode.Combine(
             CutAngleDisplay, MaterialKey, MaterialDensityKgPerM3, PricingMode, MaterialUnitPrice, CurrencySymbol, Language, AllowUnlistedProfileFallback));
+        hash = unchecked((hash * 31) + HashCode.Combine(
+            ExportFormat, LaserPostProcessor, LaserKinematics, LaserRotaryAxis,
+            LaserFeedRateMmPerMin, LaserLeadInLengthMm, LaserLeadOutLengthMm, LaserPierceDelayMs));
+        hash = unchecked((hash * 31) + HashCode.Combine(
+            LaserZSafeMm, LaserMaxBevelAngleDeg, LaserEmitToolpathJson));
         foreach (StockBatch batch in StockBatches.IsDefaultOrEmpty ? ImmutableArray<StockBatch>.Empty : StockBatches)
         {
             hash = unchecked((hash * 31) + batch.GetHashCode());
@@ -293,6 +321,14 @@ public static class AppSettingsStore
                 settings = settings with { CurrencySymbol = "$" };
             if (string.IsNullOrWhiteSpace(settings.Language))
                 settings = settings with { Language = "en" };
+            if (string.IsNullOrWhiteSpace(settings.ExportFormat))
+                settings = settings with { ExportFormat = LaserExportOptions.FormatStepKey };
+            if (string.IsNullOrWhiteSpace(settings.LaserPostProcessor))
+                settings = settings with { LaserPostProcessor = LaserExportOptions.PostGenericIsoKey };
+            if (string.IsNullOrWhiteSpace(settings.LaserKinematics))
+                settings = settings with { LaserKinematics = LaserExportOptions.Kinematics4AxisKey };
+            if (string.IsNullOrWhiteSpace(settings.LaserRotaryAxis))
+                settings = settings with { LaserRotaryAxis = LaserExportOptions.RotaryAxisCKey };
 
             return settings;
         }

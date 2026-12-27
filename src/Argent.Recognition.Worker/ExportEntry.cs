@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
+using Argent.Domain.Toolpath;
 using Argent.Geometry;
 using Argent.Geometry.Export;
 using Argent.Recognition.Isolation.Export;
@@ -82,10 +83,35 @@ internal static class ExportEntry
         return 0;
     }
 
-    /// <summary>The OCCT-bearing half: one stock file per requested stock, fail-closed per stock.</summary>
+    /// <summary>The OCCT-bearing half: one stock per requested stock (STEP and/or laser G-code), fail-closed per stock.</summary>
     private static ExportResponse RunStocks(ExportRequest request)
     {
         Directory.CreateDirectory(request.OutputDirectory);
+
+        string exportFormat = request.Format ?? ExportProtocol.FormatStep;
+        bool includesGCode = ExportProtocol.IncludesGCode(exportFormat);
+        LaserExportOptions? baseLaserOptions = null;
+
+        if (request.Laser is not null)
+        {
+            if (!request.Laser.TryToDomain(out LaserExportOptions parsedLaser, out string? laserErr))
+            {
+                var badResults = new ExportStockResultDto[request.Stocks.Length];
+                for (int s = 0; s < request.Stocks.Length; s++)
+                {
+                    ExportStockDto stock = request.Stocks[s];
+                    badResults[s] = new ExportStockResultDto(
+                        stock.Index, stock.JobId, ExportProtocol.FailedStatus,
+                        $"invalid laser configuration: {laserErr}", null,
+                        0, 0, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN,
+                        Array.Empty<string>());
+                }
+
+                return new ExportResponse(ExportProtocol.ProtocolVersion, request.CorrelationId, badResults);
+            }
+
+            baseLaserOptions = parsedLaser;
+        }
 
         var results = new ExportStockResultDto[request.Stocks.Length];
 
@@ -96,8 +122,10 @@ internal static class ExportEntry
         for (int s = 0; s < request.Stocks.Length; s++)
         {
             ExportStockDto stock = request.Stocks[s];
-            string fileName = $"{Sanitize(stock.JobId)}_{stock.Index:000}.step";
-            string path = Path.Combine(request.OutputDirectory, fileName);
+            string stem = $"{Sanitize(stock.JobId)}_{stock.Index:000}";
+            string stepPath = Path.Combine(request.OutputDirectory, stem + ".step");
+            string gcodePath = Path.Combine(request.OutputDirectory, stem + ".nc");
+            string toolpathJsonPath = Path.Combine(request.OutputDirectory, stem + ".toolpath.json");
 
             try
             {
@@ -110,20 +138,41 @@ internal static class ExportEntry
                         item.ExpectedLengthMm,
                         item.IsReversed,
                         item.AllowedOverlapBeforeMm,
-                        item.RollDegrees));
+                        item.RollDegrees,
+                        item.CommonCutPartnerId,
+                        item.IsTailPiece));
+
+                LaserExportOptions? stockLaserOptions = baseLaserOptions;
+                if (includesGCode)
+                {
+                    LaserExportOptions effective = baseLaserOptions ?? LaserExportOptions.Default;
+                    if (effective.KerfMm == 0.0 && stock.KerfMm > 0.0)
+                        effective = effective with { KerfMm = stock.KerfMm };
+                    stockLaserOptions = effective;
+                }
 
                 ExportStockOutcome outcome = PartExporter.WriteStock(
-                    stock.Index, stock.JobId, path, items, stock.StockLengthMm,
+                    stock.Index, stock.JobId, stepPath, items, stock.StockLengthMm,
                     emitMesh: request.EmitPreviewMesh,
-                    frameConvention: request.FrameConvention);
+                    frameConvention: request.FrameConvention,
+                    exportFormat: exportFormat,
+                    laserOptions: stockLaserOptions,
+                    gcodePath: gcodePath,
+                    toolpathJsonPath: toolpathJsonPath,
+                    startGapMm: stock.StartGapMm,
+                    headTrimMm: stock.HeadTrimMm,
+                    kerfMm: stock.KerfMm,
+                    rightClampDeadzoneMm: stock.RightClampDeadzoneMm,
+                    allowClampTailRecovery: stock.AllowClampTailRecovery);
                 results[s] = ToWire(outcome);
 
                 if (preview is not null && !outcome.MeshBodies.IsDefaultOrEmpty)
                 {
+                    string displayFileName = Path.GetFileName(outcome.Path ?? outcome.GCodePath ?? stepPath);
                     preview.Add(new PreviewStockMesh(
                         stock.JobId,
                         stock.Index,
-                        Path.GetFileName(path),
+                        displayFileName,
                         stock.StockLengthMm,
                         outcome.MeshBodies.ToArray()));
                 }
@@ -132,7 +181,7 @@ internal static class ExportEntry
             {
                 // Managed failure inside one stock must not lose the rest of the batch — but
                 // it must also never leave a plausible-looking file behind.
-                DeleteQuietly(path);
+                DeleteStockArtifactsQuietly(stepPath, gcodePath, toolpathJsonPath);
                 results[s] = new ExportStockResultDto(
                     stock.Index, stock.JobId, ExportProtocol.FailedStatus,
                     $"export threw {ex.GetType().Name}: {ex.Message}", null,
@@ -193,7 +242,10 @@ internal static class ExportEntry
             outcome.BBoxXMin, outcome.BBoxXMax,
             outcome.BBoxYMin, outcome.BBoxYMax,
             outcome.BBoxZMin, outcome.BBoxZMax,
-            outcome.Warnings.IsDefault ? Array.Empty<string>() : outcome.Warnings.ToArray());
+            outcome.Warnings.IsDefault ? Array.Empty<string>() : outcome.Warnings.ToArray(),
+            outcome.GCodePath,
+            outcome.ToolpathJsonPath,
+            outcome.ToolpathSummary);
 
     /// <summary>
     /// File-name component safe on every Windows target: <c>[A-Za-z0-9._-]</c> only, runs of
@@ -222,6 +274,16 @@ internal static class ExportEntry
 
         string sanitized = builder.ToString().Trim('_', '.');
         return sanitized.Length == 0 ? "job" : sanitized;
+    }
+
+    private static void DeleteStockArtifactsQuietly(string stepPath, string gcodePath, string toolpathJsonPath)
+    {
+        DeleteQuietly(stepPath + ".tmp");
+        DeleteQuietly(stepPath);
+        DeleteQuietly(gcodePath + ".tmp");
+        DeleteQuietly(gcodePath);
+        DeleteQuietly(toolpathJsonPath + ".tmp");
+        DeleteQuietly(toolpathJsonPath);
     }
 
     private static void DeleteQuietly(string path)

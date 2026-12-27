@@ -14,6 +14,21 @@
                 <ResourceDictionary Source="/Argent.Desktop;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+            <Style x:Key="LaserFieldLabel" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                <Setter Property="Margin" Value="0,0,0,5" />
+            </Style>
+            <Style x:Key="LaserFieldBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                <Setter Property="Height" Value="30" />
+                <Setter Property="Padding" Value="8,4" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="BorderBrush" Value="{StaticResource HairlineStrongBrush}" />
+                <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="CaretBrush" Value="{StaticResource TextPrimaryBrush}" />
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -27,6 +42,7 @@
             <TextBlock Text="{Binding [Export.Subtitle], Source={x:Static loc:Loc.Current}}"
                        FontSize="13"
                        Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
                        Margin="0,4,0,22" />
 
             <Border Background="{StaticResource PanelBrush}"
@@ -64,21 +80,190 @@
                                 Style="{StaticResource SecondaryButton}" />
                     </Grid>
 
-                    <TextBlock Text="{Binding [Export.CamFrame], Source={x:Static loc:Loc.Current}}"
-                               FontSize="13"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               Margin="0,14,0,0" />
-                    <ComboBox ItemsSource="{Binding FrameConventionOptions}"
-                              DisplayMemberPath="DisplayName"
-                              SelectedValuePath="Key"
-                              SelectedValue="{Binding SelectedFrameConvention}"
-                              HorizontalAlignment="Left"
-                              Width="320"
-                              Height="32"
-                              Margin="0,6,0,0"
-                              Foreground="{StaticResource TextPrimaryBrush}"
-                              Background="{StaticResource PanelBrush}"
-                              BorderBrush="{StaticResource HairlineStrongBrush}" />
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="{Binding [Export.Format], Source={x:Static loc:Loc.Current}}"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox Tag="export-format-selector"
+                                      ItemsSource="{Binding ExportFormatOptions}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Key"
+                                      SelectedValue="{Binding SelectedExportFormat}"
+                                      Height="32"
+                                      Margin="0,6,0,0"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      Background="{StaticResource PanelBrush}"
+                                      BorderBrush="{StaticResource HairlineStrongBrush}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{Binding [Export.CamFrame], Source={x:Static loc:Loc.Current}}"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox ItemsSource="{Binding FrameConventionOptions}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Key"
+                                      SelectedValue="{Binding SelectedFrameConvention}"
+                                      Height="32"
+                                      Margin="0,6,0,0"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      Background="{StaticResource PanelBrush}"
+                                      BorderBrush="{StaticResource HairlineStrongBrush}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Collapsible Laser G-Code configuration panel: visible when format includes G-Code. -->
+                    <Border Tag="laser-settings-panel"
+                            Background="{StaticResource PanelSunkenBrush}"
+                            BorderBrush="{StaticResource HairlineBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="16,14"
+                            Margin="0,16,0,0"
+                            Visibility="{Binding IsLaserSettingsVisible, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding [Export.LaserSettings], Source={x:Static loc:Loc.Current}}"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding [Export.LaserSettingsHint], Source={x:Static loc:Loc.Current}}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,12" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding [Export.PostProcessor], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <ComboBox Tag="laser-post-selector"
+                                              ItemsSource="{Binding PostProcessorOptions}"
+                                              DisplayMemberPath="DisplayName"
+                                              SelectedValuePath="Key"
+                                              SelectedValue="{Binding SelectedPostProcessor}"
+                                              Height="30"
+                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                              Background="{StaticResource PanelBrush}"
+                                              BorderBrush="{StaticResource HairlineStrongBrush}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding [Export.Kinematics], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <ComboBox Tag="laser-kinematics-selector"
+                                              ItemsSource="{Binding KinematicsOptions}"
+                                              DisplayMemberPath="DisplayName"
+                                              SelectedValuePath="Key"
+                                              SelectedValue="{Binding SelectedKinematics}"
+                                              Height="30"
+                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                              Background="{StaticResource PanelBrush}"
+                                              BorderBrush="{StaticResource HairlineStrongBrush}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="{Binding [Export.RotaryAxis], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <ComboBox Tag="laser-rotary-selector"
+                                              ItemsSource="{Binding RotaryAxisOptions}"
+                                              DisplayMemberPath="DisplayName"
+                                              SelectedValuePath="Key"
+                                              SelectedValue="{Binding SelectedRotaryAxis}"
+                                              Height="30"
+                                              Foreground="{StaticResource TextPrimaryBrush}"
+                                              Background="{StaticResource PanelBrush}"
+                                              BorderBrush="{StaticResource HairlineStrongBrush}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,10">
+                                    <TextBlock Text="{Binding [Export.FeedRate], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <TextBox Text="{Binding FeedRateText, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource LaserFieldBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,12,10">
+                                    <TextBlock Text="{Binding [Export.LeadIn], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <TextBox Text="{Binding LeadInLengthText, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource LaserFieldBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,10">
+                                    <TextBlock Text="{Binding [Export.LeadOut], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <TextBox Text="{Binding LeadOutLengthText, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource LaserFieldBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding [Export.PierceDelay], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <TextBox Text="{Binding PierceDelayText, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource LaserFieldBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding [Export.SafeZ], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <TextBox Text="{Binding ZSafeText, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource LaserFieldBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="1" Grid.Column="2">
+                                    <TextBlock Text="{Binding [Export.MaxBevelAngle], Source={x:Static loc:Loc.Current}}"
+                                               Style="{StaticResource LaserFieldLabel}" />
+                                    <TextBox Text="{Binding MaxBevelAngleText, UpdateSourceTrigger=PropertyChanged}"
+                                             IsEnabled="{Binding IsFiveAxisSelected}"
+                                             ToolTip="{Binding [Export.MaxBevelAngleTooltip], Source={x:Static loc:Loc.Current}}"
+                                             Style="{StaticResource LaserFieldBox}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <CheckBox Content="{Binding [Export.EmitToolpathJson], Source={x:Static loc:Loc.Current}}"
+                                      ToolTip="{Binding [Export.EmitToolpathJsonTooltip], Source={x:Static loc:Loc.Current}}"
+                                      IsChecked="{Binding EmitToolpathJson}"
+                                      Foreground="{StaticResource TextPrimaryBrush}"
+                                      Margin="0,12,0,0" />
+
+                            <Border Background="{StaticResource WarningSurfaceBrush}"
+                                    BorderBrush="{StaticResource WarningBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="10,6"
+                                    Margin="0,10,0,0"
+                                    Visibility="{Binding HasLaserValidationError, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="{Binding LaserValidationError}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource WarningTextBrush}"
+                                           TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
 
                     <StackPanel Margin="0,16,0,0"
                                 Visibility="{Binding HasSelectableStocks, Converter={StaticResource BoolToVisibility}}">
@@ -137,7 +322,7 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-                        <Button Content="{Binding [Export.ExportStepFiles], Source={x:Static loc:Loc.Current}}"
+                        <Button Content="{Binding ExportButtonLabel}"
                                 Command="{Binding ExportCommand}"
                                 Style="{StaticResource PrimaryButton}"
                                 Padding="22,8" />
@@ -248,6 +433,26 @@
                                                Foreground="{StaticResource TextMutedBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,3,0,0" />
+                                    <TextBlock Tag="stock-metrics"
+                                               Text="{Binding MetricsSummary}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0"
+                                               Visibility="{Binding HasMetrics, Converter={StaticResource BoolToVisibility}}" />
+                                    <Border Tag="stock-warnings"
+                                            Background="{StaticResource WarningSurfaceBrush}"
+                                            BorderBrush="{StaticResource WarningBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,4"
+                                            Margin="0,6,0,0"
+                                            Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="{Binding WarningsSummary}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource WarningTextBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </Border>
                                 </StackPanel>
                             </Grid>
                         </Border>

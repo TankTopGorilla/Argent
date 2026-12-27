@@ -31,7 +31,7 @@ public sealed record PlanJob(string Id, ImmutableArray<PlanStock> Stocks);
 /// <summary>One stock bar and its ordered placements.</summary>
 public sealed record PlanStock(int Index, ImmutableArray<PlanPlacement> Placements, double StockLengthMm = 0);
 
-/// <summary>One placed instance: what it is, where it starts, how long the plan says it is, whether it is flipped 180°, any shared-cut profile advance, and any axial roll angle.</summary>
+/// <summary>One placed instance: what it is, where it starts, how long the plan says it is, whether it is flipped 180°, any shared-cut profile advance, any axial roll angle, tail-piece flag, and optional verified left common-cut partner.</summary>
 public sealed record PlanPlacement(
     string InstanceId,
     string DefinitionId,
@@ -40,7 +40,8 @@ public sealed record PlanPlacement(
     bool IsReversed = false,
     double ProfileAdvanceMm = 0,
     double RollDegrees = 0,
-    bool IsTailPiece = false);
+    bool IsTailPiece = false,
+    string? CommonCutPartnerId = null);
 
 /// <summary>
 /// Reads the <c>plan.json</c> written by <see cref="ReportWriter"/> into <see cref="ExportPlan"/>.
@@ -337,13 +338,23 @@ public static class PlanDocument
         }
 
         // Clamp non-shared-cut ProfileAdvanceMm to 0 so downstream export never grants overlap
-        // clearance to a boundary that does not actually share a cut.
+        // clearance to a boundary that does not actually share a cut, and attach the verified
+        // left-neighbor common-cut partner id only on shared boundaries (i > 0).
         var sanitized = ImmutableArray.CreateBuilder<PlanPlacement>(ordered.Length);
         for (int i = 0; i < ordered.Length; i++)
         {
             PlanPlacement placement = ordered[i].Placement;
-            if ((i == 0 || ordered[i].CommonCutPartnerId is null) && placement.ProfileAdvanceMm != 0)
-                placement = placement with { ProfileAdvanceMm = 0 };
+            string? verifiedPartnerId = i > 0 ? ordered[i].CommonCutPartnerId : null;
+            if (verifiedPartnerId is null)
+            {
+                if (placement.ProfileAdvanceMm != 0 || placement.CommonCutPartnerId is not null)
+                    placement = placement with { ProfileAdvanceMm = 0, CommonCutPartnerId = null };
+            }
+            else if (!string.Equals(placement.CommonCutPartnerId, verifiedPartnerId, StringComparison.Ordinal))
+            {
+                placement = placement with { CommonCutPartnerId = verifiedPartnerId };
+            }
+
             sanitized.Add(placement);
         }
 

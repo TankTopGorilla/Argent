@@ -10,6 +10,7 @@ using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Desktop.Tests;
 
+[Collection("WpfSta")]
 public sealed class ShellViewModelTests : IDisposable
 {
     private readonly string _directory =
@@ -409,6 +410,7 @@ public sealed class ShellViewModelTests : IDisposable
         int exportCalls = 0;
         string? exportedDir = null;
         var navigatedToExport = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exportCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var shell = new ShellViewModel(
             () => null,
@@ -439,17 +441,27 @@ public sealed class ShellViewModelTests : IDisposable
 
         shell.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Export)
+            if (args.PropertyName == nameof(ShellViewModel.Export))
+            {
+                ExportViewModel createdExport = shell.Export;
+                createdExport.Exported += (_, _) => exportCompleted.TrySetResult(true);
+            }
+            else if (args.PropertyName == nameof(ShellViewModel.Current) && shell.Current == shell.Export)
             {
                 navigatedToExport.TrySetResult(true);
+                if (shell.Export.HasStocks && !shell.Export.IsExporting)
+                {
+                    exportCompleted.TrySetResult(true);
+                }
             }
         };
 
         Assert.True(shell.Setup.RunAndExportCommand.CanExecute(null));
         shell.Setup.RunAndExportCommand.Execute(null);
 
-        Task finished = await Task.WhenAny(navigatedToExport.Task, Task.Delay(TimeSpan.FromSeconds(5)));
-        Assert.Same(navigatedToExport.Task, finished);
+        Task allDone = Task.WhenAll(navigatedToExport.Task, exportCompleted.Task);
+        Task finished = await Task.WhenAny(allDone, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(allDone, finished);
         Assert.Equal(1, runCalls);
         Assert.Equal(1, exportCalls);
         Assert.Equal(outDir, exportedDir);
@@ -759,7 +771,8 @@ public sealed class ShellViewModelTests : IDisposable
     {
         string settingsPath = Path.Combine(_directory, "settings-phase4.json");
         string outDir = Path.Combine(_directory, "out-phase4");
-        var exportGate = new TaskCompletionSource<ExportRunResult>();
+        var exportGate = new TaskCompletionSource<ExportRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exportEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         object? screenDuringExport = null;
 
         ShellViewModel? shellRef = null;
@@ -769,6 +782,7 @@ public sealed class ShellViewModelTests : IDisposable
             exportRun: async (_, _) =>
             {
                 screenDuringExport = shellRef?.Current;
+                exportEntered.TrySetResult(true);
                 return await exportGate.Task;
             },
             settingsPath: settingsPath);
@@ -783,7 +797,7 @@ public sealed class ShellViewModelTests : IDisposable
 
         // StartRunAndExportAsync navigates to Export BEFORE awaiting ExportAsync and disables nav while exporting.
         Task runAndExport = shell.StartRunAndExportAsync(shell.Setup.BuildOptions());
-        await Task.Delay(50);
+        Assert.Same(exportEntered.Task, await Task.WhenAny(exportEntered.Task, Task.Delay(TimeSpan.FromSeconds(5))));
         Assert.Same(shell.Export, shell.Current);
         Assert.Same(shell.Export, screenDuringExport);
         Assert.True(shell.Export.IsExporting);

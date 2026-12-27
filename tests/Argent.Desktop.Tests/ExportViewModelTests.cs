@@ -8,6 +8,7 @@ using Argent.Recognition.Isolation.Export;
 
 namespace Argent.Desktop.Tests;
 
+[Collection("WpfSta")]
 public sealed class ExportViewModelTests
 {
     [Fact]

@@ -45,6 +45,17 @@ public static class ExportValidator
                 $"unknown frame convention '{request.FrameConvention}' (expected '{ExportProtocol.FramePlusXStart}', '{ExportProtocol.FramePlusXEnd}', or '{ExportProtocol.FramePlusZStart}')");
         }
 
+        if (!ExportProtocol.IsKnownFormat(request.Format))
+        {
+            violations.Add(
+                $"unknown export format '{request.Format}' (expected '{ExportProtocol.FormatStep}', '{ExportProtocol.FormatGCode}', or '{ExportProtocol.FormatBoth}')");
+        }
+
+        if (request.Laser is not null && !request.Laser.TryToDomain(out _, out string? laserError))
+        {
+            violations.Add($"invalid laser configuration: {laserError}");
+        }
+
         if (request.Stocks is null || request.Stocks.Length == 0)
         {
             violations.Add("request carries no stocks");
@@ -71,6 +82,18 @@ public static class ExportValidator
 
             if (!double.IsFinite(stock.StockLengthMm) || stock.StockLengthMm <= 0)
                 violations.Add($"{label}: stock length must be finite and positive (got {stock.StockLengthMm})");
+
+            if (!double.IsFinite(stock.StartGapMm) || stock.StartGapMm < 0)
+                violations.Add($"{label}: start gap must be finite and non-negative (got {stock.StartGapMm})");
+
+            if (!double.IsFinite(stock.HeadTrimMm) || stock.HeadTrimMm < 0)
+                violations.Add($"{label}: head trim must be finite and non-negative (got {stock.HeadTrimMm})");
+
+            if (!double.IsFinite(stock.KerfMm) || stock.KerfMm < 0)
+                violations.Add($"{label}: kerf must be finite and non-negative (got {stock.KerfMm})");
+
+            if (!double.IsFinite(stock.RightClampDeadzoneMm) || stock.RightClampDeadzoneMm < 0)
+                violations.Add($"{label}: right clamp deadzone must be finite and non-negative (got {stock.RightClampDeadzoneMm})");
 
             if (stock.Items is null || stock.Items.Length == 0)
             {
@@ -234,7 +257,7 @@ public static class ExportValidator
 
             if (string.Equals(result.Status, ExportProtocol.WrittenStatus, StringComparison.Ordinal))
             {
-                ValidateWrittenResult(result, stock, request.OutputDirectory, writtenPaths, label, violations);
+                ValidateWrittenResult(request, result, stock, request.OutputDirectory, writtenPaths, label, violations);
             }
             else if (string.Equals(result.Status, ExportProtocol.FailedStatus, StringComparison.Ordinal))
             {
@@ -266,6 +289,7 @@ public static class ExportValidator
     /// a sanity gate — the solid-level proof is the worker's post-write re-read (F5).
     /// </summary>
     private static void ValidateWrittenResult(
+        ExportRequest request,
         ExportStockResultDto result,
         ExportStockDto stock,
         string outputDirectory,
@@ -273,27 +297,40 @@ public static class ExportValidator
         string label,
         ImmutableArray<string>.Builder violations)
     {
-        if (string.IsNullOrWhiteSpace(result.Path))
+        bool includesStep = ExportProtocol.IncludesStep(request.Format);
+        bool includesGCode = ExportProtocol.IncludesGCode(request.Format);
+        bool emitToolpathJson = includesGCode && (request.Laser?.EmitToolpathJson ?? true);
+
+        if (includesStep)
         {
-            violations.Add($"{label}: a written stock must carry its file path");
+            ValidateWrittenFile(result.Path, "file", outputDirectory, writtenPaths, label, violations);
         }
-        else if (!IsInsideDirectory(outputDirectory, result.Path))
+        else if (!string.IsNullOrWhiteSpace(result.Path))
         {
-            violations.Add($"{label}: file '{result.Path}' is outside the requested output directory");
+            ValidateWrittenFile(result.Path, "file", outputDirectory, writtenPaths, label, violations);
+        }
+
+        if (includesGCode)
+        {
+            ValidateWrittenFile(result.GCodePath, "G-code file", outputDirectory, writtenPaths, label, violations);
+
+            if (emitToolpathJson)
+            {
+                ValidateWrittenFile(result.ToolpathJsonPath, "toolpath JSON file", outputDirectory, writtenPaths, label, violations);
+            }
+            else if (!string.IsNullOrWhiteSpace(result.ToolpathJsonPath))
+            {
+                ValidateWrittenFile(result.ToolpathJsonPath, "toolpath JSON file", outputDirectory, writtenPaths, label, violations);
+            }
+
+            ValidateToolpathSummary(result.ToolpathSummary, label, violations);
         }
         else
         {
-            if (!writtenPaths.Add(result.Path))
-                violations.Add($"{label}: file '{result.Path}' was already reported written by another stock");
-
-            if (!File.Exists(result.Path))
-            {
-                violations.Add($"{label}: claimed file '{result.Path}' does not exist on disk");
-            }
-            else if (FileLength(result.Path) is not > 0)
-            {
-                violations.Add($"{label}: claimed file '{result.Path}' is empty or unreadable");
-            }
+            if (!string.IsNullOrWhiteSpace(result.GCodePath))
+                ValidateWrittenFile(result.GCodePath, "G-code file", outputDirectory, writtenPaths, label, violations);
+            if (!string.IsNullOrWhiteSpace(result.ToolpathJsonPath))
+                ValidateWrittenFile(result.ToolpathJsonPath, "toolpath JSON file", outputDirectory, writtenPaths, label, violations);
         }
 
         int expectedItems = stock.Items.Length;
@@ -322,6 +359,73 @@ public static class ExportValidator
 
         if (result.Warnings is null)
             violations.Add($"{label}: warnings array is null");
+    }
+
+    private static void ValidateWrittenFile(
+        string? filePath,
+        string kindLabel,
+        string outputDirectory,
+        HashSet<string> writtenPaths,
+        string label,
+        ImmutableArray<string>.Builder violations)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            violations.Add($"{label}: a written stock must carry its {kindLabel} path");
+            return;
+        }
+
+        if (!Path.IsPathFullyQualified(filePath) || !IsInsideDirectory(outputDirectory, filePath))
+        {
+            violations.Add($"{label}: {kindLabel} '{filePath}' is outside the requested output directory");
+            return;
+        }
+
+        string normalizedPath = Path.GetFullPath(filePath);
+        if (!writtenPaths.Add(normalizedPath))
+            violations.Add($"{label}: {kindLabel} '{filePath}' was already reported written by another stock");
+
+        if (!File.Exists(filePath))
+        {
+            violations.Add($"{label}: claimed {kindLabel} '{filePath}' does not exist on disk");
+        }
+        else if (FileLength(filePath) is not > 0)
+        {
+            violations.Add($"{label}: claimed {kindLabel} '{filePath}' is empty or unreadable");
+        }
+    }
+
+    private static void ValidateToolpathSummary(
+        ExportToolpathSummaryDto? summary,
+        string label,
+        ImmutableArray<string>.Builder violations)
+    {
+        if (summary is null)
+        {
+            violations.Add($"{label}: G-code export must carry a non-null ToolpathSummary");
+            return;
+        }
+
+        if (summary.ContourCount < 1)
+            violations.Add($"{label}: ToolpathSummary.ContourCount must be >= 1 (got {summary.ContourCount})");
+        if (summary.PierceCount < 1)
+            violations.Add($"{label}: ToolpathSummary.PierceCount must be >= 1 (got {summary.PierceCount})");
+        if (!double.IsFinite(summary.CutLengthMm) || summary.CutLengthMm < 0)
+            violations.Add($"{label}: ToolpathSummary.CutLengthMm must be finite and non-negative");
+        if (!double.IsFinite(summary.RapidLengthMm) || summary.RapidLengthMm < 0)
+            violations.Add($"{label}: ToolpathSummary.RapidLengthMm must be finite and non-negative");
+        if (!double.IsFinite(summary.EstimatedTimeSec) || summary.EstimatedTimeSec < 0)
+            violations.Add($"{label}: ToolpathSummary.EstimatedTimeSec must be finite and non-negative");
+        if (summary.CommonCutSavedCount < 0)
+            violations.Add($"{label}: ToolpathSummary.CommonCutSavedCount must be non-negative");
+        if (!double.IsFinite(summary.MaxBevelAngleDeg) || summary.MaxBevelAngleDeg < 0)
+            violations.Add($"{label}: ToolpathSummary.MaxBevelAngleDeg must be finite and non-negative");
+        if (string.IsNullOrWhiteSpace(summary.PostProcessor))
+            violations.Add($"{label}: ToolpathSummary.PostProcessor is empty");
+        if (string.IsNullOrWhiteSpace(summary.Kinematics))
+            violations.Add($"{label}: ToolpathSummary.Kinematics is empty");
+        if (string.IsNullOrWhiteSpace(summary.RotaryAxis))
+            violations.Add($"{label}: ToolpathSummary.RotaryAxis is empty");
     }
 
     private static void ValidateOutputDirectory(string? directory, ImmutableArray<string>.Builder violations)
