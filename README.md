@@ -27,7 +27,7 @@
   </p>
 
   <p>
-    <a href="#download-windows-x64"><strong>Download v0.8.0</strong></a>
+    <a href="#download-windows-x64"><strong>Download v0.8.1</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="#ui-showcase">UI Showcase</a>
     &nbsp;&middot;&nbsp;
@@ -61,7 +61,7 @@ Argent reads **STEP** and **IGES** CAD files directly inside an isolated **Open 
 > [!TIP]
 > **100% offline &amp; portable.** No CAD software, license server, cloud account, or internet connection required. Includes live **English / Turkish** UI switching.
 
-1. Download **`Argent-v0.8.0-win-x64.zip`** from **[GitHub Releases (`v0.8.0`)](https://github.com/TankTopGorilla/Argent/releases/latest)**.
+1. Download **`Argent-v0.8.1-win-x64.zip`** from **[GitHub Releases (`v0.8.1`)](https://github.com/TankTopGorilla/Argent/releases/latest)**.
 2. Extract to any folder.
 3. Run **`Argent.Desktop.exe`**.
 
