@@ -217,7 +217,10 @@ public class MiterCommonCutTests
         Assert.False(nonParallel.CanMate);
         Assert.True(nonParallel.FlatnessErrorMm > 0.5);
 
-        // End-to-end in Nester: 45 deg and 30 deg parts keep full gap + kerf separation.
+        // End-to-end in Nester: 45 deg and 30 deg parts never share a cut. They keep TWO separate cuts at
+        // the exact gap + kerf clearance on top of the real end-profile advance, so the angled ends
+        // interlock (tuck) instead of being clamped to a square-face 505 mm station.
+        // (Previously asserted 505 mm: non-shared boundaries clamped a negative reqAdv to 0.)
         ImportedPartDefinition a = MiterTube("A", 500, new SquareEndCut(), new SimpleEndCut(45.0), EndProfile.Constant, right45);
         ImportedPartDefinition b = MiterTube("B", 400, new SimpleEndCut(30.0), new SquareEndCut(), left30, EndProfile.Constant);
         Job job = CreateTubeJob(new[] { new PartRequest(a, 1), new PartRequest(b, 1) }, kerfMm: 2.0, interPartGapMm: 3.0);
@@ -225,9 +228,18 @@ public class MiterCommonCutTests
         NestOutcome outcome = Nester.Nest(job, new NestingOptions { Strategy = NestStrategy.FirstFitDecreasing });
         Assert.True(outcome.IsSuccess);
         StockResult stock = Assert.Single(outcome.Result!.Stocks);
-        Assert.Null(stock.Placements[1].CommonCut);
-        Assert.False(stock.Placements[1].IsReversed);
-        Assert.Equal(505.0, stock.Placements[1].StartXMm, 6);
+        Placement[] ordered = stock.Placements.OrderBy(p => p.StartXMm).ToArray();
+        Assert.Null(ordered[1].CommonCut);
+        ImportedPartDefinition first = ordered[0].InstanceId.Value.StartsWith("A", StringComparison.Ordinal) ? a : b;
+        ImportedPartDefinition second = ReferenceEquals(first, a) ? b : a;
+        (_, _, _, EndProfile prevRight) = EndProfileMath.TransformEnds(
+            first.LeftEnd, first.RightEnd, first.LeftProfile, first.RightProfile, ordered[0].IsReversed, ordered[0].RollDegrees);
+        (_, _, EndProfile currLeft, _) = EndProfileMath.TransformEnds(
+            second.LeftEnd, second.RightEnd, second.LeftProfile, second.RightProfile, ordered[1].IsReversed, ordered[1].RollDegrees);
+        double reqAdv = EndProfileMath.RequiredProfileAdvance(prevRight, currLeft);
+        Assert.True(reqAdv < 0);
+        Assert.Equal(ordered[0].StartXMm + first.LengthMm!.Value + reqAdv + 5.0, ordered[1].StartXMm, 6);
+        Assert.True(ordered[1].StartXMm < 505.0);
         Assert.Empty(NestPlanValidator.Validate(job, outcome.Result));
     }
 

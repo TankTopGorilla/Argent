@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using System.Windows.Media;
 using Argent.Application;
+using Argent.Desktop.Localization;
 using Argent.Desktop.Themes;
 
 namespace Argent.Desktop.Controls;
@@ -26,8 +28,26 @@ public sealed record StockBarItem(
     Brush Fill,
     Brush? Stroke,
     string Label,
-    bool IsTailPiece = false)
+    bool IsTailPiece = false,
+    double OverlapX = 0,
+    double OverlapWidth = 0,
+    double OverlapMm = 0)
 {
+    /// <summary>Narrowest drawn overlap band (bar units), so a sub-pixel tuck still reads.</summary>
+    private const double MinOverlapDrawWidth = 1.5;
+
+    /// <summary>True when this placement's millimetre span starts inside its left neighbour's.</summary>
+    public bool HasOverlapBefore => OverlapWidth > 0;
+
+    /// <summary>
+    /// A separately cut profile interlock ("tuck"): the span overlaps the left neighbour but the
+    /// boundary is NOT a shared cut, so it gets the interlock band and never the shared-cut mark.
+    /// </summary>
+    public bool IsInterlock => HasOverlapBefore && !SharedCutBefore;
+
+    /// <summary>The drawn width of the interlock band, floored so a thin tuck stays visible.</summary>
+    public double OverlapDrawWidth => Math.Max(MinOverlapDrawWidth, OverlapWidth);
+
     /// <summary>Where one part ends and the next begins, drawn on the part fill itself.</summary>
     private static readonly Brush SharedCutStroke = Palette.Brush("NestedSeamBrush");
 
@@ -54,13 +74,17 @@ public sealed record StockBarItem(
     {
         ArgumentNullException.ThrowIfNull(segments);
 
-        var items = ImmutableArray.CreateBuilder<StockBarItem>();
-        int index = 0;
-        foreach (StockBarSegment segment in segments)
+        StockBarSegment[] source = segments.ToArray();
+        double[] overlapMm = OverlapMillimetres(source);
+
+        var items = ImmutableArray.CreateBuilder<StockBarItem>(source.Length);
+        for (int index = 0; index < source.Length; index++)
         {
+            StockBarSegment segment = source[index];
+            bool hasOverlap = double.IsFinite(segment.OverlapWidth) && segment.OverlapWidth > 0;
             items.Add(new StockBarItem(
-                segment.X,
-                segment.Width,
+                Finite(segment.X, 0),
+                Finite(segment.Width, 2),
                 segment.InstanceId,
                 segment.StartMm,
                 segment.LengthMm,
@@ -68,21 +92,62 @@ public sealed record StockBarItem(
                 ShowLeftSeparator: index > 0,
                 segment.IsTailPiece ? TailPartFill : PartFill,
                 segment.SharedCutBefore ? SharedCutStroke : null,
-                FormatLabel(segment),
-                segment.IsTailPiece));
-            index++;
+                FormatLabel(segment, overlapMm[index]),
+                segment.IsTailPiece,
+                OverlapX: hasOverlap ? Finite(segment.OverlapX, 0) : 0,
+                OverlapWidth: hasOverlap ? segment.OverlapWidth : 0,
+                OverlapMm: hasOverlap ? overlapMm[index] : 0));
         }
 
         return items.ToImmutable();
     }
 
     /// <summary>The tooltip: instance id, planned length, and its start–end stations.</summary>
-    public static string FormatLabel(StockBarSegment segment)
+    public static string FormatLabel(StockBarSegment segment) => FormatLabel(segment, overlapMm: 0);
+
+    /// <summary>
+    /// The tooltip, plus the interlock note for a separately cut tuck. The stations quoted are the
+    /// TRUE millimetre span (never the clamped drawing), so an overlapping part reads honestly.
+    /// </summary>
+    public static string FormatLabel(StockBarSegment segment, double overlapMm)
     {
         string core = FormattableString.Invariant(
             $"{segment.InstanceId} · {segment.LengthMm:0.#} mm · {segment.StartMm:0.#}–{segment.StartMm + segment.LengthMm:0.#} mm");
+        if (segment.HasOverlapBefore && !segment.SharedCutBefore && double.IsFinite(overlapMm) && overlapMm > 0)
+        {
+            string overlapText = overlapMm.ToString("0.##", CultureInfo.InvariantCulture);
+            core += " · " + string.Format(CultureInfo.InvariantCulture, Loc.Current["StockBar.InterlockTooltip"], overlapText);
+        }
+
         return segment.IsTailPiece
-            ? core + " · TAIL · KEEP IN CHUCK (raw 90° rear end)"
+            ? core + " · " + Loc.Current["StockBar.TailPieceTooltip"]
             : core;
     }
+
+    /// <summary>How far each span reaches back into the furthest-reaching earlier span (mm, in start order).</summary>
+    private static double[] OverlapMillimetres(StockBarSegment[] segments)
+    {
+        var result = new double[segments.Length];
+        int[] order = Enumerable.Range(0, segments.Length)
+            .OrderBy(i => segments[i].StartMm)
+            .ThenBy(i => i)
+            .ToArray();
+
+        double previousEnd = double.NegativeInfinity;
+        foreach (int i in order)
+        {
+            StockBarSegment s = segments[i];
+            double end = s.StartMm + s.LengthMm;
+            if (double.IsFinite(previousEnd) && double.IsFinite(s.StartMm) && double.IsFinite(end))
+                result[i] = Math.Max(0, Math.Min(previousEnd, end) - s.StartMm);
+            if (double.IsFinite(end))
+                previousEnd = Math.Max(previousEnd, end);
+        }
+
+        return result;
+    }
+
+    private static double Finite(double value, double fallback) =>
+        double.IsFinite(value) ? Math.Max(0, value) : fallback;
+
 }

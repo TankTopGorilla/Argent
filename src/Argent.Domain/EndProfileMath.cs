@@ -44,6 +44,22 @@ public readonly record struct MiterMatingSearchResult(
     PartAxialOrientation RightOrientation);
 
 /// <summary>
+/// Verdict of searching legal orientations of the right-hand part of a NON-shared boundary for the
+/// tightest profile interlock ("tuck"): the orientation that minimizes
+/// <see cref="EndProfileMath.RequiredProfileAdvance"/> so the right part's ears enter the left
+/// part's troughs. The two ends keep two separate cuts; the boundary separation is
+/// <c>ProfileAdvanceMm + InterPartGap + Kerf</c>, which may be negative.
+/// </summary>
+public readonly record struct ProfileInterlockResult(
+    bool Found,
+    PartAxialOrientation RightOrientation,
+    double ProfileAdvanceMm)
+{
+    /// <summary>Axial length recovered by the tuck versus a square-face separation (mm, >= 0).</summary>
+    public double RecoveredMm => Found ? Math.Max(0, -ProfileAdvanceMm) : 0;
+}
+
+/// <summary>
 /// The pure arithmetic of <see cref="EndProfile"/>: what one profile costs against another,
 /// and what a profile costs against a square stock end. No CAD, no bounding boxes — every
 /// term is derived from the material offsets themselves.
@@ -99,6 +115,13 @@ public static class EndProfileMath
             list.Add(new(true, deg));
         return list.ToArray();
     }
+    /// <summary>
+    /// Shop-floor effort tie-break window for profile interlocks (mm): two orientations whose
+    /// recovered tuck lengths differ by less than this are treated as equal, and the one with the
+    /// lower <see cref="PartAxialOrientation.EffortPenalty"/> (fewer flips / rolls) wins.
+    /// </summary>
+    public const double InterlockEffortEpsilonMm = 0.05;
+
     /// <summary>Maximum allowed angle difference between two mating miter ends (degrees).</summary>
     public const double MiterAngleToleranceDeg = 0.5;
 
@@ -291,7 +314,8 @@ public static class EndProfileMath
         }
 
         double axialKerf = kerfMm / cosAngle;
-        return new MiterMatingResult(true, maxD, axialKerf, flatness);
+        double advance = maxD > 0 && maxD < ResolutionMm ? 0 : maxD;
+        return new MiterMatingResult(true, advance, axialKerf, flatness);
     }
 
     /// <summary>
@@ -597,6 +621,159 @@ public static class EndProfileMath
             candidateRightOrientations,
             kerfMm,
             TryCheckSharedCutMating);
+
+    /// <summary>
+    /// Searches <paramref name="candidateRightOrientations"/> for the orientation of the right-hand
+    /// part that minimizes <see cref="RequiredProfileAdvance"/> against
+    /// <paramref name="leftNeighbourEffectiveRightProfile"/> — the non-common-cut profile interlock
+    /// ("tuck"). Candidates whose advance is within <paramref name="effortEpsilonMm"/> of the best
+    /// are tie-broken by lowest <see cref="PartAxialOrientation.EffortPenalty"/>, then by the
+    /// smallest absolute roll, then by the smaller advance, then by candidate order. Candidates whose
+    /// profiles are sampled on a different θ basis are skipped. Returns <c>Found = false</c> when no
+    /// candidate can be evaluated.
+    /// </summary>
+    public static ProfileInterlockResult FindBestProfileInterlock(
+        EndProfile leftNeighbourEffectiveRightProfile,
+        EndCut rightRawLeftCut,
+        EndProfile rightRawLeftProfile,
+        EndCut rightRawRightCut,
+        EndProfile rightRawRightProfile,
+        IReadOnlyList<PartAxialOrientation> candidateRightOrientations,
+        double effortEpsilonMm = InterlockEffortEpsilonMm)
+    {
+        ArgumentNullException.ThrowIfNull(leftNeighbourEffectiveRightProfile);
+        ArgumentNullException.ThrowIfNull(rightRawLeftCut);
+        ArgumentNullException.ThrowIfNull(rightRawLeftProfile);
+        ArgumentNullException.ThrowIfNull(rightRawRightCut);
+        ArgumentNullException.ThrowIfNull(rightRawRightProfile);
+        ArgumentNullException.ThrowIfNull(candidateRightOrientations);
+        if (!double.IsFinite(effortEpsilonMm) || effortEpsilonMm < 0)
+            throw new ArgumentException("Effort epsilon must be finite and non-negative.", nameof(effortEpsilonMm));
+
+        var evaluated = new List<(PartAxialOrientation Orientation, double Advance, int Order)>(candidateRightOrientations.Count);
+        for (int k = 0; k < candidateRightOrientations.Count; k++)
+        {
+            PartAxialOrientation orientation = candidateRightOrientations[k];
+            if (!TryEvaluateInterlockAdvance(
+                    leftNeighbourEffectiveRightProfile,
+                    rightRawLeftCut, rightRawLeftProfile,
+                    rightRawRightCut, rightRawRightProfile,
+                    orientation,
+                    out double advance))
+            {
+                continue;
+            }
+
+            if (double.IsFinite(advance))
+                evaluated.Add((orientation, advance, k));
+        }
+
+        if (evaluated.Count == 0)
+            return new ProfileInterlockResult(false, PartAxialOrientation.Identity, 0);
+
+        double bestAdvance = evaluated.Min(e => e.Advance);
+        (PartAxialOrientation Orientation, double Advance, int Order) winner = evaluated
+            .Where(e => e.Advance <= bestAdvance + effortEpsilonMm)
+            .OrderBy(e => e.Orientation.EffortPenalty)
+            .ThenBy(e => RollMagnitude(e.Orientation))
+            .ThenBy(e => e.Advance)
+            .ThenBy(e => e.Order)
+            .First();
+
+        return new ProfileInterlockResult(true, winner.Orientation, winner.Advance);
+    }
+
+    private static bool TryEvaluateInterlockAdvance(
+        EndProfile leftNeighbourEffectiveRightProfile,
+        EndCut rightRawLeftCut,
+        EndProfile rightRawLeftProfile,
+        EndCut rightRawRightCut,
+        EndProfile rightRawRightProfile,
+        PartAxialOrientation orientation,
+        out double advance)
+    {
+        EndProfile facingRaw = orientation.IsReversed ? rightRawRightProfile : rightRawLeftProfile;
+        double normRoll = orientation.NormalizedRollDegrees;
+        double roundedRoll = Math.Round(normRoll);
+        bool isIntegerRoll = Math.Abs(normRoll - roundedRoll) <= 1e-9;
+
+        if (leftNeighbourEffectiveRightProfile.IsConstant && facingRaw.IsConstant)
+        {
+            advance = 0;
+            return true;
+        }
+
+        if (facingRaw.IsConstant)
+        {
+            advance = leftNeighbourEffectiveRightProfile.Max;
+            return true;
+        }
+
+        if (leftNeighbourEffectiveRightProfile.IsConstant && isIntegerRoll && facingRaw.Count == ExpectedProfileSamples)
+        {
+            advance = orientation.IsReversed ? facingRaw.Max : -facingRaw.Min;
+            return true;
+        }
+
+        // Fast zero-allocation exact cyclic evaluation for integer-degree 360-sample profiles.
+        if (isIntegerRoll
+            && leftNeighbourEffectiveRightProfile.Count == ExpectedProfileSamples
+            && facingRaw.Count == ExpectedProfileSamples)
+        {
+            int shift = ((int)roundedRoll) % ExpectedProfileSamples;
+            const int count = ExpectedProfileSamples;
+            const int half = count / 2;
+            double maxDiff = double.NegativeInfinity;
+
+            if (!orientation.IsReversed)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int src = i - shift;
+                    if (src < 0) src += count;
+                    double diff = leftNeighbourEffectiveRightProfile.At(i) - facingRaw.At(src);
+                    if (diff > maxDiff) maxDiff = diff;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int src = half - i - shift;
+                    while (src < 0) src += count;
+                    while (src >= count) src -= count;
+                    double diff = leftNeighbourEffectiveRightProfile.At(i) + facingRaw.At(src);
+                    if (diff > maxDiff) maxDiff = diff;
+                }
+            }
+
+            advance = maxDiff > 0 && maxDiff < ResolutionMm ? 0 : maxDiff;
+            return true;
+        }
+
+        (_, _, EndProfile effLeftProfile, _) = TransformEnds(
+            rightRawLeftCut, rightRawRightCut,
+            rightRawLeftProfile, rightRawRightProfile,
+            orientation.IsReversed, orientation.RollDegrees);
+
+        try
+        {
+            advance = RequiredProfileAdvance(leftNeighbourEffectiveRightProfile, effLeftProfile);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            advance = 0;
+            return false;
+        }
+    }
+
+    /// <summary>Absolute axial roll in [0, 180] degrees (0 = no roll).</summary>
+    internal static double RollMagnitude(PartAxialOrientation orientation)
+    {
+        double n = orientation.NormalizedRollDegrees;
+        return Math.Min(n, 360.0 - n);
+    }
 
     private static MiterMatingSearchResult FindBestMating(
         EndCut leftNeighbourEffectiveRightCut,

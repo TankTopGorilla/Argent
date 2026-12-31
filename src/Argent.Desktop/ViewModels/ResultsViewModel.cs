@@ -29,7 +29,9 @@ public sealed record PlacementLine(
     string Orientation = "",
     double RollDegrees = 0,
     bool IsTailPiece = false,
-    string TailBadge = "")
+    string TailBadge = "",
+    bool IsInterlocked = false,
+    double InterlockRecoveredMm = 0)
 {
     /// <summary>True whenever the part is flipped, rolled, or both.</summary>
     public bool HasOrientation => !string.IsNullOrEmpty(Orientation);
@@ -557,6 +559,8 @@ public sealed class ResultsViewModel : ObservableObject
 
     public bool HasTailRecovery => Result is { TotalTailPieces: > 0 };
 
+    public bool HasInterlocks => !_stocks.IsDefaultOrEmpty && _stocks.Any(s => s.Placements.Any(p => p.IsInterlocked));
+
     public string Headline => Loc.Current.Language == Loc.Turkish
         ? (Result is null
             ? "Henüz tamamlanan bir iş yok."
@@ -951,14 +955,33 @@ public sealed class ResultsViewModel : ObservableObject
 
                 bool tr = Loc.Current.Language == Loc.Turkish;
                 double used = Math.Max(0.0, rows.Sum(p => p.LengthMm + (p.ProfileAdvanceMm < 0 ? p.ProfileAdvanceMm : 0.0)));
+                int tuckCount = 0;
+                double tuckRecoveredMm = 0;
+                for (int i = 1; i < rows.Length; i++)
+                {
+                    if (IsInterlockedTuck(rows[i], i))
+                    {
+                        tuckCount++;
+                        tuckRecoveredMm += -rows[i].ProfileAdvanceMm;
+                    }
+                }
+
+                string tuckMeta = tuckCount > 0
+                    ? (tr
+                        ? string.Create(CultureInfo.InvariantCulture, $" · {tuckCount} geçme (−{tuckRecoveredMm:0.#} mm)")
+                        : string.Create(CultureInfo.InvariantCulture, $" · {tuckCount} {Plural(tuckCount, "interlock", "interlocks")} (−{tuckRecoveredMm:0.#} mm)"))
+                    : string.Empty;
+
                 string meta = tr
                     ? string.Create(CultureInfo.InvariantCulture,
                         $"{used:0.#} / {stockLengthMm:0.#} mm kullanıldı · {stock.CommonCutCount} ortak kesim") +
+                      tuckMeta +
                       (stock.HasTailPiece
                           ? string.Create(CultureInfo.InvariantCulture, $" · +{Mm(stock.RecoveredClampMm)} mm klemp kazanımı")
                           : string.Empty)
                     : string.Create(CultureInfo.InvariantCulture,
                         $"{used:0.#} / {stockLengthMm:0.#} mm used · {stock.CommonCutCount} {Plural(stock.CommonCutCount, "shared cut", "shared cuts")}") +
+                      tuckMeta +
                       (stock.HasTailPiece
                           ? string.Create(CultureInfo.InvariantCulture, $" · +{Mm(stock.RecoveredClampMm)} mm clamp reclaimed")
                           : string.Empty);
@@ -1074,12 +1097,24 @@ public sealed class ResultsViewModel : ObservableObject
     {
         bool tr = Loc.Current.Language == Loc.Turkish;
         var placements = ImmutableArray.CreateBuilder<PlacementLine>(rows.Length);
-        foreach (PlacedRow row in rows)
+        for (int i = 0; i < rows.Length; i++)
         {
+            PlacedRow row = rows[i];
+            bool isTuck = IsInterlockedTuck(row, i);
+            double recoveredMm = isTuck ? -row.ProfileAdvanceMm : 0;
+            string leftCut = FormatCut(row.LeftEnd, angleDisplayMode);
+            if (isTuck)
+            {
+                string tuckNote = tr
+                    ? string.Create(CultureInfo.InvariantCulture, $"geçme (−{recoveredMm:0.#} mm)")
+                    : string.Create(CultureInfo.InvariantCulture, $"interlock (−{recoveredMm:0.#} mm)");
+                leftCut = row.LeftEnd is null ? tuckNote : $"{leftCut} · {tuckNote}";
+            }
+
             placements.Add(new PlacementLine(
                 row.InstanceId,
                 Mm(row.LengthMm),
-                FormatCut(row.LeftEnd, angleDisplayMode),
+                leftCut,
                 row.IsTailPiece
                     ? (tr ? "Ham 90° (kesim yok — aynada)" : "Raw 90° (no cut — in chuck)")
                     : FormatCut(row.RightEnd, angleDisplayMode),
@@ -1092,11 +1127,23 @@ public sealed class ResultsViewModel : ObservableObject
                 IsTailPiece: row.IsTailPiece,
                 TailBadge: row.IsTailPiece
                     ? (tr ? "AYNADA SAĞLAM" : "KEEP IN CHUCK")
-                    : string.Empty));
+                    : string.Empty,
+                IsInterlocked: isTuck,
+                InterlockRecoveredMm: recoveredMm));
         }
 
         return placements.ToImmutable();
     }
+
+    /// <summary>
+    /// Separately cut profile interlock ("tuck"): a placement after the first whose left end nests
+    /// into its left neighbour's right end (<c>ProfileAdvanceMm &lt; 0</c>) without sharing a cut.
+    /// </summary>
+    private static bool IsInterlockedTuck(PlacedRow row, int orderedIndex) =>
+        orderedIndex > 0
+        && row.CommonCutPartnerId is null
+        && double.IsFinite(row.ProfileAdvanceMm)
+        && row.ProfileAdvanceMm < -1e-6;
 
     private static string FormatOrientation(bool isReversed, double rollDegrees)
     {

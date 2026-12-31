@@ -99,6 +99,8 @@ public sealed class Loc : ObservableObject
             ["StockBar.StartGap"] = "Start gap",
             ["StockBar.HeadTrim"] = "Head trim (+ kerf)",
             ["StockBar.RightClamp"] = "Right clamp deadzone",
+            ["StockBar.InterlockTooltip"] = "INTERLOCK (separate cuts) · overlaps previous by {0} mm",
+            ["StockBar.TailPieceTooltip"] = "TAIL · KEEP IN CHUCK (raw 90° rear end)",
 
             // Results screen
             ["Results.Title"] = "Results",
@@ -109,6 +111,7 @@ public sealed class Loc : ObservableObject
             ["Results.LegendPart"] = "part",
             ["Results.LegendWaste"] = "waste",
             ["Results.LegendSharedCut"] = "shared cut",
+            ["Results.LegendInterlock"] = "interlocked tuck",
             ["Results.LegendStartGap"] = "start gap",
             ["Results.LegendHeadTrim"] = "head trim",
             ["Results.LegendRightClamp"] = "right clamp",
@@ -349,6 +352,8 @@ public sealed class Loc : ObservableObject
             ["StockBar.StartGap"] = "Başlangıç payı",
             ["StockBar.HeadTrim"] = "Baş kesim (+ kerf)",
             ["StockBar.RightClamp"] = "Sağ mengene ölü bölgesi",
+            ["StockBar.InterlockTooltip"] = "GEÇMELİ PROFİL (ayrı kesim) · öncekiyle {0} mm iç içe",
+            ["StockBar.TailPieceTooltip"] = "KUYRUK · AYNADA SAĞLAM (ham 90° arka uç)",
 
             // Results screen
             ["Results.Title"] = "Sonuçlar",
@@ -359,6 +364,7 @@ public sealed class Loc : ObservableObject
             ["Results.LegendPart"] = "parça",
             ["Results.LegendWaste"] = "fire",
             ["Results.LegendSharedCut"] = "ortak kesim",
+            ["Results.LegendInterlock"] = "geçmeli profil",
             ["Results.LegendStartGap"] = "başlangıç payı",
             ["Results.LegendHeadTrim"] = "baş kesim",
             ["Results.LegendRightClamp"] = "sağ mengene",

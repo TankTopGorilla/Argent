@@ -138,6 +138,11 @@ public static class ExportService
                         p.StartMm,
                         p.LengthMm,
                         p.IsReversed,
+                        // The overlap the exporter may grant before this item is exactly the
+                        // verified negative profile advance, for a shared cut AND for a separately
+                        // cut interlock ("tuck"). The partner id stays null for a tuck (the plan
+                        // reader only keeps it on a verified shared boundary), so a tuck never
+                        // names a common-cut partner.
                         p.ProfileAdvanceMm < 0 ? -p.ProfileAdvanceMm : 0,
                         p.RollDegrees,
                         CommonCutPartnerId: p.CommonCutPartnerId,

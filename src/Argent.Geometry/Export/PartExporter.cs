@@ -132,6 +132,9 @@ public static class PartExporter
     /// <summary>Deviation above which the placed section extents produce a warning.</summary>
     private const double SectionWarnToleranceMm = 1.0;
 
+    /// <summary>Maximum allowed 3D OCCT boolean intersection volume (mm³) between any two placed solids on a stock.</summary>
+    private const double MaxAllowedIntersectionVolumeMm3 = 1e-3;
+
     /// <summary>
     /// Import + measure + frame + centre one placement. Never throws for geometry
     /// reasons; every failure is returned in <see cref="ExportPartOutcome.Failure"/>.
@@ -268,6 +271,23 @@ public static class PartExporter
             {
                 DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
                 return Fail(index, jobId, string.Join("; ", stationErrors), MergeWarnings(outcomes));
+            }
+
+            // ---- 3D solid intersection guard: for any pair whose 1D axial spans overlap
+            // (miter common-cut, interlock tuck, or tampered plan), prove zero 3D steel collision.
+            try
+            {
+                string? overlapFailure = Check3DOverlap(items, outcomes);
+                if (overlapFailure is not null)
+                {
+                    DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                    return Fail(index, jobId, overlapFailure, MergeWarnings(outcomes));
+                }
+            }
+            catch (NativeEnvironmentException)
+            {
+                DeleteAllArtifacts(stepTarget, gcodeTarget, jsonTarget);
+                throw;
             }
 
             Shape compound = ShapeFactory.CreateCompound(outcomes.Select(o => o.Shape!).ToArray());
@@ -1339,6 +1359,89 @@ public static class PartExporter
         new(index, jobId, null, ExportStockOutcome.Failed, reason,
             0, 0, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, warnings,
             ImmutableArray<PreviewBodyMesh>.Empty);
+
+    /// <summary>
+    /// Checks all pairs of placed solids whose 1D axial spans overlap (<c>startB &lt; endA - eps</c>)
+    /// for actual 3D solid intersection via OCCT boolean common. Runs 0 OCCT booleans on
+    /// non-overlapping square stocks and O(k) booleans only on overlapping miter/interlock/spoofed
+    /// boundaries. Fails closed to +∞ mm³ on OCCT or volume integration errors.
+    /// </summary>
+    private static string? Check3DOverlap(
+        IReadOnlyList<ExportPartInput> items,
+        IReadOnlyList<ExportPartOutcome> outcomes)
+    {
+        int count = items.Count;
+        if (count < 2) return null;
+
+        int[] order = new int[count];
+        for (int i = 0; i < count; i++) order[i] = i;
+        Array.Sort(order, (i, j) => items[i].StartMm.CompareTo(items[j].StartMm));
+
+        for (int p = 0; p < count; p++)
+        {
+            int a = order[p];
+            double endA = items[a].StartMm + outcomes[a].MeasuredLengthMm;
+
+            for (int q = p + 1; q < count; q++)
+            {
+                int b = order[q];
+                double startB = items[b].StartMm;
+                if (!(startB < endA - ExportStationCheck.EpsilonMm))
+                    break;
+
+                double volume = MeasureIntersectionVolumeMm3(outcomes[a].Shape!, outcomes[b].Shape!);
+                if (!(volume <= MaxAllowedIntersectionVolumeMm3))
+                {
+                    string volumeText = double.IsFinite(volume)
+                        ? FormattableString.Invariant($"{volume:F3} mm³")
+                        : "unmeasurable (+∞) mm³";
+                    return FormattableString.Invariant(
+                        $"3D solid intersection between {items[a].InstanceId} and {items[b].InstanceId}: {volumeText} exceeds {MaxAllowedIntersectionVolumeMm3:G} mm³");
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static double MeasureIntersectionVolumeMm3(Shape shapeA, Shape shapeB)
+    {
+        try
+        {
+            using Shape common = shapeA.Common(shapeB);
+            Shape[] solids = common.GetSubShapes(ShapeKind.Solid);
+            try
+            {
+                if (solids.Length == 0)
+                    return 0.0;
+            }
+            finally
+            {
+                foreach (Shape s in solids)
+                    s.Dispose();
+            }
+
+            double mass;
+            try
+            {
+                mass = common.InspectProperties(InspectionPropertyKind.Volume).Mass;
+            }
+            catch (OcctException)
+            {
+                mass = common.InspectAdaptiveProperties(InspectionPropertyKind.Volume, 1e-3).Properties.Mass;
+            }
+
+            return double.IsFinite(mass) ? Math.Abs(mass) : double.PositiveInfinity;
+        }
+        catch (NativeEnvironmentException)
+        {
+            throw;
+        }
+        catch (OcctException)
+        {
+            return double.PositiveInfinity;
+        }
+    }
 
 
     /// <summary>

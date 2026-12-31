@@ -99,6 +99,36 @@
         </ItemsControl.ItemTemplate>
         </ItemsControl>
 
+        <!-- Interlock (tuck) bands: the TRUE millimetre overlap of a separately cut pair, drawn over
+             the clamped part rects so neither part paints over the other, and the reader still sees
+             where (and how far) the ends nest. Never a cut mark. -->
+        <ItemsControl ItemsSource="{Binding Interlocks, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      IsHitTestVisible="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Canvas Height="46" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemContainerStyle>
+                <Style TargetType="ContentPresenter">
+                    <Setter Property="Canvas.Left" Value="{Binding OverlapX}" />
+                    <Setter Property="Canvas.Top" Value="11" />
+                </Style>
+            </ItemsControl.ItemContainerStyle>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Rectangle Width="{Binding OverlapDrawWidth}"
+                               Height="24"
+                               Fill="{StaticResource InterlockOverlapBrush}"
+                               Opacity="0.82"
+                               Stroke="{StaticResource InterlockOverlapBorderBrush}"
+                               StrokeThickness="0.75"
+                               StrokeDashArray="2,1"
+                               Tag="interlock-overlap" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
         <!-- Highlight overlay for the currently selected placement, synced with the stock's DataGrid. -->
         <ItemsControl ItemsSource="{Binding SelectedSegments, RelativeSource={RelativeSource AncestorType=UserControl}}"
                       IsHitTestVisible="False">

@@ -76,6 +76,12 @@ public static class HtmlReportWriter
         El(sb, $"<li>stocks: <b>{Int(result.TotalStocks)}</b></li>");
         El(sb, $"<li>placed: <b>{Int(result.TotalPlaced)}</b></li>");
         El(sb, $"<li>shared cuts: <b>{Int(result.TotalCommonCuts)}</b></li>");
+        (int tuckCount, double tuckRecoveredMm) = result.Jobs
+            .SelectMany(j => j.Stocks)
+            .Select(TuckDisplay.Summarize)
+            .Aggregate((Count: 0, Mm: 0.0), (acc, s) => (acc.Count + s.Count, acc.Mm + s.RecoveredMm));
+        if (tuckCount > 0)
+            El(sb, $"<li>interlocked tucks (separate cuts): <b>{Int(tuckCount)}</b> (−{Mm(tuckRecoveredMm)} mm)</li>");
         if (result.TotalTailPieces > 0)
             El(sb, $"<li>tail pieces (in chuck): <b>{Int(result.TotalTailPieces)}</b> (+{Mm(result.TotalRecoveredClampMm)} mm)</li>");
         El(sb, $"<li>unplaced: <b>{Int(result.TotalUnplaced)}</b></li>");
@@ -91,6 +97,8 @@ public static class HtmlReportWriter
             El(sb, "<li><span class=\"swatch inter-scrap\"></span>isolated intermediate scrap (drops)</li>");
         }
         El(sb, "<li><span class=\"swatch waste\"></span>waste</li>");
+        if (tuckCount > 0)
+            El(sb, "<li><span class=\"swatch interlock\"></span>interlock overlap (tuck · separate cuts)</li>");
         El(sb, "<li><span class=\"swatch start-gap\"></span>start gap</li>");
         if (settings.HeadTrimMm > 0)
             El(sb, "<li><span class=\"swatch head-trim\"></span>head trim</li>");
@@ -150,6 +158,9 @@ public static class HtmlReportWriter
         string sharedCuts = stock.CommonCutCount > 0
             ? $" · shared cuts {Int(stock.CommonCutCount)}"
             : string.Empty;
+        (int stockTucks, double stockTuckMm) = TuckDisplay.Summarize(stock);
+        if (stockTucks > 0)
+            sharedCuts += $" · interlocked tucks {Int(stockTucks)} (−{Mm(stockTuckMm)} mm)";
         string jobMaterialSuffix = ResolveJobMaterialSuffix(job.MaterialKey);
 
         El(sb, $"<section class=\"stock\" id=\"stock-{Int(section)}\">");
@@ -232,6 +243,30 @@ public static class HtmlReportWriter
                 $"<title>{Escape(title)}</title></rect>");
         }
 
+        // Interlocked spans overlap in millimetres; the part rects above are clamped so they never
+        // paint over each other, and the true tuck overlap is drawn here as its own band (skipping
+        // non-tuck shared-miter overlaps so the SVG matches the tuck legend and desktop StockBar).
+        for (int i = 1; i < segments.Length; i++)
+        {
+            StockBarSegment segment = segments[i];
+            if (!segment.HasOverlapBefore)
+                continue;
+
+            PlacedRow row = rows[i];
+            bool isTuck = TuckDisplay.IsTuck(row, i);
+            if (!isTuck)
+                continue;
+
+            double overlapMm = Math.Max(0, Math.Min(rows[i - 1].StartMm + rows[i - 1].LengthMm, row.StartMm + row.LengthMm) - row.StartMm);
+            double drawWidth = Math.Max(1.5, segment.OverlapWidth);
+            double drawX = Math.Clamp(segment.OverlapX + (segment.OverlapWidth - drawWidth) / 2, 0, Math.Max(0, ViewBoxWidth - drawWidth));
+            string overlapTitle = $"{row.InstanceId} {TuckDisplay.Describe(row, rows[i - 1].InstanceId)} · spans overlap {Mm(overlapMm)} mm";
+            El(sb,
+                $"<rect class=\"interlock tuck\" x=\"{Mm(drawX)}\" y=\"{BarTop}\" " +
+                $"width=\"{Mm(drawWidth)}\" height=\"{BarHeight}\">" +
+                $"<title>{Escape(overlapTitle)}</title></rect>");
+        }
+
         // Non-occluding physical clamp boundary overlay when a tail piece sits inside the chuck.
         if (settings.RightClampDeadzoneMm > 0 && stock.HasTailPiece)
         {
@@ -273,10 +308,13 @@ public static class HtmlReportWriter
         AppendCutTable(sb, stock, rows, settings, stockLength, angleMode);
 
         El(sb, "<ol class=\"placements\">");
-        foreach (PlacedRow row in rows)
+        for (int i = 0; i < rows.Length; i++)
         {
+            PlacedRow row = rows[i];
             string? orientation = OrientationBadgeText(row);
             string orientationNote = orientation is null ? string.Empty : " · " + orientation;
+            if (TuckDisplay.IsTuck(row, i))
+                orientationNote += " · " + Escape(TuckDisplay.Describe(row, rows[i - 1].InstanceId));
             El(sb,
                 $"<li><b>{Escape(row.InstanceId)}</b> · {Escape(row.DefinitionId)} · {Mm(row.LengthMm)} mm · " +
                 $"{Mm(row.StartMm)}–{Mm(row.StartMm + row.LengthMm)}{orientationNote}</li>");
@@ -313,15 +351,23 @@ public static class HtmlReportWriter
             string tailBadge = row.IsTailPiece
                 ? " <span class=\"tail-badge\">KEEP IN CHUCK · TAIL</span>"
                 : string.Empty;
+            bool isTuck = TuckDisplay.IsTuck(row, i);
+            string tuckBadge = isTuck
+                ? $" <span class=\"tuck-badge\">INTERLOCKED · TUCK · −{Mm3(TuckDisplay.RecoveredMm(row, i))} mm</span>"
+                : string.Empty;
             string partCell = Escape(row.InstanceId)
                 + (badge is not null ? $" <span class=\"flipped-badge\">{badge}</span>" : string.Empty)
+                + tuckBadge
                 + tailBadge;
             string rightCutCell = row.IsTailPiece
                 ? "Raw 90° (no cut — stays in chuck)"
                 : CutCell(row.RightEnd, null, angleMode);
+            string leftCutCell = isTuck
+                ? CutCell(row.LeftEnd, null, angleMode) + " · " + Escape(TuckDisplay.Describe(row, rows[i - 1].InstanceId))
+                : CutCell(row.LeftEnd, row.CommonCutPartnerId, angleMode);
             El(sb,
                 $"<tr><td>{Int(i + 1)}</td><td>{partCell}</td><td>{Mm3(row.LengthMm)}</td>" +
-                $"<td>{CutCell(row.LeftEnd, row.CommonCutPartnerId, angleMode)}</td>" +
+                $"<td>{leftCutCell}</td>" +
                 $"<td>{rightCutCell}</td>" +
                 $"<td>{Mm3(row.StartMm)}</td><td>{Mm3(row.StartMm + row.LengthMm)}</td></tr>");
         }
@@ -624,6 +670,7 @@ public static class HtmlReportWriter
         .swatch.tail-piece { background: #10b981; border-color: #047857; }
         .swatch.inter-scrap { background: #d97706; border-color: #92400e; }
         .swatch.waste { background: #e4e4e4; }
+        .swatch.interlock { background: repeating-linear-gradient(45deg, #7c3aed 0 2px, #ede9fe 2px 4px); border-color: #5b21b6; }
         .swatch.start-gap { background: #d9a441; }
         .swatch.head-trim { background: #c96f32; }
         .swatch.clamp { background: #c05a5a; }
@@ -641,6 +688,11 @@ public static class HtmlReportWriter
         rect.part.p2 { fill: #b07aa1; } rect.part.p3 { fill: #c98b3e; }
         rect.part.p4 { fill: #7a8f4a; } rect.part.p5 { fill: #8d7fb5; }
         rect.part.tail-piece { fill: #10b981; stroke: #065f46; stroke-width: 1; }
+        rect.interlock { fill: #7c3aed; fill-opacity: .55; stroke: #4c1d95; stroke-width: .75; stroke-dasharray: 2 1; pointer-events: all; }
+        rect.interlock.tuck { fill: #a855f7; }
+        .tuck-badge { display: inline-block; margin-left: .35rem; padding: .04rem .35rem;
+                      background: #ede9fe; border: 1px solid #6d28d9; color: #2e1065;
+                      font-weight: 700; font-size: .72rem; border-radius: 3px; white-space: nowrap; }
         rect.clamp-overlay { fill: none; stroke: #dc2626; stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
         line.clamp-boundary { stroke: #dc2626; stroke-width: 2; pointer-events: none; }
         .tail-notice { margin: .2rem 0 .6rem; padding: .45rem .65rem; background: #ecfdf5;

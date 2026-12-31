@@ -62,6 +62,15 @@ public static class ExportStationCheck
         var ordered = spans.OrderBy(s => s.Start).ToArray();
         for (int i = 1; i < ordered.Length; i++)
         {
+            double prevLength = ordered[i - 1].End - ordered[i - 1].Start;
+            double currLength = ordered[i].End - ordered[i].Start;
+            double minLength = Math.Min(prevLength, currLength);
+            if (ordered[i].AllowedOverlap >= minLength)
+            {
+                errors.Add(FormattableString.Invariant(
+                    $"{ordered[i].Id}: allowed overlap {ordered[i].AllowedOverlap:F3} mm must be less than both part lengths ({ordered[i - 1].Id}={prevLength:F3} mm, {ordered[i].Id}={currLength:F3} mm)"));
+            }
+
             double minStart = ordered[i - 1].End - ordered[i].AllowedOverlap;
             if (ordered[i].Start < minStart - EpsilonMm)
             {

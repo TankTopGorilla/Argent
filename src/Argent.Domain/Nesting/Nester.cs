@@ -254,7 +254,8 @@ public static class Nester
             }
         }
 
-        if ((job.Settings.AllowCommonCuts && placements.Count > 0)
+        bool anyProfiledEnds = ends.Values.Any(e => !e.LeftProfile.IsConstant || !e.RightProfile.IsConstant);
+        if (((job.Settings.AllowCommonCuts || anyProfiledEnds) && placements.Count > 0)
             || (job.Settings.ClampTailRecoveryActive && (placements.Count > 0 || unplaced.Count > 0)))
         {
             CompactAcrossBars(job, tubes, placements, unplaced, remaining, ends, sequencerEnds, tailEndInfos);
@@ -905,8 +906,21 @@ public static class Nester
             {
                 var prevInfo = ends[parts[i - 1].InstanceId];
                 double reqAdv = EndProfileMath.RequiredProfileAdvance(prevInfo.RightProfile, info.LeftProfile);
-                double sep = Math.Max(settings.SeparationMm, reqAdv + settings.SeparationMm);
+                double separate = reqAdv + settings.SeparationMm;
+
+                // A boundary that can share a cut enters conservatively (the merger pulls it
+                // together); every other boundary is two separate cuts at its exact clearance
+                // reqAdv + SeparationMm, negative when the ends tuck (profile interlock).
+                bool canShare = settings.AllowCommonCuts
+                    && ((prevInfo.Right is SquareEndCut && info.Left is SquareEndCut)
+                        || EndProfileMath.TryCheckSharedCutMating(
+                            prevInfo.Right, prevInfo.RightProfile,
+                            info.Left, info.LeftProfile,
+                            settings.KerfMm).CanMate);
+                double sep = canShare ? Math.Max(settings.SeparationMm, separate) : separate;
                 startMm = cursor + sep;
+                if (startMm <= arrival[i - 1].StartMm + LengthMath.EpsilonMm)
+                    return false;
             }
 
             arrival[i] = new MergeSlot(id, startMm, len, null, IsReversed: false, ProfileAdvanceMm: 0, RollDegrees: 0);

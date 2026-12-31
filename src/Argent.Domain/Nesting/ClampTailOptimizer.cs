@@ -149,17 +149,20 @@ internal static class ClampTailOptimizer
             prev.IsReversed, prev.RollDegrees);
 
         // If AllowCommonCuts is enabled and the tail piece sits tightly enough to share a cut with the
-        // preceding part (e.g., exact flush square/square or parallel miter), also test section-legal rolls.
+        // preceding part (e.g., exact flush square/square or parallel miter), test section-legal rolls.
+        // For non-shared boundaries behind a profiled end, also include the optimal profile-interlock
+        // orientation from EndProfileMath.FindBestProfileInterlock so a flush tail can tuck cleanly
+        // without intruding on the clamp deadzone.
         bool found = false;
         MergeSlot bestSlot = default;
-        (int IsSharedNeg, int EffortPenalty) bestKey = default;
+        (int IsSharedNeg, int EffortPenalty, int IsNonCardinal, long ProfileAdvanceMicrons, double RollMagnitude) bestKey = default;
 
         double rightClampStartMm = settings.RightClampStartFor(stockLengthMm);
         double tailStartMm = Math.Max(0, stockLengthMm - tailLengthMm);
 
         IEnumerable<PartAxialOrientation> candidatesToTry = settings.AllowCommonCuts
             ? CollectCandidatesIncludingMatingRolls(tailInfo, baseCandidates, prevRightCut)
-            : baseCandidates.Select(c => c.Orientation);
+            : CollectCandidatesIncludingInterlockRolls(tailInfo, baseCandidates, prevRightProfile);
 
         foreach (PartAxialOrientation orient in candidatesToTry)
         {
@@ -202,23 +205,39 @@ internal static class ClampTailOptimizer
 
             if (!shared)
             {
-                double requiredSeparate = Math.Max(0, profileAdvance) + settings.SeparationMm;
+                // Two separate cuts: the exact clearance is profileAdvance + SeparationMm, which is
+                // negative when the tail's front end tucks into the previous part's troughs. The
+                // tail's own station is fixed flush at the stock end and its front cut was already
+                // proven outside the clamp deadzone, so a tuck never reaches into the clamp.
+                double requiredSeparate = profileAdvance + settings.SeparationMm;
                 if (!LengthMath.GreaterEquals(actualGap, requiredSeparate))
                     continue;
             }
 
-            var key = (shared ? 0 : 1, orient.EffortPenalty);
+            double mod90 = orient.NormalizedRollDegrees % 90.0;
+            bool isNonCardinal = mod90 > 1e-9 && 90.0 - mod90 > 1e-9;
+            var key = (
+                shared ? 0 : 1,
+                orient.EffortPenalty,
+                isNonCardinal ? 1 : 0,
+                (long)Math.Round(profileAdvance * 1000.0),
+                EndProfileMath.RollMagnitude(orient));
             if (!found || key.CompareTo(bestKey) < 0)
             {
                 found = true;
                 bestKey = key;
+                double realizedAdvance = !shared
+                    && actualGap < settings.SeparationMm - LengthMath.EpsilonMm
+                    && profileAdvance < -LengthMath.EpsilonMm
+                    ? Math.Max(profileAdvance, actualGap - settings.SeparationMm)
+                    : 0;
                 bestSlot = new MergeSlot(
                     tailId,
                     cand.StartMm,
                     tailLengthMm,
                     CommonCut: shared ? new CommonCutPair(prev.InstanceId, PartEnd.Left, PartEnd.Right) : null,
                     IsReversed: orient.IsReversed,
-                    ProfileAdvanceMm: shared ? sharedProfileAdv : 0,
+                    ProfileAdvanceMm: shared ? sharedProfileAdv : realizedAdvance,
                     RollDegrees: orient.NormalizedRollDegrees,
                     IsTailPiece: true);
             }
@@ -283,11 +302,17 @@ internal static class ClampTailOptimizer
             MergeSlot prev = orderedSlots[^2];
             double prevEnd = prev.StartMm + prev.LengthMm;
             gapStartMm = prevEnd;
-            rawGapMm = Math.Max(0, last.StartMm - prevEnd);
+            double actualGapMm = last.StartMm - prevEnd;
+            rawGapMm = Math.Max(0, actualGapMm);
+
+            // The tight separation of a non-shared boundary is profileAdvance + SeparationMm, which
+            // a profile tuck makes negative; compare the signed station gap against it.
             double tightSep = last.CommonCut is not null
                 ? settings.KerfMm
-                : Math.Max(0, profileAdvanceBeforeTailMm) + settings.SeparationMm;
-            hasIsolatedGap = last.CommonCut is null && rawGapMm > tightSep + LengthMath.EpsilonMm;
+                : profileAdvanceBeforeTailMm + settings.SeparationMm;
+            hasIsolatedGap = last.CommonCut is null
+                && actualGapMm > tightSep + LengthMath.EpsilonMm
+                && actualGapMm > Math.Max(0, settings.SeparationMm) + LengthMath.EpsilonMm;
         }
 
         if (!hasIsolatedGap)
@@ -333,6 +358,44 @@ internal static class ClampTailOptimizer
 
         candidate = new TailCandidate(orient, effLeftCut, effLeftProfile, startMm);
         return true;
+    }
+
+    /// <summary>
+    /// Non-shared tail candidates: the base (roll 0) orientations plus, when the previous part's
+    /// right end is profiled, the section-legal cardinal rolls (0/90/180/270) and the exact optimal
+    /// orientation from <see cref="EndProfileMath.FindBestProfileInterlock"/> (for arbitrary round-pipe
+    /// azimuths) of the same legal flip parities. Ordered by effort so the shop-floor tie-break stays
+    /// deterministic.
+    /// </summary>
+    private static IEnumerable<PartAxialOrientation> CollectCandidatesIncludingInterlockRolls(
+        in PartEndInfo tailInfo,
+        List<TailCandidate> baseCandidates,
+        EndProfile prevRightProfile)
+    {
+        if (prevRightProfile.IsConstant)
+            return baseCandidates.Select(c => c.Orientation);
+
+        var allowedFlips = new HashSet<bool>(baseCandidates.Select(c => c.Orientation.IsReversed));
+        var flipAllowed = tailInfo.AllowedOrientations
+            .Where(o => allowedFlips.Contains(o.IsReversed))
+            .ToList();
+
+        var candidates = flipAllowed
+            .Where(o => Math.Abs(o.NormalizedRollDegrees % 90.0) <= 1e-9)
+            .ToList();
+
+        ProfileInterlockResult best = EndProfileMath.FindBestProfileInterlock(
+            prevRightProfile,
+            tailInfo.Left, tailInfo.LeftProfile,
+            tailInfo.Right, tailInfo.RightProfile,
+            flipAllowed);
+        if (best.Found && !candidates.Contains(best.RightOrientation))
+            candidates.Add(best.RightOrientation);
+
+        return candidates
+            .OrderBy(o => o.EffortPenalty)
+            .ThenBy(o => EndProfileMath.RollMagnitude(o))
+            .ToList();
     }
 
     private static IEnumerable<PartAxialOrientation> CollectCandidatesIncludingMatingRolls(

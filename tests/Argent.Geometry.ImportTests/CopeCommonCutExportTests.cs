@@ -340,7 +340,7 @@ public sealed class CopeCommonCutExportTests : IDisposable
                 p.IsReversed, p.RollDegrees);
 
             double allowedOverlap = 0;
-            if (i > 0 && p.CommonCut is not null)
+            if (i > 0)
             {
                 double adv = EndProfileMath.RequiredProfileAdvance(prevRight, effLeft);
                 if (adv < 0) allowedOverlap = -adv;

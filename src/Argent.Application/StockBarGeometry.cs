@@ -2,10 +2,21 @@ using System.Collections.Immutable;
 
 namespace Argent.Application;
 
-/// <summary>One placement's span on a 0..viewWidth stock bar.</summary>
+/// <summary>
+/// One placement's span on a 0..viewWidth stock bar. When the placement's millimetre span starts
+/// inside its left neighbour's (a profile interlock: a shared miter/cope advance or a separately
+/// cut "tuck"), <see cref="X"/>/<see cref="Width"/> are clamped to start where the neighbour's
+/// drawn rect ends, so part rects never paint over each other, and the true overlap region is
+/// reported separately in <see cref="OverlapX"/>/<see cref="OverlapWidth"/> (unclamped scale)
+/// for a host to draw distinctly.
+/// </summary>
 public readonly record struct StockBarSegment(
     double X, double Width, string InstanceId, double StartMm, double LengthMm, bool SharedCutBefore,
-    bool IsTailPiece = false);
+    bool IsTailPiece = false, double OverlapX = 0, double OverlapWidth = 0)
+{
+    /// <summary>True when this placement's span physically overlaps its left neighbour's span.</summary>
+    public bool HasOverlapBefore => OverlapWidth > 0;
+}
 
 /// <summary>
 /// Scaled left-end unusable zones on a 0..viewWidth stock bar: start gap in
@@ -40,12 +51,10 @@ public static class StockBarGeometry
         if (!double.IsFinite(viewWidth) || viewWidth <= 0)
             throw new ArgumentException("View width must be finite and positive.", nameof(viewWidth));
 
-        return placements
-            .Select(p => new StockBarSegment(
-                X: p.StartMm / stockLengthMm * viewWidth,
-                Width: Math.Max(2, p.LengthMm / stockLengthMm * viewWidth),
-                p.InstanceId, p.StartMm, p.LengthMm, p.SharedCutBefore))
-            .ToImmutableArray();
+        return BuildCore(
+            placements.Select(p => (p.InstanceId, p.StartMm, p.LengthMm, p.SharedCutBefore, IsTailPiece: false)).ToArray(),
+            stockLengthMm,
+            viewWidth);
     }
 
     /// <summary>Maps placements (including optional clamp-tail flag) to a 0..viewWidth bar. Widths below 2 units are floored to 2.</summary>
@@ -61,12 +70,67 @@ public static class StockBarGeometry
         if (!double.IsFinite(viewWidth) || viewWidth <= 0)
             throw new ArgumentException("View width must be finite and positive.", nameof(viewWidth));
 
-        return placements
-            .Select(p => new StockBarSegment(
-                X: p.StartMm / stockLengthMm * viewWidth,
-                Width: Math.Max(2, p.LengthMm / stockLengthMm * viewWidth),
-                p.InstanceId, p.StartMm, p.LengthMm, p.SharedCutBefore, p.IsTailPiece))
-            .ToImmutableArray();
+        return BuildCore(placements.ToArray(), stockLengthMm, viewWidth);
+    }
+
+    /// <summary>Below this many millimetres two spans merely touch; they do not overlap.</summary>
+    private const double OverlapEpsilonMm = 1e-6;
+
+    /// <summary>
+    /// The shared scaling. Output keeps the input order; neighbours are judged in start order.
+    /// A span that does not overlap its left neighbour keeps the historic mapping exactly
+    /// (<c>X = start · scale</c>, width floored to 2); an overlapping span is clamped to begin at
+    /// the neighbour's drawn end and carries the overlap region for distinct drawing.
+    /// </summary>
+    private static ImmutableArray<StockBarSegment> BuildCore(
+        (string InstanceId, double StartMm, double LengthMm, bool SharedCutBefore, bool IsTailPiece)[] items,
+        double stockLengthMm,
+        double viewWidth)
+    {
+        int[] order = Enumerable.Range(0, items.Length)
+            .OrderBy(i => items[i].StartMm)
+            .ThenBy(i => i)
+            .ToArray();
+
+        var segments = new StockBarSegment[items.Length];
+        double previousEndMm = double.NegativeInfinity;
+        double previousDrawnEnd = double.NegativeInfinity;
+
+        foreach (int index in order)
+        {
+            var p = items[index];
+            // Same arithmetic order as the historic mapping, so non-overlapping bars are unchanged bit for bit.
+            double rawX = p.StartMm / stockLengthMm * viewWidth;
+            double rawWidth = p.LengthMm / stockLengthMm * viewWidth;
+            double x = rawX;
+            double width = Math.Max(2, rawWidth);
+            double overlapX = 0;
+            double overlapWidth = 0;
+            double endMm = p.StartMm + p.LengthMm;
+
+            if (double.IsFinite(p.StartMm) && double.IsFinite(p.LengthMm)
+                && double.IsFinite(previousEndMm) && p.StartMm < previousEndMm - OverlapEpsilonMm)
+            {
+                double overlapEndMm = Math.Min(previousEndMm, endMm);
+                overlapX = rawX;
+                overlapWidth = Math.Max(0, (overlapEndMm - p.StartMm) / stockLengthMm * viewWidth);
+
+                double rawEnd = rawX + rawWidth;
+                x = Math.Max(rawX, Math.Min(previousDrawnEnd, rawEnd));
+                width = Math.Max(2, rawEnd - x);
+            }
+
+            segments[index] = new StockBarSegment(
+                x, width, p.InstanceId, p.StartMm, p.LengthMm, p.SharedCutBefore, p.IsTailPiece,
+                overlapX, overlapWidth);
+
+            if (double.IsFinite(endMm))
+                previousEndMm = Math.Max(previousEndMm, endMm);
+            if (double.IsFinite(x + width))
+                previousDrawnEnd = Math.Max(previousDrawnEnd, x + width);
+        }
+
+        return ImmutableArray.Create(segments);
     }
 
     /// <summary>

@@ -188,6 +188,24 @@
                                    VerticalAlignment="Center"
                                    Margin="6,0,0,0" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,18,4"
+                                Visibility="{Binding HasInterlocks, Converter={StaticResource BoolToVisibility}}"
+                                Tag="legend-interlock">
+                        <Rectangle Width="12"
+                                   Height="12"
+                                   Fill="{StaticResource InterlockOverlapBrush}"
+                                   Opacity="0.82"
+                                   Stroke="{StaticResource InterlockOverlapBorderBrush}"
+                                   StrokeThickness="1"
+                                   StrokeDashArray="2,1"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding [Results.LegendInterlock], Source={x:Static loc:Loc.Current}}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
                         <Rectangle Width="12"
                                    Height="12"

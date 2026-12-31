@@ -22,8 +22,12 @@ public static class BeforeExportValidator
     public const double ClampDeadzoneToleranceMm = 0.5;
     public const double MaxRotaryStepDeg = 180.05;
     public const double BevelToleranceDeg = 1e-6;
+    public const double NeighbourGougeToleranceMm = 1e-6;
 
-    public static ToolpathValidationResult Validate(StockToolpath toolpath)
+    public static ToolpathValidationResult Validate(StockToolpath toolpath) =>
+        Validate(toolpath, sourceInput: null);
+
+    public static ToolpathValidationResult Validate(StockToolpath toolpath, StockContourInput? sourceInput)
     {
         ArgumentNullException.ThrowIfNull(toolpath);
 
@@ -105,6 +109,7 @@ public static class BeforeExportValidator
 
         int totalCuttingContours = 0;
         var partsWithOuterCut = new HashSet<string>(StringComparer.Ordinal);
+        NeighbourBoundaryMap neighbourBoundaries = BuildNeighbourBoundaries(toolpath, sourceInput);
 
         for (int cIdx = 0; cIdx < toolpath.OrderedContours.Length; cIdx++)
         {
@@ -246,6 +251,10 @@ public static class BeforeExportValidator
             {
                 totalCuttingContours++;
             }
+
+            // Fail-closed NEIGHBOUR-GOUGE gate: no LeadIn/LeadOut/Overcut/Cut point (or pierce point)
+            // of part k may lie strictly inside an adjacent part's material at its azimuth (> 1e-6 mm).
+            ValidateNeighbourGouge(contour, label, neighbourBoundaries, errors);
         }
 
         if (totalCuttingContours == 0)
@@ -317,4 +326,261 @@ public static class BeforeExportValidator
         && double.IsFinite(pt.NormalX)
         && double.IsFinite(pt.NormalY)
         && double.IsFinite(pt.NormalZ);
+
+    private readonly record struct NeighbourBoundaryMap(
+        Dictionary<string, int> PartIndexByInstanceId,
+        EndCutMaterialBoundary?[] LeftBoundaries,
+        EndCutMaterialBoundary?[] RightBoundaries)
+    {
+        public bool IsEmpty => PartIndexByInstanceId.Count == 0;
+    }
+
+    private static NeighbourBoundaryMap BuildNeighbourBoundaries(
+        StockToolpath toolpath,
+        StockContourInput? sourceInput)
+    {
+        if (sourceInput is not null && !sourceInput.Parts.IsDefaultOrEmpty)
+        {
+            ExtractedPartContours[] ordered = LeadInOutGenerator.OrderParts(sourceInput);
+            var (left, right) = LeadInOutGenerator.BuildPartEndBoundaries(ordered);
+            var indexMap = new Dictionary<string, int>(ordered.Length, StringComparer.Ordinal);
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(ordered[i].InstanceId))
+                    indexMap[ordered[i].InstanceId] = i;
+
+                double startX = ordered[i].StartMm;
+                double endX = ordered[i].StartMm + ordered[i].LengthMm;
+                if (left[i] is null && double.IsFinite(startX) && double.IsFinite(ordered[i].LengthMm) && ordered[i].LengthMm > 0.0)
+                    left[i] = EndCutMaterialBoundary.CreatePlanar(ordered[i].InstanceId, materialBelow: false, startX, endX);
+                if (right[i] is null && double.IsFinite(endX) && double.IsFinite(ordered[i].LengthMm) && ordered[i].LengthMm > 0.0)
+                    right[i] = EndCutMaterialBoundary.CreatePlanar(ordered[i].InstanceId, materialBelow: true, endX, startX);
+            }
+
+            return new NeighbourBoundaryMap(indexMap, left, right);
+        }
+
+        if (toolpath.Parts.IsDefaultOrEmpty)
+            return new NeighbourBoundaryMap(new Dictionary<string, int>(StringComparer.Ordinal), Array.Empty<EndCutMaterialBoundary?>(), Array.Empty<EndCutMaterialBoundary?>());
+
+        PartToolpath[] orderedParts = toolpath.Parts
+            .Select((part, idx) => (part, idx))
+            .OrderBy(x => x.part.StartMm)
+            .ThenBy(x => x.idx)
+            .Select(x => x.part)
+            .ToArray();
+
+        var leftArr = new EndCutMaterialBoundary?[orderedParts.Length];
+        var rightArr = new EndCutMaterialBoundary?[orderedParts.Length];
+        var partIdxMap = new Dictionary<string, int>(orderedParts.Length, StringComparer.Ordinal);
+
+        for (int i = 0; i < orderedParts.Length; i++)
+        {
+            PartToolpath part = orderedParts[i];
+            if (!string.IsNullOrEmpty(part.InstanceId))
+                partIdxMap[part.InstanceId] = i;
+
+            IEnumerable<ToolpathContour> partContours = !part.Contours.IsDefaultOrEmpty
+                ? part.Contours
+                : (toolpath.OrderedContours.IsDefaultOrEmpty
+                    ? Array.Empty<ToolpathContour>()
+                    : toolpath.OrderedContours.Where(c => string.Equals(c.PartInstanceId, part.InstanceId, StringComparison.Ordinal)));
+
+            var leftPolys = new List<(IReadOnlyList<Vec3D> Points, bool IsClosed)>();
+            var rightPolys = new List<(IReadOnlyList<Vec3D> Points, bool IsClosed)>();
+
+            foreach (var c in partContours)
+            {
+                if (c.Kind == ContourKind.EndCutLeft)
+                {
+                    var pts = ExtractCutWorldPolyline(c);
+                    if (pts.Count > 0)
+                        leftPolys.Add((pts, c.IsClosed));
+                }
+                else if (c.Kind is ContourKind.EndCutRight or ContourKind.Cutoff)
+                {
+                    var pts = ExtractCutWorldPolyline(c);
+                    if (pts.Count > 0)
+                        rightPolys.Add((pts, c.IsClosed));
+                }
+            }
+
+            // When this part's EndCutLeft was deduplicated into the previous part's shared
+            // common cut, reconstruct the true 3D slanted miter/cope boundary from the previous
+            // part's shared cut contour(s) instead of falling back to a flat planar StartMm box.
+            if (leftPolys.Count == 0 && i > 0 && !string.IsNullOrEmpty(part.InstanceId))
+            {
+                PartToolpath prevPart = orderedParts[i - 1];
+                IEnumerable<ToolpathContour> prevContours = !prevPart.Contours.IsDefaultOrEmpty
+                    ? prevPart.Contours
+                    : (toolpath.OrderedContours.IsDefaultOrEmpty
+                        ? Array.Empty<ToolpathContour>()
+                        : toolpath.OrderedContours.Where(c => string.Equals(c.PartInstanceId, prevPart.InstanceId, StringComparison.Ordinal)));
+
+                foreach (var c in prevContours)
+                {
+                    if (c.IsSharedCommonCut
+                        && string.Equals(c.CommonCutPartnerId, part.InstanceId, StringComparison.Ordinal))
+                    {
+                        var pts = ExtractCutWorldPolyline(c);
+                        if (pts.Count > 0)
+                            leftPolys.Add((pts, c.IsClosed));
+                    }
+                }
+            }
+
+            double startX = part.StartMm;
+            double endX = part.StartMm + part.LengthMm;
+
+            leftArr[i] = leftPolys.Count > 0
+                ? EndCutMaterialBoundary.Create(part.InstanceId, materialBelow: false, leftPolys, startX, endX)
+                : (double.IsFinite(startX) && double.IsFinite(part.LengthMm) && part.LengthMm > 0.0
+                    ? EndCutMaterialBoundary.CreatePlanar(part.InstanceId, materialBelow: false, startX, endX)
+                    : null);
+
+            rightArr[i] = rightPolys.Count > 0
+                ? EndCutMaterialBoundary.Create(part.InstanceId, materialBelow: true, rightPolys, endX, startX)
+                : (double.IsFinite(endX) && double.IsFinite(part.LengthMm) && part.LengthMm > 0.0
+                    ? EndCutMaterialBoundary.CreatePlanar(part.InstanceId, materialBelow: true, endX, startX)
+                    : null);
+        }
+
+        return new NeighbourBoundaryMap(partIdxMap, leftArr, rightArr);
+    }
+
+    private static List<Vec3D> ExtractCutWorldPolyline(ToolpathContour contour)
+    {
+        var pts = new List<Vec3D>();
+        if (contour.Moves.IsDefaultOrEmpty)
+            return pts;
+
+        int firstCutIdx = -1;
+        for (int i = 0; i < contour.Moves.Length; i++)
+        {
+            if (contour.Moves[i].Kind == ToolpathMoveKind.Cut)
+            {
+                firstCutIdx = i;
+                break;
+            }
+        }
+
+        if (firstCutIdx < 0)
+            return pts;
+
+        // Open contours begin at the point preceding the first Cut move (end of LeadIn or PiercePoint).
+        if (!contour.IsClosed && firstCutIdx > 0 && contour.Moves[firstCutIdx - 1].Target is { } startTarget && IsAllFinite(startTarget))
+        {
+            pts.Add(new Vec3D(startTarget.WorldXMm, startTarget.WorldYMm, startTarget.WorldZMm));
+        }
+
+        for (int i = firstCutIdx; i < contour.Moves.Length; i++)
+        {
+            ToolpathMove move = contour.Moves[i];
+            if (move.Kind != ToolpathMoveKind.Cut || move.Target is null || !IsAllFinite(move.Target))
+                continue;
+
+            pts.Add(new Vec3D(move.Target.WorldXMm, move.Target.WorldYMm, move.Target.WorldZMm));
+        }
+
+        return pts;
+    }
+
+    private static void ValidateNeighbourGouge(
+        ToolpathContour contour,
+        string contourLabel,
+        NeighbourBoundaryMap boundaries,
+        ImmutableArray<string>.Builder errors)
+    {
+        if (boundaries.IsEmpty)
+            return;
+
+        int partOrderIndex;
+        if (string.Equals(contour.PartInstanceId, CommonCutDeduplicator.HeadTrimPartInstanceId, StringComparison.Ordinal))
+        {
+            partOrderIndex = -1;
+        }
+        else if (string.IsNullOrEmpty(contour.PartInstanceId)
+                 || !boundaries.PartIndexByInstanceId.TryGetValue(contour.PartInstanceId, out partOrderIndex))
+        {
+            return;
+        }
+
+        EndCutMaterialBoundary? prevRight = partOrderIndex - 1 >= 0 && partOrderIndex - 1 < boundaries.RightBoundaries.Length
+            ? boundaries.RightBoundaries[partOrderIndex - 1]
+            : null;
+        EndCutMaterialBoundary? nextLeft = partOrderIndex + 1 >= 0 && partOrderIndex + 1 < boundaries.LeftBoundaries.Length
+            ? boundaries.LeftBoundaries[partOrderIndex + 1]
+            : null;
+
+        if (prevRight is not null)
+            ValidateContourAgainstNeighbour(contour, contourLabel, prevRight, errors);
+        if (nextLeft is not null)
+            ValidateContourAgainstNeighbour(contour, contourLabel, nextLeft, errors);
+    }
+
+    private static void ValidateContourAgainstNeighbour(
+        ToolpathContour contour,
+        string contourLabel,
+        EndCutMaterialBoundary guard,
+        ImmutableArray<string>.Builder errors)
+    {
+        bool isSharedWithGuard = contour.IsSharedCommonCut
+            && string.Equals(contour.CommonCutPartnerId, guard.PartInstanceId, StringComparison.Ordinal);
+
+        bool hasLeadIn = !contour.Moves.IsDefaultOrEmpty
+            && contour.Moves.Any(m => m.Kind == ToolpathMoveKind.LeadIn);
+
+        // Pierce point is where the laser fires into the tube: never allowed inside neighbour material.
+        if (contour.PiercePoint is not null && IsAllFinite(contour.PiercePoint) && (!isSharedWithGuard || hasLeadIn))
+        {
+            Vec3D piercePos = new(contour.PiercePoint.WorldXMm, contour.PiercePoint.WorldYMm, contour.PiercePoint.WorldZMm);
+            double clearance = guard.ClearanceAt(piercePos, out double boundaryX);
+            if (clearance < -NeighbourGougeToleranceMm)
+            {
+                errors.Add(FormattableString.Invariant(
+                    $"{contourLabel} pierce point: neighbour gouge into adjacent part '{guard.PartInstanceId}' by {-clearance:F6} mm at World=({piercePos.X:F3}, {piercePos.Y:F3}, {piercePos.Z:F3}) mm (neighbour boundary X={boundaryX:F3} mm)."));
+            }
+        }
+
+        if (contour.Moves.IsDefaultOrEmpty)
+            return;
+
+        EndCutMaterialBoundary[] singleGuard = [guard];
+        for (int mIdx = 0; mIdx < contour.Moves.Length; mIdx++)
+        {
+            ToolpathMove move = contour.Moves[mIdx];
+            if (move.Kind is not (ToolpathMoveKind.LeadIn or ToolpathMoveKind.Cut or ToolpathMoveKind.Overcut or ToolpathMoveKind.LeadOut))
+                continue;
+
+            if (isSharedWithGuard && move.Kind is ToolpathMoveKind.Cut or ToolpathMoveKind.Overcut)
+                continue;
+
+            if (move.Target is null || !IsAllFinite(move.Target))
+                continue;
+
+            Vec3D targetPos = new(move.Target.WorldXMm, move.Target.WorldYMm, move.Target.WorldZMm);
+            double targetClearance = guard.ClearanceAt(targetPos, out double boundaryX);
+            if (targetClearance < -NeighbourGougeToleranceMm)
+            {
+                errors.Add(FormattableString.Invariant(
+                    $"{contourLabel} move #{mIdx} ({move.Kind}): neighbour gouge into adjacent part '{guard.PartInstanceId}' by {-targetClearance:F6} mm at World=({targetPos.X:F3}, {targetPos.Y:F3}, {targetPos.Z:F3}) mm (neighbour boundary X={boundaryX:F3} mm)."));
+                continue;
+            }
+
+            // Also sample along LeadIn/LeadOut/Overcut segments so a chord cannot clip a neighbour's ear.
+            if (mIdx > 0
+                && move.Kind is ToolpathMoveKind.LeadIn or ToolpathMoveKind.Overcut or ToolpathMoveKind.LeadOut
+                && contour.Moves[mIdx - 1].Target is { } prevTarget
+                && IsAllFinite(prevTarget))
+            {
+                Vec3D prevPos = new(prevTarget.WorldXMm, prevTarget.WorldYMm, prevTarget.WorldZMm);
+                double segClearance = LeadInOutGenerator.MinNeighbourClearance([prevPos, targetPos], singleGuard, out _);
+                if (segClearance < -NeighbourGougeToleranceMm)
+                {
+                    errors.Add(FormattableString.Invariant(
+                        $"{contourLabel} move #{mIdx} ({move.Kind}): segment gouges adjacent part '{guard.PartInstanceId}' by {-segClearance:F6} mm between ({prevPos.X:F3}, {prevPos.Y:F3}, {prevPos.Z:F3}) and ({targetPos.X:F3}, {targetPos.Y:F3}, {targetPos.Z:F3}) mm."));
+                }
+            }
+        }
+    }
 }

@@ -200,6 +200,7 @@ public static class PlanDocument
 
         var byId = definitions.ToDictionary(d => d.Id, StringComparer.Ordinal);
         var jobs = ImmutableArray.CreateBuilder<PlanJob>(source.Length);
+        var seenJobIds = new HashSet<string>(StringComparer.Ordinal);
 
         for (int j = 0; j < source.Length; j++)
         {
@@ -208,6 +209,8 @@ public static class PlanDocument
                 throw new InvalidDataException($"jobs[{j}] is null");
 
             string jobId = RequireText(job.Id, $"jobs[{j}].id");
+            if (!seenJobIds.Add(jobId))
+                throw new InvalidDataException($"job '{jobId}' appears more than once");
             string where = $"job '{jobId}'";
 
             if (job.Stocks is null || job.Stocks.Length == 0)
@@ -314,11 +317,39 @@ public static class PlanDocument
             double required;
             if (commonCutPartnerId is null)
             {
-                required = window.InterPartGapMm + window.KerfMm;
+                // A separately cut boundary may still interlock ("tuck"): the current part's left
+                // end nests into the previous part's right end by -ProfileAdvanceMm. Only a
+                // non-positive advance is physical here, and it can never swallow either part.
+                double profileAdvance = current.ProfileAdvanceMm;
+                if (!double.IsFinite(profileAdvance) || profileAdvance > 0)
+                {
+                    throw new InvalidDataException(FormattableString.Invariant(
+                        $"{stockWhere}: placement '{current.InstanceId}' has profileAdvanceMm {profileAdvance:F6} on a separately cut boundary; only a non-positive (interlocking) advance is allowed without a shared cut"));
+                }
+
+                if (profileAdvance <= -previous.LengthMm || profileAdvance <= -current.LengthMm)
+                {
+                    throw new InvalidDataException(FormattableString.Invariant(
+                        $"{stockWhere}: placement '{current.InstanceId}' has profileAdvanceMm {profileAdvance:F6}, deeper than its own length {current.LengthMm:F6} mm or the previous part '{previous.InstanceId}' length {previous.LengthMm:F6} mm"));
+                }
+
+                required = profileAdvance + window.InterPartGapMm + window.KerfMm;
             }
             else
             {
+                if (!double.IsFinite(current.ProfileAdvanceMm))
+                {
+                    throw new InvalidDataException(FormattableString.Invariant(
+                        $"{stockWhere}: placement '{current.InstanceId}' has non-finite profileAdvanceMm ({current.ProfileAdvanceMm})"));
+                }
+
                 double profileAdvance = current.ProfileAdvanceMm < 0 ? current.ProfileAdvanceMm : 0;
+                if (profileAdvance <= -previous.LengthMm || profileAdvance <= -current.LengthMm)
+                {
+                    throw new InvalidDataException(FormattableString.Invariant(
+                        $"{stockWhere}: placement '{current.InstanceId}' has profileAdvanceMm {profileAdvance:F6}, deeper than its own length {current.LengthMm:F6} mm or the previous part '{previous.InstanceId}' length {previous.LengthMm:F6} mm"));
+                }
+
                 required = profileAdvance + window.KerfMm;
             }
 
@@ -337,9 +368,11 @@ public static class PlanDocument
             }
         }
 
-        // Clamp non-shared-cut ProfileAdvanceMm to 0 so downstream export never grants overlap
-        // clearance to a boundary that does not actually share a cut, and attach the verified
-        // left-neighbor common-cut partner id only on shared boundaries (i > 0).
+        // The first placement has no left neighbour, so it can neither share a cut nor interlock:
+        // its advance is clamped to 0. A later separately cut boundary keeps its verified
+        // non-positive (tuck) advance — the export grants exactly that much overlap and no more —
+        // and never carries a partner id, so the toolpath never merges its two cuts. The
+        // verified left-neighbour partner id is attached only on shared boundaries (i > 0).
         var sanitized = ImmutableArray.CreateBuilder<PlanPlacement>(ordered.Length);
         for (int i = 0; i < ordered.Length; i++)
         {
@@ -347,8 +380,9 @@ public static class PlanDocument
             string? verifiedPartnerId = i > 0 ? ordered[i].CommonCutPartnerId : null;
             if (verifiedPartnerId is null)
             {
-                if (placement.ProfileAdvanceMm != 0 || placement.CommonCutPartnerId is not null)
-                    placement = placement with { ProfileAdvanceMm = 0, CommonCutPartnerId = null };
+                double keptAdvance = i > 0 ? placement.ProfileAdvanceMm : 0;
+                if (placement.ProfileAdvanceMm != keptAdvance || placement.CommonCutPartnerId is not null)
+                    placement = placement with { ProfileAdvanceMm = keptAdvance, CommonCutPartnerId = null };
             }
             else if (!string.Equals(placement.CommonCutPartnerId, verifiedPartnerId, StringComparison.Ordinal))
             {
@@ -384,6 +418,12 @@ public static class PlanDocument
 
         if (!definitions.TryGetValue(definitionId, out PlanDefinition? definition))
             throw new InvalidDataException($"{where} references unknown definition '{definitionId}'");
+
+        if (!definition.PlacementReady)
+        {
+            throw new InvalidDataException(
+                $"{where}: definition '{definitionId}' is not placement-ready (blocked or requires review)");
+        }
 
         if (definition.SourcePath is null)
             throw new InvalidDataException($"{where}: definition '{definitionId}' has no sourcePath");

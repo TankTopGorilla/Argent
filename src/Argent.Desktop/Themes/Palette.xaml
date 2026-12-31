@@ -110,6 +110,11 @@
     <!-- Selected/focused part in 2D stock bar and 3D viewport: vivid amber-gold (>7:1 on PanelBrush & viewport). -->
     <SolidColorBrush x:Key="SelectedPartBrush" Color="#F59E0B" po:Freeze="True" />
 
+    <!-- Non-common-cut 3D profile interlock ("tuck") overlap band on 2D stock bar and legend: vivid purple,
+         distinct from SelectedPartBrush (#F59E0B) so an interlock band never reads as a selected part. -->
+    <SolidColorBrush x:Key="InterlockOverlapBrush" Color="#A855F7" po:Freeze="True" />
+    <SolidColorBrush x:Key="InterlockOverlapBorderBrush" Color="#9333EA" po:Freeze="True" />
+
     <!-- Clamp-recovered tail piece (stays GOOD in chuck, raw 90° rear end): emerald green.
          PreviewPalette.TailPieceArgb must equal this; >5.5:1 on WasteFillBrush & ViewportBackgroundBrush. -->
     <SolidColorBrush x:Key="TailPieceFillBrush" Color="#10B981" po:Freeze="True" />

@@ -26,7 +26,9 @@ public sealed record PreviewBodyView(
     double LengthMm,
     float[] Positions,
     int[] Indices,
-    bool IsTailPiece = false)
+    bool IsTailPiece = false,
+    double RollDegrees = 0,
+    bool IsInterlocked = false)
 {
     /// <summary>Triangles in this body.</summary>
     public int TriangleCount => Indices.Length / 3;
@@ -130,7 +132,9 @@ public static class PreviewSceneBuilder
         double intermediateGapStartMm = 0,
         double intermediateGapMm = 0,
         bool intermediateGapIsRemnant = false,
-        double? remnantMmOverride = null)
+        double? remnantMmOverride = null,
+        IReadOnlyDictionary<string, double>? rollByInstanceId = null,
+        IReadOnlySet<string>? interlockedInstanceIds = null)
     {
         ArgumentNullException.ThrowIfNull(stock);
 
@@ -162,6 +166,10 @@ public static class PreviewSceneBuilder
 
             string instanceId = body.InstanceId ?? string.Empty;
             bool isTail = tailInstanceIds is not null && tailInstanceIds.Contains(instanceId);
+            double rollDegrees = rollByInstanceId is not null && rollByInstanceId.TryGetValue(instanceId, out double roll)
+                ? roll
+                : 0;
+            bool isInterlocked = interlockedInstanceIds is not null && interlockedInstanceIds.Contains(instanceId);
 
             bodies.Add(new PreviewBodyView(
                 instanceId,
@@ -171,7 +179,9 @@ public static class PreviewSceneBuilder
                 body.LengthMm,
                 positions,
                 indices,
-                isTail));
+                isTail,
+                rollDegrees,
+                isInterlocked));
         }
 
         // A cut outside the bar is not a cut on this bar: the payload and the result are two
@@ -713,11 +723,35 @@ public sealed class PreviewViewModel : ObservableObject
 
         StockRow? matchedStock = FindStockRow(stock, out PrototypeResult? currentResult);
         HashSet<string>? tailIds = null;
-        if (matchedStock is not null && matchedStock.HasTailPiece)
+        Dictionary<string, double>? rollById = null;
+        HashSet<string>? interlockedIds = null;
+        if (matchedStock is not null)
         {
-            tailIds = new HashSet<string>(
-                matchedStock.Placements.Where(p => p.IsTailPiece).Select(p => p.InstanceId),
-                StringComparer.Ordinal);
+            if (matchedStock.HasTailPiece)
+            {
+                tailIds = new HashSet<string>(
+                    matchedStock.Placements.Where(p => p.IsTailPiece).Select(p => p.InstanceId),
+                    StringComparer.Ordinal);
+            }
+
+            PlacedRow[] ordered = matchedStock.Placements.OrderBy(p => p.StartMm).ToArray();
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                PlacedRow placement = ordered[i];
+                if (Math.Abs(placement.RollDegrees) > 1e-6)
+                {
+                    rollById ??= new Dictionary<string, double>(StringComparer.Ordinal);
+                    rollById[placement.InstanceId] = placement.RollDegrees;
+                }
+
+                if (i > 0 && placement.CommonCutPartnerId is null
+                    && double.IsFinite(placement.ProfileAdvanceMm)
+                    && placement.ProfileAdvanceMm < -1e-6)
+                {
+                    interlockedIds ??= new HashSet<string>(StringComparer.Ordinal);
+                    interlockedIds.Add(placement.InstanceId);
+                }
+            }
         }
 
         double rightClampMm = currentResult?.Settings.RightClampDeadzoneMm ?? 0;
@@ -734,7 +768,9 @@ public sealed class PreviewViewModel : ObservableObject
             gapStartMm,
             gapMm,
             gapIsRemnant,
-            remnantOverride);
+            remnantOverride,
+            rollById,
+            interlockedIds);
         TailOperatorNotice = matchedStock is { HasTailPiece: true }
             ? ResultsViewModel.FormatTailOperatorNotice(matchedStock)
             : string.Empty;
@@ -972,9 +1008,17 @@ public sealed class PreviewViewModel : ObservableObject
                     : PreviewPalette.ArgbAt(0);
             int displayIndex = i + 1;
             bool tr = Loc.Current.Language == Loc.Turkish;
+            string rollTag = Math.Abs(body.RollDegrees) > 1e-6
+                ? FormattableString.Invariant($" · ⟲ {body.RollDegrees:0.#}°")
+                : string.Empty;
+            string interlockTag = body.IsInterlocked
+                ? (tr ? " · [GEÇME]" : " · [INTERLOCK]")
+                : string.Empty;
             string tailTag = tr ? " · [AYNADA SAĞLAM]" : " · [KEEP IN CHUCK]";
             string label = FormattableString.Invariant(
                 $"#{displayIndex} {body.InstanceId} · {body.LengthMm:0.#} mm @ {body.StartMm:0.#} mm") +
+                rollTag +
+                interlockTag +
                 (body.IsTailPiece ? tailTag : string.Empty);
 
             builder.Add(new PreviewPlacedBodyItem(

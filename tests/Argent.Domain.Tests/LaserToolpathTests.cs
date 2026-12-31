@@ -247,7 +247,7 @@ public sealed class LaserToolpathTests
 
         var p2Left = BuildSquareEndCut("P2-left", ContourKind.EndCutLeft, 470.2) with { MinXMm = 470.2, MaxXMm = 510.2 };
         var p2Right = BuildSquareEndCut("P2-right", ContourKind.EndCutRight, 970.2);
-        var p2 = new ExtractedPartContours("P2", "p2.step", "RectangularTube", 470.2, 500.0, 40, 40, 2, false, 0, 40.0, null, false,
+        var p2 = new ExtractedPartContours("P2", "p2.step", "RectangularTube", 470.2, 500.0, 40, 40, 2, false, 0, 40.0, "P1", false,
             ImmutableArray.Create(p2Left, p2Right), ImmutableArray<string>.Empty);
 
         var p3 = BuildSquarePart("P3", startMm: 970.4, lengthMm: 400.0, commonCutPartnerId: "P2");
@@ -1003,11 +1003,16 @@ public sealed class LaserToolpathTests
         var p2Cross = new ExtractedPartContours("P2", "p2.step", "Square", 460, 490, 40, 40, 2, false, 0, 40, "P1", false,
             ImmutableArray.Create(p2LeftCrossing, BuildSquareEndCut("P2-R", ContourKind.EndCutRight, 950)), ImmutableArray<string>.Empty);
 
-        var crossRes = LaserToolpathPipeline.Generate(
-            new StockContourInput(1, "JOB-CROSS", 6000, 0, 0, 0.2, 0, false, null, ImmutableArray.Create(p1Cross, p2Cross)));
-        Assert.True(crossRes.IsSuccess, string.Join("; ", crossRes.Errors));
-        Assert.Equal(0, crossRes.Toolpath!.Statistics.CommonCutSavedCount);
-        Assert.Contains(crossRes.Toolpath.OrderedContours, c => c.ContourId == "P2-L");
+        var crossInput = new StockContourInput(1, "JOB-CROSS", 6000, 0, 0, 0.2, 0, false, null, ImmutableArray.Create(p1Cross, p2Cross));
+        var crossDedup = CommonCutDeduplicator.Deduplicate(crossInput);
+        Assert.Equal(0, crossDedup.CommonCutSavedCount);
+        Assert.Contains(crossDedup.Parts.SelectMany(p => p.Contours), c => c.Contour.ContourId == "P2-L");
+        Assert.Contains(crossDedup.Warnings, w => w.Contains("incompatible", StringComparison.OrdinalIgnoreCase));
+
+        // Fail-closed NEIGHBOUR-GOUGE gate must also reject the physically intersecting 40 mm crossing miters.
+        var crossRes = LaserToolpathPipeline.Generate(crossInput);
+        Assert.False(crossRes.IsSuccess);
+        Assert.Contains(crossRes.Errors, e => e.Contains("neighbour gouge", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(crossRes.Warnings, w => w.Contains("incompatible", StringComparison.OrdinalIgnoreCase));
 
         // 2. Multi-contour I-Beam: prev has 3 square end cuts at X=500 (top flange Z=+48, web Z in [-40,40], bottom flange Z=-48).

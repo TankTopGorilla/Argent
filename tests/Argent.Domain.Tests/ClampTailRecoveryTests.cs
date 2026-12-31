@@ -570,10 +570,28 @@ public class ClampTailRecoveryTests
             new PartRequest(tail, 1),
         });
 
-        // 5010 + 5 + 1000 = 6015 > 6000 -> cannot fit without illegal bounding-box overlap; must use 2 bars!
+        // 5010 + 5 + 1000 = 6015 > 6000 with square-face clearance. PROFILE INTERLOCK (tuck): rolling the
+        // tail 180° makes its 45° front miter parallel to the body's rear miter, so the two SEPARATE cuts
+        // only need reqAdv (-40) + gap + kerf (5) = -35 mm of station separation; the flush tail sits at
+        // 5000, i.e. -10 mm, which honours it. One bar, no shared cut, never a real-material overlap.
+        // (Previously this asserted 2 bars because non-shared boundaries clamped reqAdv at 0.)
         NestOutcome outcome = Nester.Nest(job);
         Assert.True(outcome.IsSuccess);
-        Assert.Equal(2, outcome.Result!.Stocks.Length);
+        StockResult stock = Assert.Single(outcome.Result!.Stocks);
+        Placement[] ordered = stock.Placements.OrderBy(p => p.StartXMm).ToArray();
+        Assert.Equal(2, ordered.Length);
+        Assert.True(ordered[1].IsTailPiece);
+        Assert.Null(ordered[1].CommonCut);
+        Assert.Equal(5000.0, ordered[1].StartXMm, 6);
+
+        (_, _, _, EndProfile bodyRight) = EndProfileMath.TransformEnds(
+            body.LeftEnd, body.RightEnd, body.LeftProfile, body.RightProfile, ordered[0].IsReversed, ordered[0].RollDegrees);
+        (_, _, EndProfile tailLeft, _) = EndProfileMath.TransformEnds(
+            tail.LeftEnd, tail.RightEnd, tail.LeftProfile, tail.RightProfile, ordered[1].IsReversed, ordered[1].RollDegrees);
+        double reqAdv = EndProfileMath.RequiredProfileAdvance(bodyRight, tailLeft);
+        double separation = ordered[1].StartXMm - (ordered[0].StartXMm + 5010);
+        Assert.True(separation < 0, $"expected a tucked (negative) station separation, got {separation}");
+        Assert.True(separation >= reqAdv + settings.SeparationMm - 1e-6, $"separation {separation} < reqAdv {reqAdv} + 5");
         Assert.Empty(NestPlanValidator.Validate(job, outcome.Result!));
     }
 

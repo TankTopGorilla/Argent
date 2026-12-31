@@ -649,7 +649,57 @@ public static class PrototypeRunner
         };
     }
 
-    private static JobReport ToReport(
+    /// <summary>Below this magnitude a non-shared profile advance is numerical noise, not a tuck.</summary>
+    internal const double TuckAdvanceEpsilonMm = 1e-6;
+
+    /// <summary>
+    /// The plan's <c>ProfileAdvanceMm</c> for a placement after the first. A shared cut records the
+    /// measured required advance unchanged. A separately cut boundary records only a real
+    /// interlock ("tuck": the left end nests into the previous part's right end, so the advance
+    /// is negative); a positive or negligible non-shared advance stays 0, because the plain
+    /// inter-part gap + kerf it is cut with already clears it.
+    /// </summary>
+    internal static double PlanProfileAdvance(bool sharedCut, double requiredAdvanceMm)
+    {
+        if (sharedCut)
+            return requiredAdvanceMm;
+
+        return double.IsFinite(requiredAdvanceMm) && requiredAdvanceMm < -TuckAdvanceEpsilonMm
+            ? requiredAdvanceMm
+            : 0;
+    }
+
+    /// <summary>
+    /// Computes the realized <c>ProfileAdvanceMm</c> for a placement after the first, accounting for
+    /// the actual gap between neighbours on the bar. Shared cuts keep their required advance
+    /// unchanged. Separately cut boundaries only record a tuck when the actual gap is strictly
+    /// tighter than <paramref name="separationMm"/> (not when a wide scrap gap separates them, such
+    /// as ahead of a clamp-tail piece), clamped to the overlap actually realized.
+    /// </summary>
+    internal static double PlanProfileAdvance(
+        bool sharedCut,
+        double requiredAdvanceMm,
+        double actualGapMm,
+        double separationMm)
+    {
+        if (sharedCut)
+            return requiredAdvanceMm;
+
+        if (!double.IsFinite(requiredAdvanceMm)
+            || !double.IsFinite(actualGapMm)
+            || !double.IsFinite(separationMm))
+        {
+            return 0;
+        }
+
+        if (actualGapMm >= separationMm - TuckAdvanceEpsilonMm)
+            return 0;
+
+        double realized = Math.Max(requiredAdvanceMm, actualGapMm - separationMm);
+        return realized < -TuckAdvanceEpsilonMm ? realized : 0;
+    }
+
+    internal static JobReport ToReport(
         Job job,
         string label,
         NestOutcome outcome,
@@ -684,6 +734,7 @@ public static class PrototypeRunner
             Placement[] orderedPlacements = stock.Placements.OrderBy(p => p.StartXMm).ToArray();
             var placedBuilder = ImmutableArray.CreateBuilder<PlacedRow>(orderedPlacements.Length);
             EndProfile previousRightProfile = EndProfile.Constant;
+            double previousEndMm = 0;
 
             for (int i = 0; i < orderedPlacements.Length; i++)
             {
@@ -702,12 +753,13 @@ public static class PrototypeRunner
                         p.IsReversed,
                         p.RollDegrees);
 
-                double profileAdvanceMm = 0;
-                if (i > 0 && p.CommonCut is not null)
-                {
-                    profileAdvanceMm = EndProfileMath.RequiredProfileAdvance(
-                        previousRightProfile, effectiveLeftProfile);
-                }
+                double profileAdvanceMm = i > 0
+                    ? PlanProfileAdvance(
+                        p.CommonCut is not null,
+                        EndProfileMath.RequiredProfileAdvance(previousRightProfile, effectiveLeftProfile),
+                        p.StartXMm - previousEndMm,
+                        job.Settings.SeparationMm)
+                    : 0;
 
                 placedBuilder.Add(new PlacedRow(
                     p.InstanceId.Value,
@@ -723,6 +775,7 @@ public static class PrototypeRunner
                     IsTailPiece: p.IsTailPiece));
 
                 previousRightProfile = effectiveRightProfile;
+                previousEndMm = p.StartXMm + info.LengthMm;
             }
 
             ImmutableArray<PlacedRow> placed = placedBuilder.MoveToImmutable();

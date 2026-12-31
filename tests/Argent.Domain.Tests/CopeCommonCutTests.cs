@@ -355,7 +355,9 @@ public class CopeCommonCutTests
             roundAllowed, kerf);
         Assert.False(sharpSearch.Mating.CanMate);
 
-        // End-to-end in Nester: non-complementary copes remain separate with full SeparationMm.
+        // End-to-end in Nester: non-complementary copes remain two SEPARATE cuts (no common cut), but the
+        // nester rolls PB 90° so its ears tuck into PA's troughs: separation = reqAdv + gap + kerf with
+        // reqAdv = -(2R - sqrt(2)R) for R = 16. (Previously asserted 505 mm: the tuck was clamped away.)
         ImportedPartDefinition pipeA = PipePart("PA", 500.0, new SquareEndCut(), TwoRegionCope, EndProfile.Constant, sharpRight);
         ImportedPartDefinition pipeB = PipePart("PB", 400.0, TwoRegionCope, new SquareEndCut(), sharpLeft, EndProfile.Constant);
 
@@ -364,7 +366,8 @@ public class CopeCommonCutTests
         Assert.True(outcome.IsSuccess);
         Placement[] ordered = Assert.Single(outcome.Result!.Stocks).Placements.OrderBy(p => p.StartXMm).ToArray();
         Assert.Null(ordered[1].CommonCut);
-        Assert.Equal(505.0, ordered[1].StartXMm, 6);
+        double expectedTuck = -(2.0 * 16.0 - Math.Sqrt(2.0) * 16.0);
+        Assert.Equal(500.0 + expectedTuck + 5.0, ordered[1].StartXMm, 2);
         Assert.Empty(NestPlanValidator.Validate(job, outcome.Result));
     }
 

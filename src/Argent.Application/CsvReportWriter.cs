@@ -55,6 +55,16 @@ public static class CsvReportWriter
                         (null, false, true) => string.Create(CultureInfo.InvariantCulture, $"Roll {row.RollDegrees:0.#}°"),
                         (null, false, false) => string.Empty,
                     };
+                    if (TuckDisplay.IsTuck(row, i))
+                    {
+                        // Never a shared cut: name the interlock so the column cannot be misread.
+                        string tuck = TuckDisplay.Describe(row, ordered[i - 1].InstanceId);
+                        tuck = char.ToUpperInvariant(tuck[0]) + tuck[1..];
+                        sharedCutWith = string.IsNullOrEmpty(sharedCutWith)
+                            ? tuck
+                            : sharedCutWith + " · " + tuck;
+                    }
+
                     if (row.IsTailPiece)
                     {
                         sharedCutWith = string.IsNullOrEmpty(sharedCutWith)

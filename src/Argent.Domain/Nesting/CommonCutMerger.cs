@@ -140,17 +140,18 @@ public static class CommonCutMerger
         for (int i = 1; i < result.Length; i++)
         {
             double separation = originalStarts[i] - (originalStarts[i - 1] + result[i - 1].LengthMm);
-            if (separation < kerfMm - LengthMath.EpsilonMm)
-            {
-                throw new ArgumentException(
-                    $"slot '{result[i].InstanceId}' enters the merge {separation} mm after its neighbour, " +
-                    $"below the kerf {kerfMm}",
-                    nameof(ordered));
-            }
 
             if (!ends.TryGetValue(result[i - 1].InstanceId, out var prevInfo)
                 || !ends.TryGetValue(result[i].InstanceId, out var currInfo))
             {
+                if (separation < kerfMm - LengthMath.EpsilonMm)
+                {
+                    throw new ArgumentException(
+                        $"slot '{result[i].InstanceId}' enters the merge {separation} mm after its neighbour, " +
+                        $"below the kerf {kerfMm}",
+                        nameof(ordered));
+                }
+
                 result[i] = result[i] with { StartMm = originalStarts[i] - shift };
                 continue;
             }
@@ -165,6 +166,18 @@ public static class CommonCutMerger
                 currInfo.Left, currInfo.Right,
                 currInfo.LeftProfile, currInfo.RightProfile,
                 incomingOrientation.IsReversed, incomingOrientation.RollDegrees);
+
+            // A non-common-cut profile interlock ("tuck") legitimately enters below one kerf, even
+            // negative: the floor is the true two-cut clearance reqAdv + kerf, never less.
+            double incomingAdvance = SafeRequiredAdvance(prevRightProfile, currLeftProfile) ?? 0;
+            double separationFloor = Math.Min(kerfMm, incomingAdvance + kerfMm);
+            if (separation < separationFloor - LengthMath.EpsilonMm)
+            {
+                throw new ArgumentException(
+                    $"slot '{result[i].InstanceId}' enters the merge {separation} mm after its neighbour, " +
+                    $"below the kerf {kerfMm} plus its end-profile advance {incomingAdvance}",
+                    nameof(ordered));
+            }
 
             // 1. Square/square in current orientation: exact kerf-only merge.
             if (prevRightCut is SquareEndCut && currLeftCut is SquareEndCut)
@@ -226,6 +239,21 @@ public static class CommonCutMerger
                 double origRightBound = originalStarts[i] + result[i].LengthMm
                                         + EndProfileMath.RightStockOvershoot(currInfo.RightProfile);
 
+                // Re-orienting this part changes its RIGHT end too: the next boundary entered the
+                // merge with a separation sized for the incoming orientation (possibly a tuck), so a
+                // candidate may never demand more advance there than the incoming orientation did.
+                EndProfile? nextLeftProfile = null;
+                double incomingNextAdvance = 0;
+                if (i + 1 < result.Length
+                    && ends.TryGetValue(result[i + 1].InstanceId, out var nextInfo))
+                {
+                    (_, _, nextLeftProfile, _) = EndProfileMath.TransformEnds(
+                        nextInfo.Left, nextInfo.Right,
+                        nextInfo.LeftProfile, nextInfo.RightProfile,
+                        result[i + 1].IsReversed, result[i + 1].RollDegrees);
+                    incomingNextAdvance = SafeRequiredAdvance(currRightProfile, nextLeftProfile) ?? double.PositiveInfinity;
+                }
+
                 bool hasBest = false;
                 PartAxialOrientation bestCandidate = default;
                 MiterMatingResult bestMating = default;
@@ -274,6 +302,13 @@ public static class CommonCutMerger
                     if (candRightBound > origRightBound + LengthMath.EpsilonMm)
                         continue;
 
+                    if (nextLeftProfile is not null
+                        && !((SafeRequiredAdvance(candRightProfile, nextLeftProfile) ?? double.PositiveInfinity)
+                             <= incomingNextAdvance + LengthMath.EpsilonMm))
+                    {
+                        continue;
+                    }
+
                     if (!hasBest
                         || penalty < bestPenalty
                         || (penalty == bestPenalty && mating.FlatnessErrorMm < bestMating.FlatnessErrorMm - 1e-6))
@@ -304,11 +339,31 @@ public static class CommonCutMerger
 
             if (!mergedViaSearch)
             {
-                result[i] = result[i] with { StartMm = originalStarts[i] - shift };
+                // Two separate cuts. The separation is preserved, so a tucked boundary keeps its
+                // exact reqAdv + clearance; record the (non-positive) profile advance it relies on.
+                result[i] = result[i] with
+                {
+                    StartMm = originalStarts[i] - shift,
+                    CommonCut = null,
+                    ProfileAdvanceMm = incomingAdvance < -LengthMath.EpsilonMm ? incomingAdvance : 0,
+                };
             }
         }
 
         return result.ToImmutableArray();
+    }
+
+    /// <summary>RequiredProfileAdvance, or null when the profiles are sampled on different θ bases.</summary>
+    private static double? SafeRequiredAdvance(EndProfile leftNeighbourRight, EndProfile nextLeft)
+    {
+        try
+        {
+            return EndProfileMath.RequiredProfileAdvance(leftNeighbourRight, nextLeft);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static bool TryAcceptSharedCutMerge(

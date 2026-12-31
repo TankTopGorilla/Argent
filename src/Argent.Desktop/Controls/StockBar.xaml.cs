@@ -56,6 +56,14 @@ public partial class StockBar : UserControl
 
     public static readonly DependencyProperty CutMarksProperty = CutMarksPropertyKey.DependencyProperty;
 
+    private static readonly DependencyPropertyKey InterlocksPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(Interlocks),
+        typeof(IEnumerable<StockBarItem>),
+        typeof(StockBar),
+        new PropertyMetadata(Array.Empty<StockBarItem>()));
+
+    public static readonly DependencyProperty InterlocksProperty = InterlocksPropertyKey.DependencyProperty;
+
     public static readonly DependencyProperty StartGapWidthProperty = DependencyProperty.Register(
         nameof(StartGapWidth),
         typeof(double),
@@ -213,6 +221,12 @@ public partial class StockBar : UserControl
     /// <summary>The segments whose left boundary is a shared cut, drawn as a 2 px line.</summary>
     public IEnumerable<StockBarItem> CutMarks => (IEnumerable<StockBarItem>)GetValue(CutMarksProperty);
 
+    /// <summary>
+    /// The segments whose span tucks into the left neighbour's WITHOUT a shared cut (a separately cut
+    /// profile interlock). Drawn as a striped band over the true overlap region, never as a cut mark.
+    /// </summary>
+    public IEnumerable<StockBarItem> Interlocks => (IEnumerable<StockBarItem>)GetValue(InterlocksProperty);
+
     public double StartGapWidth
     {
         get => (double)GetValue(StartGapWidthProperty);
@@ -306,6 +320,7 @@ public partial class StockBar : UserControl
 
         bar.SetValue(SeparatorsPropertyKey, items.Where(item => item.ShowLeftSeparator).ToArray());
         bar.SetValue(CutMarksPropertyKey, items.Where(item => item.SharedCutBefore).ToArray());
+        bar.SetValue(InterlocksPropertyKey, items.Where(item => item.IsInterlock).ToArray());
         bar.UpdateSelectedSegments(items);
     }
 

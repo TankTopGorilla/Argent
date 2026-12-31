@@ -162,13 +162,44 @@ public static class ExportValidator
                     validItems.Add(item);
             }
 
-            if (validItems.Count > 1)
+            if (validItems.Count > 0)
             {
                 validItems.Sort((a, b) => a.StartMm.CompareTo(b.StartMm));
-                for (int i = 1; i < validItems.Count; i++)
+                for (int i = 0; i < validItems.Count; i++)
                 {
-                    ExportItemDto prev = validItems[i - 1];
                     ExportItemDto curr = validItems[i];
+                    if (curr.IsTailPiece && i != validItems.Count - 1)
+                    {
+                        violations.Add(
+                            $"{label}: tail piece '{curr.InstanceId}' must be the last placement on the stock");
+                    }
+
+                    if (i == 0)
+                    {
+                        if (curr.CommonCutPartnerId is not null)
+                        {
+                            violations.Add(
+                                $"{label}: first item '{curr.InstanceId}' cannot name common-cut partner '{curr.CommonCutPartnerId}'");
+                        }
+
+                        continue;
+                    }
+
+                    ExportItemDto prev = validItems[i - 1];
+                    if (curr.CommonCutPartnerId is not null &&
+                        !string.Equals(curr.CommonCutPartnerId, prev.InstanceId, StringComparison.Ordinal))
+                    {
+                        violations.Add(
+                            $"{label}: item '{curr.InstanceId}' names common-cut partner '{curr.CommonCutPartnerId}' but its left neighbour is '{prev.InstanceId}'");
+                    }
+
+                    double minPartLength = Math.Min(prev.ExpectedLengthMm, curr.ExpectedLengthMm);
+                    if (curr.AllowedOverlapBeforeMm >= minPartLength)
+                    {
+                        violations.Add(FormattableString.Invariant(
+                            $"{label}: item '{curr.InstanceId}' allowed overlap {curr.AllowedOverlapBeforeMm:F6} mm must be strictly less than both its length {curr.ExpectedLengthMm:F6} mm and previous item '{prev.InstanceId}' length {prev.ExpectedLengthMm:F6} mm"));
+                    }
+
                     double actual = curr.StartMm - (prev.StartMm + prev.ExpectedLengthMm);
                     double minAllowed = curr.AllowedOverlapBeforeMm > 0
                         ? -curr.AllowedOverlapBeforeMm
@@ -352,9 +383,18 @@ public static class ExportValidator
         {
             violations.Add($"{label}: bounding box is not finite");
         }
-        else if (result.BBoxXMax <= result.BBoxXMin)
+        else
         {
-            violations.Add($"{label}: bounding box X interval is empty ({result.BBoxXMin}..{result.BBoxXMax})");
+            if (result.BBoxXMax <= result.BBoxXMin)
+            {
+                violations.Add($"{label}: bounding box X interval is empty ({result.BBoxXMin}..{result.BBoxXMax})");
+            }
+
+            if (result.BBoxYMax < result.BBoxYMin || result.BBoxZMax < result.BBoxZMin)
+            {
+                violations.Add(
+                    $"{label}: bounding box Y/Z interval is inverted (Y: {result.BBoxYMin}..{result.BBoxYMax}, Z: {result.BBoxZMin}..{result.BBoxZMax})");
+            }
         }
 
         if (result.Warnings is null)

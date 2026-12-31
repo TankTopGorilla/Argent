@@ -425,7 +425,12 @@ public class CrossBarCompactionTests
         Assert.All(outB.Result.Stocks.SelectMany(s => s.Placements), p => Assert.Null(p.CommonCut));
         Assert.Empty(NestPlanValidator.Validate(jobB, outB.Result));
 
-        // 3) Mixed rack [6000×2, 3000×2] with A1=1500, A2=1498, B1=1518, B2=1518: stays on 3 bars (two 3000 + one 6000)!
+        // 3) Mixed rack [6000×2, 3000×2] with A1=1500, A2=1498, B1=1518, B2=1518:
+        //    With AllowCommonCuts == false, no shared cuts are created (every CommonCut == null) so the
+        //    job still CANNOT collapse onto 2×3000 mm (A1+A2=3003>3000; B1+B2 tucked = 1518+1518-40+5 = 3001>3000).
+        //    Cross-bar compaction now runs for profiled parts to realize non-common-cut tucks, eliminating
+        //    one redundant 3000 mm bar (1×3000 + 1×6000 instead of 2×3000 + 1×6000) while keeping 0 common cuts.
+        //    (Previously asserted 3 bars because AllowCommonCuts == false skipped CompactAcrossBars completely.)
         EndProfile miterL = PlanarMiter(isLeft: true, angleDeg: 45.0, azimuthDeg: 0.0);
         EndProfile miterR = PlanarMiter(isLeft: false, angleDeg: 45.0, azimuthDeg: 0.0);
         var noCommonRack = new JobSettings(
@@ -449,8 +454,9 @@ public class CrossBarCompactionTests
             });
         NestOutcome outC = Nester.Nest(jobC, new NestingOptions { Strategy = NestStrategy.FirstFitDecreasing });
         Assert.True(outC.IsSuccess);
-        Assert.Equal(3, outC.Result!.Stocks.Length);
-        Assert.Equal(new[] { (3000.0, 2), (6000.0, 1) }, outC.Result.ConsumedByLength.Select(c => (c.LengthMm, c.Count)));
+        Assert.All(outC.Result!.Stocks.SelectMany(s => s.Placements), p => Assert.Null(p.CommonCut));
+        Assert.Equal(2, outC.Result.Stocks.Length);
+        Assert.Equal(new[] { (3000.0, 1), (6000.0, 1) }, outC.Result.ConsumedByLength.Select(c => (c.LengthMm, c.Count)));
         Assert.Empty(NestPlanValidator.Validate(jobC, outC.Result));
     }
 

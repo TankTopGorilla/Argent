@@ -74,8 +74,8 @@ public static class LaserToolpathPipeline
             effectiveOptions,
             accumulatedWarnings);
 
-        // 7. Stage 5: Fail-closed pre-export validation.
-        ToolpathValidationResult validation = BeforeExportValidator.Validate(solved);
+        // 7. Stage 5: Fail-closed pre-export validation (including per-azimuth neighbour-gouge gate).
+        ToolpathValidationResult validation = BeforeExportValidator.Validate(solved, input);
         if (!validation.IsValid)
         {
             return new ToolpathGenerationResult(

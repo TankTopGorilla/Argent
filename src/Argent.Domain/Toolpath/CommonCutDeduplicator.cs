@@ -42,6 +42,7 @@ public static class CommonCutDeduplicator
     public const string HeadTrimContourId = "head-trim-cutoff";
 
     private const double TailEndToleranceMm = 1.5;
+    private const double CommonCutNegativePenetrationToleranceMm = 0.05;
     private const double CommonCutYzToleranceMm = 2.5;
     private const double CommonCutOpposingNormalCosLimit = -0.95;
     private const double CommonCutBevelDiffLimitDeg = 3.0;
@@ -121,15 +122,15 @@ public static class CommonCutDeduplicator
             ExtractedPartContours prev = orderedParts[i - 1];
             ExtractedPartContours curr = orderedParts[i];
 
+            // ONLY an explicit nesting-declared partner may share one cut. An axial overlap without a
+            // partner (AllowedOverlapBeforeMm > 0, CommonCutPartnerId == null) is an INTERLOCKED / tucked
+            // non-common-cut boundary (e.g. saddle-cope ears entering the neighbour's troughs): BOTH end
+            // cuts are real, physically separate cuts and dropping either would scrap a part.
             bool explicitPartnerMatch =
                 !string.IsNullOrEmpty(curr.CommonCutPartnerId)
                 && string.Equals(curr.CommonCutPartnerId, prev.InstanceId, StringComparison.Ordinal);
 
-            bool overlapPartnerMatch =
-                string.IsNullOrEmpty(curr.CommonCutPartnerId)
-                && curr.AllowedOverlapBeforeMm > 0.0;
-
-            if (!explicitPartnerMatch && !overlapPartnerMatch)
+            if (!explicitPartnerMatch)
                 continue;
 
             var prevList = partWorkingContours[i - 1];
@@ -230,9 +231,13 @@ public static class CommonCutDeduplicator
         if (prevRight.IsClosed != currLeft.IsClosed)
             return false;
 
-        double minXGap = Math.Abs(currLeft.MinXMm - prevRight.MinXMm);
-        double maxXGap = Math.Abs(currLeft.MaxXMm - prevRight.MaxXMm);
-        if (minXGap > axialTolMm || maxXGap > axialTolMm)
+        // Signed directional axial gap: valid shared cuts have currLeft >= prevRight - 0.05 mm
+        // (delta ≈ +axialKerf >= 0). Solid penetration > 0.05 mm must NEVER be merged so that
+        // currLeft stays intact and BeforeExportValidator fails closed on neighbour gouge.
+        double minXDelta = currLeft.MinXMm - prevRight.MinXMm;
+        double maxXDelta = currLeft.MaxXMm - prevRight.MaxXMm;
+        if (!(minXDelta >= -CommonCutNegativePenetrationToleranceMm && minXDelta <= axialTolMm
+              && maxXDelta >= -CommonCutNegativePenetrationToleranceMm && maxXDelta <= axialTolMm))
             return false;
 
         double yzDiff = 0.0;
@@ -251,7 +256,7 @@ public static class CommonCutDeduplicator
                 return false;
         }
 
-        matchScore = minXGap + maxXGap + yzDiff;
+        matchScore = Math.Abs(minXDelta) + Math.Abs(maxXDelta) + yzDiff;
         return true;
     }
 

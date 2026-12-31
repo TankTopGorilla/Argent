@@ -222,21 +222,29 @@
                              Background="{StaticResource PanelBrush}"
                              Foreground="{StaticResource TextPrimaryBrush}"
                              MaxHeight="150"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Tag="preview-placed-parts">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
-                                    <Rectangle Width="10"
+                                <Grid Margin="0,2,0,2" ToolTip="{Binding Label}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle Grid.Column="0"
+                                               Width="10"
                                                Height="10"
                                                Fill="{Binding Swatch}"
                                                VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding Label}"
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Label}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis"
                                                Margin="6,0,0,0" />
-                                </StackPanel>
+                                </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>

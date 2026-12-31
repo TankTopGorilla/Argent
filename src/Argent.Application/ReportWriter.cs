@@ -211,13 +211,20 @@ public static class ReportWriter
                     PlacedRow row = ordered[i];
                     string orientationSuffix = FormatOrientationNote(row);
                     string tailBadge = row.IsTailPiece ? " **[TAIL · KEEP IN CHUCK]**" : string.Empty;
-                    string partCell = Escape(row.InstanceId) + orientationSuffix + tailBadge;
+                    bool isTuck = TuckDisplay.IsTuck(row, i);
+                    string tuckBadge = isTuck
+                        ? $" **[INTERLOCKED · TUCK · −{Mm3(TuckDisplay.RecoveredMm(row, i))} mm]**"
+                        : string.Empty;
+                    string partCell = Escape(row.InstanceId) + orientationSuffix + tuckBadge + tailBadge;
                     string rightCutCell = row.IsTailPiece
                         ? "Raw 90° (no cut — stays in chuck)"
                         : CutCell(row.RightEnd, null);
+                    string leftCutCell = isTuck
+                        ? CutCell(row.LeftEnd, null) + " · " + Escape(TuckDisplay.Describe(row, ordered[i - 1].InstanceId))
+                        : CutCell(row.LeftEnd, row.CommonCutPartnerId);
                     sb.AppendLine(
                         $"| {i + 1} | {partCell} | {Mm3(row.LengthMm)} | " +
-                        $"{CutCell(row.LeftEnd, row.CommonCutPartnerId)} | {rightCutCell} | " +
+                        $"{leftCutCell} | {rightCutCell} | " +
                         $"{Mm3(row.StartMm)} | {Mm3(row.StartMm + row.LengthMm)} |");
                 }
 
@@ -452,7 +459,21 @@ public static class ReportWriter
     private static string SharedCuts(JobReport job)
     {
         int shared = job.Stocks.Sum(s => s.CommonCutCount);
-        return shared > 0 ? $", shared cuts **{shared}**" : string.Empty;
+        string text = shared > 0 ? $", shared cuts **{shared}**" : string.Empty;
+
+        // Separately cut interlocks are reported on their own: they save stock, never a cut.
+        int tucks = 0;
+        double recovered = 0;
+        foreach (StockRow stock in job.Stocks)
+        {
+            (int count, double mm) = TuckDisplay.Summarize(stock);
+            tucks += count;
+            recovered += mm;
+        }
+
+        return tucks > 0
+            ? text + $", interlocked tucks **{tucks}** (separate cuts, {Mm3(recovered)} mm recovered)"
+            : text;
     }
 
     /// <summary>"2 × 6000 mm, 1 × 12000 mm" — bars consumed, per length.</summary>
@@ -618,4 +639,51 @@ public static class ReportWriter
         [JsonPropertyName("placements")]
         public required PlacementJsonPayload[] Placements { get; init; }
     }
+}
+
+/// <summary>
+/// One definition of a separately cut profile interlock ("tuck") for every report: a placement
+/// after the first whose left end nests into its left neighbour's right end
+/// (<see cref="PlacedRow.ProfileAdvanceMm"/> &lt; 0) while the boundary is still cut twice
+/// (<see cref="PlacedRow.CommonCutPartnerId"/> is null). It is never a shared cut; the
+/// millimetres it recovers are exactly <c>-ProfileAdvanceMm</c> versus a plain gap + kerf.
+/// </summary>
+internal static class TuckDisplay
+{
+    /// <summary>True for a tucked (interlocked, separately cut) placement at <paramref name="index"/> &gt; 0.</summary>
+    public static bool IsTuck(PlacedRow row, int index) =>
+        index > 0
+        && row.CommonCutPartnerId is null
+        && double.IsFinite(row.ProfileAdvanceMm)
+        && row.ProfileAdvanceMm < -PrototypeRunner.TuckAdvanceEpsilonMm;
+
+    /// <summary>The stock length the interlock recovers (0 for anything that is not a tuck).</summary>
+    public static double RecoveredMm(PlacedRow row, int index) =>
+        IsTuck(row, index) ? -row.ProfileAdvanceMm : 0;
+
+    /// <summary>Count and recovered millimetres of tucks on one stock (placements read in start order).</summary>
+    public static (int Count, double RecoveredMm) Summarize(StockRow stock)
+    {
+        if (stock.Placements.IsDefaultOrEmpty)
+            return (0, 0);
+
+        PlacedRow[] ordered = stock.Placements.OrderBy(p => p.StartMm).ToArray();
+        int count = 0;
+        double recovered = 0;
+        for (int i = 1; i < ordered.Length; i++)
+        {
+            if (!IsTuck(ordered[i], i))
+                continue;
+            count++;
+            recovered += -ordered[i].ProfileAdvanceMm;
+        }
+
+        return (count, recovered);
+    }
+
+    /// <summary>"interlocked tuck with A#1 · separate cuts · nested 9.370 mm" (invariant culture).</summary>
+    public static string Describe(PlacedRow row, string previousInstanceId) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"interlocked tuck with {previousInstanceId} · separate cuts · nested {-row.ProfileAdvanceMm:F3} mm");
 }

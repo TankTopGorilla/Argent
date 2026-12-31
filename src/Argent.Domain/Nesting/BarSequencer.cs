@@ -18,6 +18,15 @@ public static class BarSequencer
 {
     private const int ExactDpPartLimit = 10;
 
+    /// <summary>Tuck savings closer than this (µm) are treated as equal so effort decides.</summary>
+    private const long TuckEffortEpsilonMicrons = (long)(EndProfileMath.InterlockEffortEpsilonMm * 1000.0);
+
+    private static long TuckBucket(long microns) =>
+        (microns + TuckEffortEpsilonMicrons / 2) / TuckEffortEpsilonMicrons;
+
+    private static int CompareTuck(long a, long b) =>
+        TuckBucket(a).CompareTo(TuckBucket(b));
+
     /// <summary>Result of sequencing one stock bar prior to (or prepared for) common-cut merging.</summary>
     public readonly record struct SequencedBarSlot(
         PartInstanceId InstanceId,
@@ -42,7 +51,8 @@ public static class BarSequencer
     private readonly record struct TransitionEdge(
         bool IsMated,
         long OverlapMicrons,
-        double SeparationMm);
+        double SeparationMm,
+        long TuckMicrons = 0);
 
     private readonly record struct PathState(
         bool Valid,
@@ -52,7 +62,9 @@ public static class BarSequencer
         ulong PackedOrder,
         int RollSum,
         int PrevPart,
-        int PrevOrient)
+        int PrevOrient,
+        long TuckMicrons = 0,
+        int StartPenalty = 0)
     {
         public bool IsBetterIntermediateThan(in PathState other)
         {
@@ -60,9 +72,59 @@ public static class BarSequencer
             if (!other.Valid) return true;
             if (MatedBoundaries != other.MatedBoundaries) return MatedBoundaries > other.MatedBoundaries;
             if (OverlapMicrons != other.OverlapMicrons) return OverlapMicrons > other.OverlapMicrons;
+            int tuck = CompareTuck(TuckMicrons, other.TuckMicrons);
+            if (tuck != 0) return tuck > 0;
             if (PenaltySum != other.PenaltySum) return PenaltySum < other.PenaltySum;
+            if (TuckMicrons != other.TuckMicrons) return TuckMicrons > other.TuckMicrons;
             if (PackedOrder != other.PackedOrder) return PackedOrder < other.PackedOrder;
+            if (StartPenalty != other.StartPenalty) return StartPenalty < other.StartPenalty;
             return RollSum < other.RollSum;
+        }
+    }
+
+    /// <summary>
+    /// Greedy / local-search objective, compared lexicographically: square start, mated (shared-cut)
+    /// boundaries, recovered shared overlap, recovered non-common-cut tuck length (with the
+    /// <see cref="EndProfileMath.InterlockEffortEpsilonMm"/> effort window), square end, effort.
+    /// </summary>
+    private readonly record struct SequenceScore(
+        int StartSq, int Mated, long Overlap, long Tuck, int EndSq, int NegPenalty)
+        : IComparable<SequenceScore>
+    {
+        public int CompareTo(SequenceScore other)
+        {
+            int c = StartSq.CompareTo(other.StartSq);
+            if (c != 0) return c;
+            c = Mated.CompareTo(other.Mated);
+            if (c != 0) return c;
+            c = Overlap.CompareTo(other.Overlap);
+            if (c != 0) return c;
+            c = CompareTuck(Tuck, other.Tuck);
+            if (c != 0) return c;
+            c = EndSq.CompareTo(other.EndSq);
+            if (c != 0) return c;
+            c = NegPenalty.CompareTo(other.NegPenalty);
+            if (c != 0) return c;
+            return Tuck.CompareTo(other.Tuck);
+        }
+    }
+
+    private readonly record struct StepScore(int IsMated, long Overlap, long Tuck, int IsEndSqBonus, int NegPenalty)
+        : IComparable<StepScore>
+    {
+        public int CompareTo(StepScore other)
+        {
+            int c = IsMated.CompareTo(other.IsMated);
+            if (c != 0) return c;
+            c = Overlap.CompareTo(other.Overlap);
+            if (c != 0) return c;
+            c = CompareTuck(Tuck, other.Tuck);
+            if (c != 0) return c;
+            c = IsEndSqBonus.CompareTo(other.IsEndSqBonus);
+            if (c != 0) return c;
+            c = NegPenalty.CompareTo(other.NegPenalty);
+            if (c != 0) return c;
+            return Tuck.CompareTo(other.Tuck);
         }
     }
 
@@ -103,7 +165,9 @@ public static class BarSequencer
                 return original;
         }
 
-        // Fast short-circuit if identity arrival order in arrival orientations already won.
+        // Fast short-circuit if identity arrival order in arrival orientations already won: keep the
+        // arrival stations unless the reflowed layout only compacts them (e.g. it realizes
+        // non-common-cut profile tucks the arrival layout did not take).
         bool unchanged = true;
         for (int i = 0; i < n; i++)
         {
@@ -117,14 +181,32 @@ public static class BarSequencer
             }
         }
 
-        if (unchanged)
-            return original;
-
         if (!TryBuildReflowedSlots(
                 arrivalSlots, partStates, bestParts, bestOrients, stockLengthMm, settings,
                 out ImmutableArray<SequencedBarSlot> reflowed))
         {
             return original;
+        }
+
+        if (unchanged)
+        {
+            bool onlyCompacts = true;
+            bool anyMoved = false;
+            for (int i = 0; i < n; i++)
+            {
+                double delta = reflowed[i].StartMm - original[i].StartMm;
+                if (delta > LengthMath.EpsilonMm)
+                {
+                    onlyCompacts = false;
+                    break;
+                }
+
+                if (delta < -LengthMath.EpsilonMm)
+                    anyMoved = true;
+            }
+
+            if (!onlyCompacts || !anyMoved)
+                return original;
         }
 
         return reflowed;
@@ -169,6 +251,42 @@ public static class BarSequencer
 
                     CollectRoundMatchingRolls(infoJ.Right, infoJ.RightProfile, infoI.Left, infoI.LeftProfile, infoI.Right, infoI.RightProfile, extraRolls[i]);
                     CollectRoundMatchingRolls(infoJ.Left, EndProfileMath.ReverseAxial(infoJ.LeftProfile), infoI.Left, infoI.LeftProfile, infoI.Right, infoI.RightProfile, extraRolls[i]);
+                }
+            }
+
+            // Non-common-cut profile interlock ("tuck") rolls: for every distinct facing pair, query
+            // EndProfileMath.FindBestProfileInterlock over the round pipe's legal rolls (unflipped
+            // and flipped separately) so arbitrary CAD azimuths get their exact optimum in addition
+            // to the 0/90/180/270 cardinal rolls.
+            PartAxialOrientation[] unflippedRound = baseAllowed.Where(o => !o.IsReversed).ToArray();
+            PartAxialOrientation[] flippedRound = baseAllowed.Where(o => o.IsReversed).ToArray();
+            var cachedInterlockRolls = new Dictionary<(EndProfile, EndProfile, EndProfile, EndProfile), HashSet<int>>();
+            for (int i = 0; i < n; i++)
+            {
+                var infoI = ends[arrivalSlots[i].InstanceId];
+                for (int j = 0; j < n; j++)
+                {
+                    if (i == j) continue;
+                    var infoJ = ends[arrivalSlots[j].InstanceId];
+                    var key = (infoJ.RightProfile, infoJ.LeftProfile, infoI.LeftProfile, infoI.RightProfile);
+                    if (!cachedInterlockRolls.TryGetValue(key, out HashSet<int>? cached))
+                    {
+                        cached = new HashSet<int>();
+                        CollectRoundInterlockRolls(
+                            infoJ.RightProfile, infoI.Left, infoI.LeftProfile, infoI.Right, infoI.RightProfile,
+                            unflippedRound, flippedRound, cached);
+                        if (!infoJ.LeftProfile.IsConstant)
+                        {
+                            CollectRoundInterlockRolls(
+                                EndProfileMath.ReverseAxial(infoJ.LeftProfile),
+                                infoI.Left, infoI.LeftProfile, infoI.Right, infoI.RightProfile,
+                                unflippedRound, flippedRound, cached);
+                        }
+
+                        cachedInterlockRolls[key] = cached;
+                    }
+
+                    extraRolls[i].UnionWith(cached);
                 }
             }
 
@@ -287,6 +405,63 @@ public static class BarSequencer
         }
     }
 
+    private static readonly PartAxialOrientation[] CardinalUnflipped =
+    {
+        new(false, 0), new(false, 90), new(false, 180), new(false, 270),
+    };
+
+    private static readonly PartAxialOrientation[] CardinalFlipped =
+    {
+        new(true, 0), new(true, 90), new(true, 180), new(true, 270),
+    };
+
+    /// <summary>
+    /// Adds the integer roll (unflipped and flipped) discovered by
+    /// <see cref="EndProfileMath.FindBestProfileInterlock"/> against <paramref name="targetRight"/>
+    /// when it improves on the best cardinal (0/90/180/270) roll by more than the effort window.
+    /// </summary>
+    private static void CollectRoundInterlockRolls(
+        EndProfile targetRight,
+        EndCut rawLeftCut,
+        EndProfile rawLeftProfile,
+        EndCut rawRightCut,
+        EndProfile rawRightProfile,
+        IReadOnlyList<PartAxialOrientation> unflippedRound,
+        IReadOnlyList<PartAxialOrientation> flippedRound,
+        HashSet<int> rollAngles)
+    {
+        if (targetRight.IsConstant || targetRight.Count != EndProfileMath.ExpectedProfileSamples)
+            return;
+
+        if (!rawLeftProfile.IsConstant && rawLeftProfile.Count == targetRight.Count)
+        {
+            ProfileInterlockResult bestAll = EndProfileMath.FindBestProfileInterlock(
+                targetRight, rawLeftCut, rawLeftProfile, rawRightCut, rawRightProfile, unflippedRound);
+            ProfileInterlockResult bestCardinal = EndProfileMath.FindBestProfileInterlock(
+                targetRight, rawLeftCut, rawLeftProfile, rawRightCut, rawRightProfile, CardinalUnflipped);
+            if (bestAll.Found
+                && (!bestCardinal.Found
+                    || bestAll.ProfileAdvanceMm < bestCardinal.ProfileAdvanceMm - EndProfileMath.InterlockEffortEpsilonMm))
+            {
+                rollAngles.Add((int)Math.Round(bestAll.RightOrientation.NormalizedRollDegrees) % 360);
+            }
+        }
+
+        if (!rawRightProfile.IsConstant && rawRightProfile.Count == targetRight.Count)
+        {
+            ProfileInterlockResult bestAll = EndProfileMath.FindBestProfileInterlock(
+                targetRight, rawLeftCut, rawLeftProfile, rawRightCut, rawRightProfile, flippedRound);
+            ProfileInterlockResult bestCardinal = EndProfileMath.FindBestProfileInterlock(
+                targetRight, rawLeftCut, rawLeftProfile, rawRightCut, rawRightProfile, CardinalFlipped);
+            if (bestAll.Found
+                && (!bestCardinal.Found
+                    || bestAll.ProfileAdvanceMm < bestCardinal.ProfileAdvanceMm - EndProfileMath.InterlockEffortEpsilonMm))
+            {
+                rollAngles.Add((int)Math.Round(bestAll.RightOrientation.NormalizedRollDegrees) % 360);
+            }
+        }
+    }
+
     private static int FindBestCyclicRoll(EndProfile targetRight, EndProfile sourceLeft, double toleranceMm)
     {
         int count = targetRight.Count;
@@ -325,14 +500,30 @@ public static class BarSequencer
         JobSettings settings)
     {
         double reqAdv = EndProfileMath.RequiredProfileAdvance(leftState.RightProfile, rightState.LeftProfile);
-        double unmergedSep = Math.Max(0, reqAdv) + settings.SeparationMm;
+
+        // Two separate cuts: the exact clearance rule is reqAdv + SeparationMm, which is NEGATIVE
+        // when the right part's ears tuck into the left part's troughs (profile interlock). Never
+        // clamp it to SeparationMm — that would throw the tuck away.
+        double unmergedSep = reqAdv + settings.SeparationMm;
+        long tuckMicrons = Math.Max(0L, (long)Math.Round(-reqAdv * 1000.0));
+
+        if (!settings.AllowCommonCuts)
+        {
+            // No shared cut exists without common cuts: every boundary is two separate cuts and
+            // its only saving is the profile tuck.
+            return new TransitionEdge(
+                IsMated: false,
+                OverlapMicrons: 0,
+                SeparationMm: unmergedSep,
+                TuckMicrons: tuckMicrons);
+        }
 
         if (leftState.RightCut is SquareEndCut && rightState.LeftCut is SquareEndCut)
         {
             return new TransitionEdge(
                 IsMated: true,
                 OverlapMicrons: 0,
-                SeparationMm: settings.AllowCommonCuts ? settings.KerfMm : unmergedSep);
+                SeparationMm: settings.KerfMm);
         }
 
         MiterMatingResult mating = EndProfileMath.TryCheckSharedCutMating(
@@ -346,15 +537,14 @@ public static class BarSequencer
             return new TransitionEdge(
                 IsMated: true,
                 OverlapMicrons: overlapMicrons,
-                SeparationMm: settings.AllowCommonCuts
-                    ? mating.ProfileAdvanceMm + mating.AxialKerfMm
-                    : unmergedSep);
+                SeparationMm: mating.ProfileAdvanceMm + mating.AxialKerfMm);
         }
 
         return new TransitionEdge(
             IsMated: false,
             OverlapMicrons: 0,
-            SeparationMm: unmergedSep);
+            SeparationMm: unmergedSep,
+            TuckMicrons: tuckMicrons);
     }
 
     private static TransitionEdge[,,,] BuildEdgeTable(
@@ -423,7 +613,9 @@ public static class BarSequencer
                         PackedOrder: (ulong)u,
                         RollSum: (int)Math.Round(s.NormalizedRoll),
                         PrevPart: -1,
-                        PrevOrient: -1);
+                        PrevOrient: -1,
+                        TuckMicrons: 0,
+                        StartPenalty: s.Penalty);
                 }
             }
 
@@ -455,7 +647,9 @@ public static class BarSequencer
                                     PackedOrder: (cur.PackedOrder << 4) | (uint)v,
                                     RollSum: cur.RollSum + (int)Math.Round(sv.NormalizedRoll),
                                     PrevPart: u,
-                                    PrevOrient: ou);
+                                    PrevOrient: ou,
+                                    TuckMicrons: cur.TuckMicrons + edge.TuckMicrons,
+                                    StartPenalty: cur.StartPenalty);
 
                                 if (candidate.IsBetterIntermediateThan(in dp[nextMask, v, ov]))
                                 {
@@ -523,9 +717,13 @@ public static class BarSequencer
     {
         if (a.MatedBoundaries != b.MatedBoundaries) return a.MatedBoundaries > b.MatedBoundaries;
         if (a.OverlapMicrons != b.OverlapMicrons) return a.OverlapMicrons > b.OverlapMicrons;
+        int tuck = CompareTuck(a.TuckMicrons, b.TuckMicrons);
+        if (tuck != 0) return tuck > 0;
         if (aEndSquare != bEndSquare) return aEndSquare > bEndSquare;
         if (a.PenaltySum != b.PenaltySum) return a.PenaltySum < b.PenaltySum;
+        if (a.TuckMicrons != b.TuckMicrons) return a.TuckMicrons > b.TuckMicrons;
         if (a.PackedOrder != b.PackedOrder) return a.PackedOrder < b.PackedOrder;
+        if (a.StartPenalty != b.StartPenalty) return a.StartPenalty < b.StartPenalty;
         return a.RollSum < b.RollSum;
     }
 
@@ -538,7 +736,7 @@ public static class BarSequencer
     {
         bestParts = Array.Empty<int>();
         bestOrients = Array.Empty<int>();
-        (int StartSq, int Mated, long Overlap, int EndSq, int NegPenalty) bestScore = default;
+        SequenceScore bestScore = default;
         bool hasBest = false;
         TransitionEdge[,,,] edges = BuildEdgeTable(n, partStates, settings);
 
@@ -575,7 +773,7 @@ public static class BarSequencer
                 int prevOrient = orients[step - 1];
                 int pickPart = -1;
                 int pickOrient = -1;
-                (int IsMated, long Overlap, int IsEndSqBonus, int NegPenalty) pickScore = default;
+                StepScore pickScore = default;
 
                 for (int v = 0; v < n; v++)
                 {
@@ -585,7 +783,7 @@ public static class BarSequencer
                         OrientationState sv = partStates[v][ov];
                         TransitionEdge edge = edges[prevPart, prevOrient, v, ov];
                         int endSqBonus = step == n - 1 && sv.EndSquare ? 1 : 0;
-                        var score = (edge.IsMated ? 1 : 0, edge.OverlapMicrons, endSqBonus, -sv.Penalty);
+                        var score = new StepScore(edge.IsMated ? 1 : 0, edge.OverlapMicrons, edge.TuckMicrons, endSqBonus, -sv.Penalty);
 
                         if (pickPart < 0 || score.CompareTo(pickScore) > 0)
                         {
@@ -656,7 +854,7 @@ public static class BarSequencer
         return hasBest;
     }
 
-    private static (int StartSq, int Mated, long Overlap, int EndSq, int NegPenalty) ScoreSequence(
+    private static SequenceScore ScoreSequence(
         int[] parts,
         int[] orients,
         OrientationState[][] partStates,
@@ -667,6 +865,7 @@ public static class BarSequencer
         int endSq = partStates[parts[n - 1]][orients[n - 1]].EndSquare ? 1 : 0;
         int mated = 0;
         long overlap = 0;
+        long tuck = 0;
         int penalty = partStates[parts[0]][orients[0]].Penalty;
 
         for (int i = 1; i < n; i++)
@@ -675,10 +874,11 @@ public static class BarSequencer
             TransitionEdge edge = edges[parts[i - 1], orients[i - 1], parts[i], orients[i]];
             if (edge.IsMated) mated++;
             overlap += edge.OverlapMicrons;
+            tuck += edge.TuckMicrons;
             penalty += curr.Penalty;
         }
 
-        return (startSq, mated, overlap, endSq, -penalty);
+        return new SequenceScore(startSq, mated, overlap, tuck, endSq, -penalty);
     }
 
     private static bool TryBuildReflowedSlots(
@@ -698,6 +898,7 @@ public static class BarSequencer
 
         var builder = ImmutableArray.CreateBuilder<SequencedBarSlot>(n);
         double cursor = 0;
+        double maxRightMaterialUnmerged = double.NegativeInfinity;
 
         for (int pos = 0; pos < n; pos++)
         {
@@ -714,13 +915,12 @@ public static class BarSequencer
             {
                 OrientationState prevState = partStates[bestParts[pos - 1]][bestOrients[pos - 1]];
                 TransitionEdge edge = EvaluateEdge(prevState, state, settings);
+                startMm = cursor + PreMergeSeparation(prevState, state, edge, settings);
 
-                // Enter with unmerged separation so CommonCutMerger (when enabled) cleanly
-                // pulls mated cuts together from valid pre-merge stations; verify both pre-merge
-                // and final merged right material remain inside the usable bar window.
-                double reqAdv = EndProfileMath.RequiredProfileAdvance(prevState.RightProfile, state.LeftProfile);
-                double conservativeSep = Math.Max(settings.SeparationMm, reqAdv + settings.SeparationMm);
-                startMm = cursor + conservativeSep;
+                // A tuck can never be deeper than the previous part is long (station order is the
+                // plan's part order); a degenerate profile that demands it is not a legal layout.
+                if (startMm <= builder[pos - 1].StartMm + LengthMath.EpsilonMm)
+                    return false;
 
                 // Ensure even after common-cut merging the left material does not cross EffectiveStartMm.
                 double mergedCandidate = cursor + edge.SeparationMm;
@@ -735,6 +935,10 @@ public static class BarSequencer
                 return false;
 
             double endMm = startMm + orig.LengthMm;
+            double rightMat = endMm + state.RightOvershootMm;
+            if (rightMat > maxRightMaterialUnmerged)
+                maxRightMaterialUnmerged = rightMat;
+
             builder.Add(new SequencedBarSlot(
                 orig.InstanceId,
                 startMm,
@@ -747,9 +951,7 @@ public static class BarSequencer
 
         // Check if even unmerged fits rightClampStartMm; if unmerged overshoots ONLY because of
         // recovered miter overlap / kerf savings when AllowCommonCuts is true, evaluate merged span.
-        OrientationState lastState = partStates[bestParts[n - 1]][bestOrients[n - 1]];
-        double rightMaterialUnmerged = cursor + lastState.RightOvershootMm;
-        if (LengthMath.LessEquals(rightMaterialUnmerged, rightClampStartMm))
+        if (LengthMath.LessEquals(maxRightMaterialUnmerged, rightClampStartMm))
         {
             reflowed = builder.MoveToImmutable();
             return true;
@@ -767,8 +969,7 @@ public static class BarSequencer
             OrientationState prevState = partStates[bestParts[pos - 1]][bestOrients[pos - 1]];
             OrientationState currState = partStates[bestParts[pos]][bestOrients[pos]];
             TransitionEdge edge = EvaluateEdge(prevState, currState, settings);
-            double reqAdv = EndProfileMath.RequiredProfileAdvance(prevState.RightProfile, currState.LeftProfile);
-            double conservativeSep = Math.Max(settings.SeparationMm, reqAdv + settings.SeparationMm);
+            double conservativeSep = PreMergeSeparation(prevState, currState, edge, settings);
             double effectiveSep = edge.IsMated && edge.SeparationMm <= conservativeSep + LengthMath.EpsilonMm
                 ? edge.SeparationMm
                 : conservativeSep;
@@ -789,10 +990,31 @@ public static class BarSequencer
         if (!LengthMath.LessEquals(maxMergedRightMaterial, rightClampStartMm))
             return false;
 
-        // Return conservative pre-merge stations (every separation >= SeparationMm >= KerfMm)
-        // so CommonCutMerger.Merge compacts all mated boundaries cleanly inside
-        // [EffectiveStartMm, rightClampStartMm].
+        // Return pre-merge stations (mated boundaries enter at >= SeparationMm >= KerfMm, tucked
+        // non-common-cut boundaries at their exact reqAdv + SeparationMm) so CommonCutMerger.Merge
+        // compacts all mated boundaries cleanly inside [EffectiveStartMm, rightClampStartMm].
         reflowed = builder.MoveToImmutable();
         return true;
+    }
+
+    /// <summary>
+    /// Station separation a boundary enters <see cref="CommonCutMerger"/> with. A mated boundary
+    /// (common cuts enabled) enters conservatively at <c>max(SeparationMm, reqAdv + SeparationMm,
+    /// shared separation)</c> so the merger pulls the shared cut together from a valid station; every
+    /// other boundary is two separate cuts and enters at its exact clearance
+    /// <c>reqAdv + SeparationMm</c> (negative for a profile tuck), which the merger preserves.
+    /// </summary>
+    private static double PreMergeSeparation(
+        in OrientationState prevState,
+        in OrientationState currState,
+        in TransitionEdge edge,
+        JobSettings settings)
+    {
+        double reqAdv = EndProfileMath.RequiredProfileAdvance(prevState.RightProfile, currState.LeftProfile);
+        double separate = reqAdv + settings.SeparationMm;
+        if (settings.AllowCommonCuts && edge.IsMated)
+            return Math.Max(Math.Max(settings.SeparationMm, separate), edge.SeparationMm);
+
+        return separate;
     }
 }

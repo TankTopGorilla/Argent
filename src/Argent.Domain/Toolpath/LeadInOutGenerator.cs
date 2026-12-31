@@ -34,6 +34,15 @@ public static class LeadInOutGenerator
     private const double MaxOuterXOverrunMm = 1.25;
     private const double DeadzoneLeadMarginMm = 0.25;
 
+    /// <summary>Extra safety margin (beyond kerf/2) kept between any lead/overcut and a neighbour part's material.</summary>
+    public const double NeighbourClearanceMarginMm = 0.1;
+
+    /// <summary>Shortest lead worth emitting; below this the lead is suppressed and the pierce lands on the contour.</summary>
+    public const double MinUsefulLeadMm = 0.3;
+
+    private const double ClearanceSampleStepMm = 0.1;
+    private const int ClearanceBisectionIterations = 32;
+
     public static LeadGenerationResult Generate(
         ImmutableArray<SequencedContour> contours,
         StockContourInput input,
@@ -47,7 +56,43 @@ public static class LeadInOutGenerator
 
         // Pre-sort parts along +X so non-shared outer end-cut lead-in/out can be clamped
         // cleanly away from neighboring parts (never gouging an adjacent finished part).
-        var orderedParts = input.Parts.IsDefaultOrEmpty
+        var orderedParts = OrderParts(input);
+
+        // Per-azimuth end-cut material boundaries of every placed part, built from its REAL 3D
+        // end-cut contours (not its axial bounding box), so interlocked / tucked non-common-cut ends
+        // (ears entering the neighbour's troughs, axial spans overlapping) are protected exactly.
+        var (leftBoundaries, rightBoundaries) = BuildPartEndBoundaries(orderedParts);
+        double requiredClearance = ComputeRequiredNeighbourClearanceMm(input, options);
+
+        foreach (var contour in contours)
+        {
+            outContours.Add(BuildContourWaypoints(
+                contour,
+                orderedParts,
+                leftBoundaries,
+                rightBoundaries,
+                requiredClearance,
+                input,
+                options,
+                warnings));
+        }
+
+        return new LeadGenerationResult(outContours.MoveToImmutable(), warnings.ToImmutable());
+    }
+
+    /// <summary>Required lead/overcut clearance from neighbour material: kerf/2 + <see cref="NeighbourClearanceMarginMm"/>.</summary>
+    public static double ComputeRequiredNeighbourClearanceMm(StockContourInput input, LaserExportOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(options);
+        double kerf = double.IsFinite(input.KerfMm) && input.KerfMm > 0.0
+            ? input.KerfMm
+            : (double.IsFinite(options.KerfMm) && options.KerfMm > 0.0 ? options.KerfMm : 0.0);
+        return (0.5 * kerf) + NeighbourClearanceMarginMm;
+    }
+
+    internal static ExtractedPartContours[] OrderParts(StockContourInput input) =>
+        input.Parts.IsDefaultOrEmpty
             ? Array.Empty<ExtractedPartContours>()
             : input.Parts
                 .Select((part, idx) => (part, idx))
@@ -56,17 +101,48 @@ public static class LeadInOutGenerator
                 .Select(x => x.part)
                 .ToArray();
 
-        foreach (var contour in contours)
+    internal static (EndCutMaterialBoundary?[] Left, EndCutMaterialBoundary?[] Right) BuildPartEndBoundaries(
+        ExtractedPartContours[] orderedParts)
+    {
+        var left = new EndCutMaterialBoundary?[orderedParts.Length];
+        var right = new EndCutMaterialBoundary?[orderedParts.Length];
+        for (int i = 0; i < orderedParts.Length; i++)
         {
-            outContours.Add(BuildContourWaypoints(contour, orderedParts, input, options, warnings));
+            ExtractedPartContours part = orderedParts[i];
+            if (part.Contours.IsDefaultOrEmpty)
+                continue;
+
+            double startX = part.StartMm;
+            double endX = part.StartMm + part.LengthMm;
+
+            left[i] = EndCutMaterialBoundary.Create(
+                part.InstanceId,
+                materialBelow: false,
+                part.Contours
+                    .Where(c => c.Kind == ContourKind.EndCutLeft && !c.Points.IsDefaultOrEmpty)
+                    .Select(c => ((IReadOnlyList<Vec3D>)c.Points.Select(p => p.PositionMm).ToArray(), c.IsClosed)),
+                fallbackBoundaryX: startX,
+                farLimitX: endX);
+
+            right[i] = EndCutMaterialBoundary.Create(
+                part.InstanceId,
+                materialBelow: true,
+                part.Contours
+                    .Where(c => (c.Kind == ContourKind.EndCutRight || c.Kind == ContourKind.Cutoff) && !c.Points.IsDefaultOrEmpty)
+                    .Select(c => ((IReadOnlyList<Vec3D>)c.Points.Select(p => p.PositionMm).ToArray(), c.IsClosed)),
+                fallbackBoundaryX: endX,
+                farLimitX: startX);
         }
 
-        return new LeadGenerationResult(outContours.MoveToImmutable(), warnings.ToImmutable());
+        return (left, right);
     }
 
     private static LeadEquippedContour BuildContourWaypoints(
         SequencedContour contour,
         ExtractedPartContours[] orderedParts,
+        EndCutMaterialBoundary?[] leftBoundaries,
+        EndCutMaterialBoundary?[] rightBoundaries,
+        double requiredClearance,
         StockContourInput input,
         LaserExportOptions options,
         ImmutableArray<string>.Builder warnings)
@@ -85,6 +161,28 @@ public static class LeadInOutGenerator
 
         ContourSamplePoint entry = pts[0];
         bool isInner = ToolpathSequencer.IsInnerKind(contour.Kind);
+
+        // Neighbour material guard on the scrap side (outer, non-shared cuts only; inner holes stay inside
+        // their slug). EndCutLeft approaches from -X -> guarded by part k-1's RIGHT end-cut boundary;
+        // EndCutRight/Cutoff approaches from +X -> guarded by part k+1's LEFT end-cut boundary.
+        bool outerScrapIsMinusX = contour.Kind == ContourKind.EndCutLeft
+            || string.Equals(contour.PartInstanceId, CommonCutDeduplicator.HeadTrimPartInstanceId, StringComparison.Ordinal);
+
+        EndCutMaterialBoundary? prevRightGuard = null;
+        EndCutMaterialBoundary? nextLeftGuard = null;
+        if (!isInner && !contour.IsSharedCommonCut)
+        {
+            int k = contour.PartOrderIndex;
+            if (k - 1 >= 0 && k - 1 < rightBoundaries.Length)
+                prevRightGuard = rightBoundaries[k - 1];
+            if (k + 1 >= 0 && k + 1 < leftBoundaries.Length)
+                nextLeftGuard = leftBoundaries[k + 1];
+        }
+
+        EndCutMaterialBoundary? scrapSideGuard = outerScrapIsMinusX ? prevRightGuard : nextLeftGuard;
+        EndCutMaterialBoundary[] guards = scrapSideGuard is not null
+            ? [scrapSideGuard]
+            : Array.Empty<EndCutMaterialBoundary>();
         Vec3D entryNormal = NormalizeOrDefault(entry.SurfaceNormal, Vec3D.UnitZ);
         Vec3D centroid = ComputeCentroid(pts);
 
@@ -177,7 +275,9 @@ public static class LeadInOutGenerator
                 scrapIsMinusX,
                 orderedParts,
                 input,
-                contour);
+                contour,
+                hasPrevBoundary: prevRightGuard is not null,
+                hasNextBoundary: nextLeftGuard is not null);
 
             leadInDir = options.LeadInShape == LeadShape.Linear
                 ? ComputeAngledLinearLeadDir(baseScrapDir, forwardTangent, entryNormal, options.LeadInAngleDeg)
@@ -204,23 +304,39 @@ public static class LeadInOutGenerator
 
         // Build pierce point and lead-in polyline.
         WorldMoveWaypoint pierceWp;
+        List<Vec3D>? leadInPositions = null;
         if (effectiveLeadIn > 1e-6)
         {
-            var leadInPositions = BuildLeadInPositions(
+            List<Vec3D> BuildLeadIn(double lengthMm, ImmutableArray<string>.Builder sink) => BuildLeadInPositions(
                 entry.PositionMm,
                 leadInDir,
                 baseScrapDir,
                 forwardTangent,
                 entryNormal,
                 centroid,
-                effectiveLeadIn,
+                lengthMm,
                 options.LeadInShape,
                 isInner,
                 outerMinAllowedX,
                 outerMaxAllowedX,
                 contour,
-                warnings);
+                sink);
 
+            leadInPositions = guards.Length > 0
+                ? FitLeadToNeighbourClearance(
+                    BuildLeadIn,
+                    effectiveLeadIn,
+                    guards,
+                    requiredClearance,
+                    entry.PositionMm,
+                    contour,
+                    "lead-in",
+                    warnings)
+                : BuildLeadIn(effectiveLeadIn, warnings);
+        }
+
+        if (leadInPositions is not null && leadInPositions.Count >= 2)
+        {
             pierceWp = new WorldMoveWaypoint(
                 ToolpathMoveKind.Rapid,
                 leadInPositions[0],
@@ -271,7 +387,10 @@ public static class LeadInOutGenerator
         // Optional overcut along the start of a closed loop past closure.
         if (contour.IsClosed && options.OvercutLengthMm > 1e-6 && pts.Length >= 2)
         {
+            int overcutStart = waypoints.Count;
             AppendOvercut(waypoints, pts, options.OvercutLengthMm);
+            if (guards.Length > 0)
+                TruncateOvercutForNeighbourClearance(waypoints, overcutStart, guards, requiredClearance, contour, warnings);
         }
 
         // Optional lead-out moving into scrap / interior away from the cut boundary.
@@ -311,7 +430,9 @@ public static class LeadInOutGenerator
                     scrapIsMinusX,
                     orderedParts,
                     input,
-                    contour);
+                    contour,
+                    hasPrevBoundary: prevRightGuard is not null,
+                    hasNextBoundary: nextLeftGuard is not null);
 
                 effectiveLeadOut = ClampOuterLeadLengthForBounds(
                     exitWp.PositionMm.X,
@@ -324,11 +445,37 @@ public static class LeadInOutGenerator
                     warnings);
             }
 
+            Vec3D leadOutTarget = exitWp.PositionMm + (leadOutDir * effectiveLeadOut);
+            if (effectiveLeadOut > 1e-6 && guards.Length > 0)
+            {
+                Vec3D exitPos = exitWp.PositionMm;
+                Vec3D outDir = leadOutDir;
+                List<Vec3D>? fitted = FitLeadToNeighbourClearance(
+                    (len, _) => [exitPos, exitPos + (outDir * len)],
+                    effectiveLeadOut,
+                    guards,
+                    requiredClearance,
+                    exitPos,
+                    contour,
+                    "lead-out",
+                    warnings);
+
+                if (fitted is null || fitted.Count < 2)
+                {
+                    effectiveLeadOut = 0.0;
+                }
+                else
+                {
+                    leadOutTarget = fitted[^1];
+                    effectiveLeadOut = exitPos.DistanceTo(leadOutTarget);
+                }
+            }
+
             if (effectiveLeadOut > 1e-6)
             {
                 waypoints.Add(new WorldMoveWaypoint(
                     ToolpathMoveKind.LeadOut,
-                    exitWp.PositionMm + (leadOutDir * effectiveLeadOut),
+                    leadOutTarget,
                     exitWp.SurfaceNormal,
                     exitWp.CutFaceNormal,
                     exitWp.BevelAngleDeg));
@@ -336,6 +483,134 @@ public static class LeadInOutGenerator
         }
 
         return new LeadEquippedContour(contour, pierceWp, waypoints.ToImmutable());
+    }
+
+    /// <summary>
+    /// Fits a lead polyline (built by <paramref name="build"/> for a given length) so that EVERY point
+    /// along it (densely sampled) keeps at least <paramref name="requiredClearance"/> from every neighbour
+    /// material boundary at its own azimuth. Returns the full lead when already safe, the longest safe
+    /// shortened lead (bisection) with an advisory warning, or <c>null</c> (lead suppressed, pierce on
+    /// contour) when the longest safe lead is below <see cref="MinUsefulLeadMm"/>.
+    /// </summary>
+    private static List<Vec3D>? FitLeadToNeighbourClearance(
+        Func<double, ImmutableArray<string>.Builder, List<Vec3D>> build,
+        double requestedLength,
+        EndCutMaterialBoundary[] guards,
+        double requiredClearance,
+        Vec3D anchor,
+        SequencedContour contour,
+        string kindLabel,
+        ImmutableArray<string>.Builder warnings)
+    {
+        var scratch = ImmutableArray.CreateBuilder<string>();
+        bool IsSafe(double len)
+        {
+            scratch.Clear();
+            List<Vec3D> candidate = build(len, scratch);
+            return MinNeighbourClearance(candidate, guards, out _) >= requiredClearance - 1e-9;
+        }
+
+        if (IsSafe(requestedLength))
+            return build(requestedLength, warnings);
+
+        double lo = 0.0;
+        double hi = requestedLength;
+        for (int iter = 0; iter < ClearanceBisectionIterations; iter++)
+        {
+            double mid = 0.5 * (lo + hi);
+            if (IsSafe(mid))
+                lo = mid;
+            else
+                hi = mid;
+        }
+
+        double anchorClearance = MinNeighbourClearance([anchor], guards, out string? limitingPart);
+        string neighbourLabel = limitingPart ?? "?";
+        double reportedClearance = Math.Min(anchorClearance, 1e6);
+
+        if (lo < MinUsefulLeadMm || !IsSafe(lo))
+        {
+            warnings.Add(FormattableString.Invariant(
+                $"Contour '{contour.ContourId}' on part '{contour.PartInstanceId}': outer {kindLabel} SUPPRESSED (pierce/exit on contour) - longest lead keeping >= {requiredClearance:F2} mm (kerf/2 + {NeighbourClearanceMarginMm:F2}) clearance from neighbour part '{neighbourLabel}' material is {lo:F2} mm < minimal useful lead {MinUsefulLeadMm:F2} mm (contour-to-neighbour clearance at anchor {reportedClearance:F2} mm). Advisory: verify pierce quality on this interlocked boundary."));
+            return null;
+        }
+
+        List<Vec3D> fitted = build(lo, warnings);
+        warnings.Add(FormattableString.Invariant(
+            $"Contour '{contour.ContourId}' on part '{contour.PartInstanceId}': outer {kindLabel} shortened from {requestedLength:F2} mm to {lo:F2} mm to keep >= {requiredClearance:F2} mm (kerf/2 + {NeighbourClearanceMarginMm:F2}) clearance from neighbour part '{neighbourLabel}' material (per-azimuth end-cut boundary; contour-to-neighbour clearance at anchor {reportedClearance:F2} mm)."));
+        return fitted;
+    }
+
+    private static void TruncateOvercutForNeighbourClearance(
+        ImmutableArray<WorldMoveWaypoint>.Builder waypoints,
+        int overcutStart,
+        EndCutMaterialBoundary[] guards,
+        double requiredClearance,
+        SequencedContour contour,
+        ImmutableArray<string>.Builder warnings)
+    {
+        for (int i = Math.Max(1, overcutStart); i < waypoints.Count; i++)
+        {
+            if (waypoints[i].Kind != ToolpathMoveKind.Overcut)
+                continue;
+
+            List<Vec3D> seg = [waypoints[i - 1].PositionMm, waypoints[i].PositionMm];
+            if (MinNeighbourClearance(seg, guards, out string? limitingPart) >= requiredClearance - 1e-9)
+                continue;
+
+            int removed = waypoints.Count - i;
+            for (int r = waypoints.Count - 1; r >= i; r--)
+                waypoints.RemoveAt(r);
+
+            warnings.Add(FormattableString.Invariant(
+                $"Contour '{contour.ContourId}' on part '{contour.PartInstanceId}': overcut truncated ({removed} waypoint(s) dropped) to keep >= {requiredClearance:F2} mm clearance from neighbour part '{limitingPart ?? "?"}' material."));
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Minimum signed X clearance (mm) from neighbour material over a densely sampled polyline
+    /// (positive = outside material). Returns a large finite value when no guard applies.
+    /// </summary>
+    internal static double MinNeighbourClearance(
+        IReadOnlyList<Vec3D> polyline,
+        EndCutMaterialBoundary[] guards,
+        out string? limitingPartId)
+    {
+        limitingPartId = null;
+        double minClearance = EndCutMaterialBoundary.FarClearanceMm;
+        if (polyline.Count == 0 || guards.Length == 0)
+            return minClearance;
+
+        void Evaluate(Vec3D p, ref double best, ref string? who)
+        {
+            foreach (var g in guards)
+            {
+                double c = g.ClearanceAt(p, out _);
+                if (c < best)
+                {
+                    best = c;
+                    who = g.PartInstanceId;
+                }
+            }
+        }
+
+        Evaluate(polyline[0], ref minClearance, ref limitingPartId);
+        for (int i = 1; i < polyline.Count; i++)
+        {
+            Vec3D a = polyline[i - 1];
+            Vec3D b = polyline[i];
+            double len = a.DistanceTo(b);
+            int n = double.IsFinite(len) ? Math.Max(1, (int)Math.Ceiling(len / ClearanceSampleStepMm)) : 1;
+            n = Math.Min(n, 10_000);
+            for (int s = 1; s <= n; s++)
+            {
+                double t = (double)s / n;
+                Evaluate(a + ((b - a) * t), ref minClearance, ref limitingPartId);
+            }
+        }
+
+        return minClearance;
     }
 
     private static Vec3D ComputeAngledLinearLeadDir(
@@ -599,7 +874,9 @@ public static class LeadInOutGenerator
         bool scrapIsMinusX,
         ExtractedPartContours[] orderedParts,
         StockContourInput input,
-        SequencedContour contour)
+        SequencedContour contour,
+        bool hasPrevBoundary,
+        bool hasNextBoundary)
     {
         double minAllowedX = MinOuterXMarginMm;
         double maxAllowedX = input.StockLengthMm + MaxOuterXOverrunMm;
@@ -638,7 +915,10 @@ public static class LeadInOutGenerator
         }
 
         // Clamp EndCutLeft away from any preceding non-shared part on the bar so we never gouge it.
-        if (contour.PartOrderIndex > 0 && contour.PartOrderIndex < orderedParts.Length)
+        // Axial bounding-box fallback ONLY when the neighbour has no real end-cut contour: otherwise the
+        // exact per-azimuth EndCutMaterialBoundary guard (kerf/2 + margin) governs, which is both safe
+        // and correct for interlocked/tucked ends whose axial spans overlap.
+        if (!hasPrevBoundary && contour.PartOrderIndex > 0 && contour.PartOrderIndex < orderedParts.Length)
         {
             ExtractedPartContours prevPart = orderedParts[contour.PartOrderIndex - 1];
             double prevEndX = prevPart.StartMm + prevPart.LengthMm;
@@ -647,7 +927,7 @@ public static class LeadInOutGenerator
         }
 
         // Clamp EndCutRight away from any following part on the bar so we never gouge it.
-        if (contour.PartOrderIndex >= 0 && contour.PartOrderIndex + 1 < orderedParts.Length)
+        if (!hasNextBoundary && contour.PartOrderIndex >= 0 && contour.PartOrderIndex + 1 < orderedParts.Length)
         {
             ExtractedPartContours nextPart = orderedParts[contour.PartOrderIndex + 1];
             if (baseX <= nextPart.StartMm + 1e-6)
@@ -817,4 +1097,228 @@ public static class LeadInOutGenerator
 
     private static WorldMoveWaypoint ToWaypoint(ToolpathMoveKind kind, ContourSamplePoint pt) =>
         new(kind, pt.PositionMm, pt.SurfaceNormal, pt.CutFaceNormal, pt.BevelAngleDeg);
+}
+
+/// <summary>
+/// Exact per-azimuth end-cut material boundary of one placed part, built from its REAL 3D end-cut
+/// contour polylines (closed tube loops or open-profile passes). For a query point the boundary X is
+/// interpolated on the closest boundary segment in the (Y, Z) section plane, which equals "the
+/// boundary at the same azimuth" on round/rectangular tubes and "nearest boundary in the section
+/// plane" on open profiles. Ties (axial boundary edges with zero section length) resolve to the most
+/// conservative X (deepest material extent). Used by <see cref="LeadInOutGenerator"/> to keep leads
+/// clear of neighbour parts and by <see cref="BeforeExportValidator"/>'s fail-closed NEIGHBOUR-GOUGE gate.
+/// </summary>
+internal sealed class EndCutMaterialBoundary
+{
+    /// <summary>Finite sentinel clearance for points that cannot touch this part's material.</summary>
+    public const double FarClearanceMm = 1e9;
+
+    private const double TieToleranceMm = 1e-3;
+    private const double MinProjectionDistanceMm = 3.0;
+    private const double ProjectionExtentRatio = 0.35;
+
+    private readonly Vec3D[] segA;
+    private readonly Vec3D[] segB;
+    private readonly double maxProjectionDistanceMm;
+
+    private EndCutMaterialBoundary(
+        string partInstanceId,
+        bool materialBelow,
+        Vec3D[] segA,
+        Vec3D[] segB,
+        double fallbackBoundaryX,
+        double farLimitX,
+        double maxProjectionDistanceMm)
+    {
+        PartInstanceId = partInstanceId;
+        MaterialBelow = materialBelow;
+        this.segA = segA;
+        this.segB = segB;
+        FallbackBoundaryX = fallbackBoundaryX;
+        FarLimitX = farLimitX;
+        this.maxProjectionDistanceMm = maxProjectionDistanceMm;
+    }
+
+    /// <summary>Owning part instance id.</summary>
+    public string PartInstanceId { get; }
+
+    /// <summary>
+    /// <c>true</c>: the part's material lies at X &lt;= boundary (this is the part's RIGHT end, guarding the
+    /// following part); <c>false</c>: material lies at X &gt;= boundary (LEFT end, guarding the preceding part).
+    /// </summary>
+    public bool MaterialBelow { get; }
+
+    /// <summary>Axial bounding-box boundary used when a query point is far from every boundary segment.</summary>
+    public double FallbackBoundaryX { get; }
+
+    /// <summary>Opposite (far) end of the part: points beyond it cannot be inside this part's material.</summary>
+    public double FarLimitX { get; }
+
+    public int SegmentCount => segA.Length;
+
+    public static EndCutMaterialBoundary? Create(
+        string partInstanceId,
+        bool materialBelow,
+        IEnumerable<(IReadOnlyList<Vec3D> Points, bool IsClosed)> polylines,
+        double fallbackBoundaryX,
+        double farLimitX)
+    {
+        var a = new List<Vec3D>();
+        var b = new List<Vec3D>();
+        double minY = double.MaxValue, maxY = double.MinValue;
+        double minZ = double.MaxValue, maxZ = double.MinValue;
+        double minX = double.MaxValue, maxX = double.MinValue;
+
+        foreach (var (points, isClosed) in polylines)
+        {
+            if (points is null || points.Count == 0)
+                continue;
+
+            var finite = new List<Vec3D>(points.Count);
+            foreach (var p in points)
+            {
+                if (!p.IsFinite)
+                    continue;
+                finite.Add(p);
+                minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y);
+                minZ = Math.Min(minZ, p.Z); maxZ = Math.Max(maxZ, p.Z);
+                minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X);
+            }
+
+            if (finite.Count == 0)
+                continue;
+
+            if (finite.Count == 1)
+            {
+                a.Add(finite[0]);
+                b.Add(finite[0]);
+                continue;
+            }
+
+            for (int i = 0; i + 1 < finite.Count; i++)
+            {
+                a.Add(finite[i]);
+                b.Add(finite[i + 1]);
+            }
+
+            if (isClosed && finite.Count > 2)
+            {
+                a.Add(finite[^1]);
+                b.Add(finite[0]);
+            }
+        }
+
+        if (a.Count == 0)
+            return null;
+
+        double extent = Math.Max(maxY - minY, maxZ - minZ);
+        double maxProj = Math.Max(MinProjectionDistanceMm, ProjectionExtentRatio * (double.IsFinite(extent) ? extent : 0.0));
+
+        double fallback = double.IsFinite(fallbackBoundaryX)
+            ? fallbackBoundaryX
+            : (materialBelow ? maxX : minX);
+        double far = double.IsFinite(farLimitX)
+            ? farLimitX
+            : (materialBelow ? double.MinValue : double.MaxValue);
+
+        // A bounding box fallback must never be less conservative than the real contour extent.
+        fallback = materialBelow ? Math.Max(fallback, maxX) : Math.Min(fallback, minX);
+
+        return new EndCutMaterialBoundary(partInstanceId, materialBelow, a.ToArray(), b.ToArray(), fallback, far, maxProj);
+    }
+
+    /// <summary>Creates a planar axial fallback boundary when a part has no explicit end-cut contour.</summary>
+    public static EndCutMaterialBoundary? CreatePlanar(
+        string partInstanceId,
+        bool materialBelow,
+        double boundaryX,
+        double farLimitX)
+    {
+        if (!double.IsFinite(boundaryX))
+            return null;
+
+        double far = double.IsFinite(farLimitX)
+            ? farLimitX
+            : (materialBelow ? double.MinValue : double.MaxValue);
+
+        return new EndCutMaterialBoundary(
+            partInstanceId,
+            materialBelow,
+            Array.Empty<Vec3D>(),
+            Array.Empty<Vec3D>(),
+            boundaryX,
+            far,
+            maxProjectionDistanceMm: -1.0);
+    }
+
+    /// <summary>Boundary X of this part's material at the azimuth / section position of <paramref name="p"/>.</summary>
+    public double BoundaryXAt(Vec3D p)
+    {
+        if (segA.Length == 0)
+            return FallbackBoundaryX;
+
+        double best = double.MaxValue;
+        for (int i = 0; i < segA.Length; i++)
+        {
+            double d = SectionDistance(i, p, out _);
+            if (d < best)
+                best = d;
+        }
+
+        if (!(best <= maxProjectionDistanceMm))
+            return FallbackBoundaryX;
+
+        double bx = MaterialBelow ? double.MinValue : double.MaxValue;
+        for (int i = 0; i < segA.Length; i++)
+        {
+            double d = SectionDistance(i, p, out double x);
+            if (d > best + TieToleranceMm)
+                continue;
+            bx = MaterialBelow ? Math.Max(bx, x) : Math.Min(bx, x);
+        }
+
+        return double.IsFinite(bx) && bx > double.MinValue && bx < double.MaxValue ? bx : FallbackBoundaryX;
+    }
+
+    /// <summary>
+    /// Signed axial clearance of <paramref name="p"/> from this part's material (positive = outside by
+    /// that many mm; negative = penetration depth). Always finite.
+    /// </summary>
+    public double ClearanceAt(Vec3D p, out double boundaryX)
+    {
+        boundaryX = FallbackBoundaryX;
+        if (!p.IsFinite)
+            return -FarClearanceMm;
+
+        if (MaterialBelow ? p.X < FarLimitX : p.X > FarLimitX)
+            return FarClearanceMm;
+
+        boundaryX = BoundaryXAt(p);
+        return MaterialBelow ? p.X - boundaryX : boundaryX - p.X;
+    }
+
+    private double SectionDistance(int i, Vec3D p, out double x)
+    {
+        Vec3D a = segA[i];
+        Vec3D b = segB[i];
+        double dy = b.Y - a.Y;
+        double dz = b.Z - a.Z;
+        double len2 = (dy * dy) + (dz * dz);
+        if (len2 <= 1e-12)
+        {
+            x = MaterialBelow ? Math.Max(a.X, b.X) : Math.Min(a.X, b.X);
+            double ey = p.Y - a.Y;
+            double ez = p.Z - a.Z;
+            return Math.Sqrt((ey * ey) + (ez * ez));
+        }
+
+        double t = (((p.Y - a.Y) * dy) + ((p.Z - a.Z) * dz)) / len2;
+        t = Math.Clamp(t, 0.0, 1.0);
+        double cy = a.Y + (t * dy);
+        double cz = a.Z + (t * dz);
+        x = a.X + (t * (b.X - a.X));
+        double qy = p.Y - cy;
+        double qz = p.Z - cz;
+        return Math.Sqrt((qy * qy) + (qz * qz));
+    }
 }

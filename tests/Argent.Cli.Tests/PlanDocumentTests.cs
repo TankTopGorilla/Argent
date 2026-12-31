@@ -766,19 +766,21 @@ public class PlanDocumentTests : IDisposable
     }
 
     [Fact]
-    public void ProfileAdvanceMm_without_commonCutPartnerId_never_weakens_inter_part_gap_check()
+    public void ProfileAdvanceMm_without_commonCutPartnerId_still_requires_gap_plus_kerf_beyond_the_advance()
     {
+        // A separately cut interlock ("tuck") may close the spans by -profileAdvanceMm, but the
+        // two separate cuts still need the inter-part gap + kerf on top: -40 + 3 + 2 = -35 mm.
         string path = WritePlan(MinimalJson(
             placements: """
             { "instanceId": "A#1", "definitionId": "A", "lengthMm": 500, "startMm": 0, "endMm": 500 },
-            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 500, "startMm": 470, "endMm": 970,
+            { "instanceId": "A#2", "definitionId": "A", "lengthMm": 500, "startMm": 460, "endMm": 960,
               "profileAdvanceMm": -40 }
             """,
             extraSettings: """ , "interPartGapMm": 3, "kerfMm": 2"""));
 
         InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PlanDocument.Load(path));
         Assert.Contains("A#2", ex.Message);
-        Assert.Contains("below the required 5.000000 mm", ex.Message);
+        Assert.Contains("below the required -35.000000 mm", ex.Message);
     }
 
     [Fact]
